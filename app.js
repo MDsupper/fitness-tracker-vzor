@@ -15,6 +15,29 @@ const TIMEZONE = 'Europe/Bratislava';
 const DAYS_SK = ['', 'Pondelok', 'Utorok', 'Streda', 'Štvrtok', 'Piatok', 'Sobota', 'Nedeľa'];
 const DAYS_SHORT_SK = ['', 'Po', 'Ut', 'St', 'Št', 'Pi', 'So', 'Ne'];
 
+const DEFAULT_ENABLED_MODULES = [
+  'steps',
+  'weight',
+  'sleep',
+  'training',
+  'kcal',
+  'retention_flags',
+  'navel_cm'
+];
+
+const MODULE_REGISTRY = {
+  steps: { id: 'steps', label: 'Kroky', dailyCore: true },
+  weight: { id: 'weight', label: 'Hmotnosť', dailyCore: true },
+  sleep: { id: 'sleep', label: 'Spánok', dailyCore: true },
+  training: { id: 'training', label: 'Aktivita', dailyCore: true },
+  kcal: { id: 'kcal', label: 'Kalórie', dailyCore: true },
+  retention_flags: { id: 'retention_flags', label: 'Príznaky retencie', dailyCore: false },
+  navel_cm: { id: 'navel_cm', label: 'Obvod pupka', dailyCore: false },
+  protein_g: { id: 'protein_g', label: 'Bielkoviny', dailyCore: false },
+  resting_hr: { id: 'resting_hr', label: 'Pokojový tep', dailyCore: false },
+  menstruation: { id: 'menstruation', label: 'Cyklus', dailyCore: false }
+};
+
 class AuthError extends Error {
   constructor(message) {
     super(message);
@@ -32,8 +55,11 @@ class PermanentApiError extends Error {
 
 const state = {
   config: null,
+  clientLabel: '',
   goal: 10000,
   maxSteps: 100000,
+  goals: { steps: 10000, kcal: null, proteinG: null },
+  enabledModules: DEFAULT_ENABLED_MODULES.slice(),
   todayKey: null,
   yesterdayKey: null,
   recentKeys: [],
@@ -41,7 +67,17 @@ const state = {
   activeTab: 'steps',
   dayMode: 'simple',
   serverDays: {},
-  defaults: { weight: null, sleepDuration: '8:00', sleepQuality: null, restingHr: null },
+  defaults: {
+    weight: null,
+    sleepDuration: '8:00',
+    sleepDurationMin: 480,
+    sleepQuality: null,
+    restingHr: null,
+    kcal: null,
+    proteinG: null,
+    navelCm: null,
+    navelLastDate: null
+  },
   queue: [],
   inFlightOpId: null,
   processing: false,
@@ -56,6 +92,9 @@ const state = {
   editorField: null,
   editorTriggerEl: null,
   modalMode: null,
+  reportPeriodDays: 14,
+  reportLoading: false,
+  reportData: null,
   overlayStack: [],
   ignoringPopState: false,
   lastWeightBurstAt: 0
@@ -75,6 +114,8 @@ const el = {
   appView: document.getElementById('appView'),
   statusDot: document.getElementById('statusDot'),
   statusText: document.getElementById('statusText'),
+  clientLabel: document.getElementById('clientLabel'),
+  reportBtn: document.getElementById('reportBtn'),
   settingsBtn: document.getElementById('settingsBtn'),
   refreshBtn: document.getElementById('refreshBtn'),
 
@@ -103,33 +144,57 @@ const el = {
   modeSimpleBtn: document.getElementById('modeSimpleBtn'),
   modeDetailedBtn: document.getElementById('modeDetailedBtn'),
   daySimpleView: document.getElementById('daySimpleView'),
+  daySimpleGrid: document.getElementById('daySimpleGrid'),
   dayDetailedView: document.getElementById('dayDetailedView'),
 
   simpleCards: Array.from(document.querySelectorAll('.simple-metric-card')),
   simpleWeightCard: document.getElementById('simpleWeightCard'),
   simpleWeightHint: document.getElementById('simpleWeightHint'),
   simpleWeightValue: document.getElementById('simpleWeightValue'),
+  simpleKcalCard: document.getElementById('simpleKcalCard'),
+  simpleKcalHint: document.getElementById('simpleKcalHint'),
+  simpleKcalValue: document.getElementById('simpleKcalValue'),
   simpleSleepCard: document.getElementById('simpleSleepCard'),
   simpleSleepHint: document.getElementById('simpleSleepHint'),
   simpleSleepValue: document.getElementById('simpleSleepValue'),
   simpleQualityCard: document.getElementById('simpleQualityCard'),
   simpleQualityHint: document.getElementById('simpleQualityHint'),
   simpleQualityValue: document.getElementById('simpleQualityValue'),
+  simpleProteinCard: document.getElementById('simpleProteinCard'),
+  simpleProteinHint: document.getElementById('simpleProteinHint'),
+  simpleProteinValue: document.getElementById('simpleProteinValue'),
   simpleHrCard: document.getElementById('simpleHrCard'),
   simpleHrHint: document.getElementById('simpleHrHint'),
   simpleHrValue: document.getElementById('simpleHrValue'),
+  simpleNavelCard: document.getElementById('simpleNavelCard'),
+  simpleNavelHint: document.getElementById('simpleNavelHint'),
+  simpleNavelValue: document.getElementById('simpleNavelValue'),
 
   weightHint: document.getElementById('weightHint'),
   weightValueBtn: document.getElementById('weightValueBtn'),
   weightValue: document.getElementById('weightValue'),
+  kcalHint: document.getElementById('kcalHint'),
+  kcalValueBtn: document.getElementById('kcalValueBtn'),
+  kcalValue: document.getElementById('kcalValue'),
   sleepHint: document.getElementById('sleepHint'),
   sleepValueBtn: document.getElementById('sleepValueBtn'),
   sleepValue: document.getElementById('sleepValue'),
   qualityHint: document.getElementById('qualityHint'),
   ratingBtns: Array.from(document.querySelectorAll('.rating-btn')),
+  proteinHint: document.getElementById('proteinHint'),
+  proteinValueBtn: document.getElementById('proteinValueBtn'),
+  proteinValue: document.getElementById('proteinValue'),
   hrHint: document.getElementById('hrHint'),
   hrValueBtn: document.getElementById('hrValueBtn'),
   hrValue: document.getElementById('hrValue'),
+  navelHint: document.getElementById('navelHint'),
+  navelValueBtn: document.getElementById('navelValueBtn'),
+  navelValue: document.getElementById('navelValue'),
+
+  retentionCard: document.getElementById('retentionCard'),
+  retentionHint: document.getElementById('retentionHint'),
+  retentionRow: document.getElementById('retentionRow'),
+  flagBtns: Array.from(document.querySelectorAll('.flag-chip')),
 
   dayDateLabel: document.getElementById('dayDateLabel'),
   activityBtns: Array.from(document.querySelectorAll('#activityRow .seg-btn')),
@@ -151,9 +216,22 @@ const el = {
   editorDoneBtn: document.getElementById('editorDoneBtn'),
 
   bottomNav: document.getElementById('bottomNav'),
+  bottomNavInner: document.getElementById('bottomNavInner'),
   navSteps: document.getElementById('navSteps'),
   navDay: document.getElementById('navDay'),
   navDayDot: document.getElementById('navDayDot'),
+
+  reportModalBackdrop: document.getElementById('reportModalBackdrop'),
+  reportCloseBtn: document.getElementById('reportCloseBtn'),
+  reportPeriod14Btn: document.getElementById('reportPeriod14Btn'),
+  reportPeriod30Btn: document.getElementById('reportPeriod30Btn'),
+  reportLoadBtn: document.getElementById('reportLoadBtn'),
+  reportMeta: document.getElementById('reportMeta'),
+  reportSummary: document.getElementById('reportSummary'),
+  reportNote: document.getElementById('reportNote'),
+  reportActions: document.getElementById('reportActions'),
+  reportDownloadBtn: document.getElementById('reportDownloadBtn'),
+  reportOpenBtn: document.getElementById('reportOpenBtn'),
 
   modalBackdrop: document.getElementById('modalBackdrop'),
   modalTitle: document.getElementById('modalTitle'),
@@ -213,6 +291,117 @@ function formatCompact(n) {
 function formatWeight(val) {
   if (val === null || val === undefined || !isFinite(val)) return '—';
   return Number(val).toFixed(1).replace('.', ',');
+}
+
+function formatSignedDecimal(val, unit) {
+  if (val === null || val === undefined || !isFinite(val)) return '—';
+  const num = Number(val);
+  const abs = Math.abs(num).toFixed(1).replace('.', ',');
+  const sign = num > 0 ? '+' : (num < 0 ? '−' : '');
+  return sign + abs + (unit ? ' ' + unit : '');
+}
+
+function normalizeEnabledModules(list) {
+  if (!Array.isArray(list)) return DEFAULT_ENABLED_MODULES.slice();
+  const valid = [];
+  for (let i = 0; i < list.length; i++) {
+    const id = typeof list[i] === 'string' ? list[i].trim() : '';
+    if (id && Object.prototype.hasOwnProperty.call(MODULE_REGISTRY, id) && valid.indexOf(id) === -1) {
+      valid.push(id);
+    }
+  }
+  return valid.length > 0 ? valid : DEFAULT_ENABLED_MODULES.slice();
+}
+
+function isModuleEnabled(id) {
+  if (!Array.isArray(state.enabledModules)) {
+    return DEFAULT_ENABLED_MODULES.indexOf(id) !== -1;
+  }
+  return state.enabledModules.indexOf(id) !== -1;
+}
+
+function toFiniteOrNull(val) {
+  if (val === null || val === undefined || val === '') return null;
+  const num = Number(val);
+  return isFinite(num) ? num : null;
+}
+
+function normalizeDefaults(raw) {
+  const src = raw && typeof raw === 'object' ? raw : {};
+  let sleepDuration = typeof src.sleepDuration === 'string' && src.sleepDuration.trim() ? src.sleepDuration.trim() : null;
+  let sleepDurationMin = toFiniteOrNull(src.sleepDurationMin);
+  if (sleepDurationMin !== null) {
+    sleepDurationMin = Math.max(0, Math.min(23 * 60 + 59, Math.round(sleepDurationMin)));
+    if (!sleepDuration) sleepDuration = minutesToSleep(sleepDurationMin);
+  } else if (sleepDuration) {
+    sleepDurationMin = sleepToMinutes(sleepDuration);
+  }
+  if (!sleepDuration) {
+    sleepDuration = '8:00';
+    sleepDurationMin = 480;
+  }
+  return {
+    weight: toFiniteOrNull(src.weight),
+    sleepDuration: sleepDuration,
+    sleepDurationMin: sleepDurationMin,
+    sleepQuality: toFiniteOrNull(src.sleepQuality),
+    restingHr: toFiniteOrNull(src.restingHr),
+    kcal: toFiniteOrNull(src.kcal),
+    proteinG: toFiniteOrNull(src.proteinG),
+    navelCm: toFiniteOrNull(src.navelCm),
+    navelLastDate: typeof src.navelLastDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(src.navelLastDate.trim())
+      ? src.navelLastDate.trim()
+      : null
+  };
+}
+
+function syncSleepFields(dayObj) {
+  if (!dayObj) return dayObj;
+  const hasStr = typeof dayObj.sleepDuration === 'string' && dayObj.sleepDuration.trim() !== '';
+  const rawMin = toFiniteOrNull(dayObj.sleepDurationMin);
+  if (hasStr) {
+    const parsedMin = sleepToMinutes(dayObj.sleepDuration);
+    if (parsedMin !== null) {
+      dayObj.sleepDuration = minutesToSleep(parsedMin);
+      dayObj.sleepDurationMin = parsedMin;
+    } else if (rawMin !== null) {
+      dayObj.sleepDurationMin = Math.max(0, Math.min(23 * 60 + 59, Math.round(rawMin)));
+      dayObj.sleepDuration = minutesToSleep(dayObj.sleepDurationMin);
+    }
+  } else if (rawMin !== null) {
+    dayObj.sleepDurationMin = Math.max(0, Math.min(23 * 60 + 59, Math.round(rawMin)));
+    dayObj.sleepDuration = minutesToSleep(dayObj.sleepDurationMin);
+  } else {
+    dayObj.sleepDuration = null;
+    dayObj.sleepDurationMin = null;
+  }
+  return dayObj;
+}
+
+function normalizeDayObject(raw, key, todayKey) {
+  const k = key || (raw && raw.key);
+  const empty = makeEmptyDay(k, todayKey || getLocalTodayKey());
+  if (!raw || typeof raw !== 'object') return empty;
+  const out = Object.assign({}, empty, raw, {
+    key: k,
+    label: formatDisplayDate(k),
+    shortDate: formatShortDate(k),
+    dayNum: parseInt(k.split('-')[2], 10),
+    dayShort: DAYS_SHORT_SK[getIsoWeekday(k)],
+    isToday: k === (todayKey || getLocalTodayKey()),
+    isYesterday: k === shiftDateKey(todayKey || getLocalTodayKey(), -1),
+    steps: toFiniteOrNull(raw.steps) || 0,
+    weight: toFiniteOrNull(raw.weight),
+    sleepQuality: toFiniteOrNull(raw.sleepQuality),
+    restingHr: toFiniteOrNull(raw.restingHr),
+    kcal: toFiniteOrNull(raw.kcal),
+    proteinG: toFiniteOrNull(raw.proteinG),
+    navelCm: toFiniteOrNull(raw.navelCm),
+    highSaltCarbs: Boolean(raw.highSaltCarbs),
+    alcohol: Boolean(raw.alcohol),
+    menstruation: Boolean(raw.menstruation)
+  });
+  return syncSleepFields(out);
 }
 
 function getLocalTodayKey() {
@@ -275,11 +464,18 @@ function makeEmptyDay(key, todayKey) {
     steps: 0,
     weight: null,
     sleepDuration: null,
+    sleepDurationMin: null,
     sleepQuality: null,
     restingHr: null,
     training: false,
     activity: null,
-    workoutLabel: null
+    workoutLabel: null,
+    kcal: null,
+    proteinG: null,
+    navelCm: null,
+    highSaltCarbs: false,
+    alcohol: false,
+    menstruation: false
   };
 }
 
@@ -303,11 +499,14 @@ function sleepToMinutes(str) {
 function getMissingFields(day) {
   if (!day) return [];
   const missing = [];
-  if (!day.steps || day.steps <= 0) missing.push('kroky');
-  if (day.weight === null || day.weight === undefined) missing.push('váha');
-  if (!day.sleepDuration) missing.push('spánok');
-  if (day.sleepQuality === null || day.sleepQuality === undefined) missing.push('kvalita');
-  if (!day.activity) missing.push('aktivita');
+  if (isModuleEnabled('steps') && (!day.steps || day.steps <= 0)) missing.push('kroky');
+  if (isModuleEnabled('weight') && (day.weight === null || day.weight === undefined)) missing.push('váha');
+  if (isModuleEnabled('sleep')) {
+    if (!day.sleepDuration) missing.push('spánok');
+    if (day.sleepQuality === null || day.sleepQuality === undefined) missing.push('kvalita');
+  }
+  if (isModuleEnabled('training') && !day.activity) missing.push('aktivita');
+  if (isModuleEnabled('kcal') && (day.kcal === null || day.kcal === undefined)) missing.push('kalórie');
   return missing;
 }
 
@@ -420,8 +619,11 @@ function loadSnapshot() {
 function saveSnapshot() {
   try {
     localStorage.setItem(STORAGE_SNAPSHOT_KEY, JSON.stringify({
+      clientLabel: state.clientLabel,
       goal: state.goal,
       maxSteps: state.maxSteps,
+      goals: state.goals,
+      enabledModules: state.enabledModules,
       todayKey: state.todayKey,
       yesterdayKey: state.yesterdayKey,
       recentKeys: state.recentKeys,
@@ -435,6 +637,7 @@ function saveSnapshot() {
 function clearConfig() {
   localStorage.removeItem(STORAGE_CONFIG_KEY);
   state.config = null;
+  state.reportData = null;
   el.apiUrlInput.value = '';
   el.tokenInput.value = '';
 }
@@ -451,12 +654,7 @@ function rebuildDateWindow(serverTodayKey) {
     if (!state.serverDays[k]) {
       state.serverDays[k] = makeEmptyDay(k, baseToday);
     } else {
-      state.serverDays[k].isToday = (k === baseToday);
-      state.serverDays[k].isYesterday = (k === state.yesterdayKey);
-      state.serverDays[k].label = formatDisplayDate(k);
-      state.serverDays[k].shortDate = formatShortDate(k);
-      state.serverDays[k].dayShort = DAYS_SHORT_SK[getIsoWeekday(k)];
-      state.serverDays[k].dayNum = parseInt(k.split('-')[2], 10);
+      state.serverDays[k] = normalizeDayObject(state.serverDays[k], k, baseToday);
     }
   }
   if (!state.activeKey || state.recentKeys.indexOf(state.activeKey) === -1) {
@@ -480,6 +678,25 @@ function getEffectiveDay(dateKey) {
       base.exists = true;
     } else if (op.action === 'setDay' && op.day) {
       Object.assign(base, op.day);
+      if (Object.prototype.hasOwnProperty.call(op.day, 'sleepDuration') || Object.prototype.hasOwnProperty.call(op.day, 'sleepDurationMin')) {
+        if (op.day.sleepDuration === null && (op.day.sleepDurationMin === null || op.day.sleepDurationMin === undefined)) {
+          base.sleepDuration = null;
+          base.sleepDurationMin = null;
+        } else if (op.day.sleepDuration && !Object.prototype.hasOwnProperty.call(op.day, 'sleepDurationMin')) {
+          const parsedMin = sleepToMinutes(op.day.sleepDuration);
+          base.sleepDuration = parsedMin !== null ? minutesToSleep(parsedMin) : op.day.sleepDuration;
+          base.sleepDurationMin = parsedMin;
+        } else if (Object.prototype.hasOwnProperty.call(op.day, 'sleepDurationMin') && !Object.prototype.hasOwnProperty.call(op.day, 'sleepDuration')) {
+          const m = toFiniteOrNull(op.day.sleepDurationMin);
+          base.sleepDurationMin = m;
+          base.sleepDuration = m !== null ? minutesToSleep(m) : null;
+        } else {
+          syncSleepFields(base);
+        }
+      }
+      base.highSaltCarbs = Boolean(base.highSaltCarbs);
+      base.alcohol = Boolean(base.alcohol);
+      base.menstruation = Boolean(base.menstruation);
       base.exists = true;
     }
   }
@@ -500,6 +717,17 @@ function getPreviousValue(field) {
   return state.defaults[field] ?? null;
 }
 
+function getNavelLastDate() {
+  for (let i = state.recentKeys.length - 1; i >= 0; i--) {
+    const k = state.recentKeys[i];
+    const d = getEffectiveDay(k);
+    if (d.navelCm !== null && d.navelCm !== undefined && isFinite(d.navelCm)) {
+      return k;
+    }
+  }
+  return state.defaults.navelLastDate || null;
+}
+
 // Hľadá poslednú zaznamenanú váhu striktne PRED zadaným dňom (bez fallbacku na dnešný default)
 function getPreviousWeightBefore(dateKey) {
   if (!dateKey) return null;
@@ -516,6 +744,7 @@ function getPreviousWeightBefore(dateKey) {
 }
 
 function showSetup(errorMessage, canCancel) {
+  closeReportModal(false);
   closeSimpleEditor(false);
   closeModal(false);
   el.appView.hidden = true;
@@ -599,10 +828,54 @@ function renderDaySaveStatus() {
   el.daySaveStatus.hidden = true;
 }
 
+function applyModuleVisibility() {
+  document.querySelectorAll('[data-module]').forEach(node => {
+    const mod = node.getAttribute('data-module');
+    if (!mod) return;
+    node.hidden = !isModuleEnabled(mod);
+  });
+
+  if (el.retentionCard) {
+    const anyFlagVisible = isModuleEnabled('retention_flags') || isModuleEnabled('menstruation');
+    el.retentionCard.hidden = !anyFlagVisible;
+  }
+
+  if (el.retentionRow) {
+    const visibleFlags = el.flagBtns.filter(btn => !btn.hidden).length;
+    el.retentionRow.classList.toggle('is-cols-2', visibleFlags === 2);
+    el.retentionRow.classList.toggle('is-cols-1', visibleFlags === 1);
+  }
+
+  const visibleSimpleCards = el.simpleCards.filter(card => !card.hidden);
+  visibleSimpleCards.forEach((card, idx) => {
+    card.classList.toggle('is-wide', visibleSimpleCards.length % 2 === 1 && idx === visibleSimpleCards.length - 1);
+  });
+}
+
 function render() {
   if (!state.activeKey) return;
 
-  const isSteps = state.activeTab === 'steps';
+  applyModuleVisibility();
+
+  if (el.clientLabel) {
+    if (state.clientLabel) {
+      el.clientLabel.textContent = state.clientLabel;
+      el.clientLabel.hidden = false;
+    } else {
+      el.clientLabel.textContent = '';
+      el.clientLabel.hidden = true;
+    }
+  }
+
+  const stepsEnabled = isModuleEnabled('steps');
+  if (!stepsEnabled && state.activeTab === 'steps') {
+    state.activeTab = 'day';
+  }
+  if (el.bottomNavInner) {
+    el.bottomNavInner.classList.toggle('is-single', !stepsEnabled);
+  }
+
+  const isSteps = stepsEnabled && state.activeTab === 'steps';
   el.panelSteps.hidden = !isSteps;
   el.panelDay.hidden = isSteps;
 
@@ -848,6 +1121,13 @@ function renderDayPanel(activeDay) {
   const wShown = wSaved ? day.weight : wPrev;
   const wIsSug = !wSaved && wPrev !== null;
 
+  // Kalórie
+  const kPrev = getPreviousValue('kcal');
+  const kSaved = day.kcal !== null && day.kcal !== undefined;
+  const kShown = kSaved ? day.kcal : kPrev;
+  const kIsSug = !kSaved && kPrev !== null;
+  const kGoal = toFiniteOrNull(state.goals && state.goals.kcal);
+
   // Spánok
   const sPrev = getPreviousValue('sleepDuration') || '8:00';
   const sSaved = Boolean(day.sleepDuration);
@@ -857,49 +1137,100 @@ function renderDayPanel(activeDay) {
   // Kvalita spánku
   const qSaved = day.sleepQuality !== null && day.sleepQuality !== undefined;
 
+  // Bielkoviny
+  const pPrev = getPreviousValue('proteinG');
+  const pSaved = day.proteinG !== null && day.proteinG !== undefined;
+  const pShown = pSaved ? day.proteinG : pPrev;
+  const pIsSug = !pSaved && pPrev !== null;
+  const pGoal = toFiniteOrNull(state.goals && state.goals.proteinG);
+
   // Pokojový tep
   const hrPrev = getPreviousValue('restingHr');
   const hrSaved = day.restingHr !== null && day.restingHr !== undefined;
   const hrShown = hrSaved ? day.restingHr : hrPrev;
   const hrIsSug = !hrSaved && hrPrev !== null;
 
-  // Režim Jednoduché — veľké karty
+  // Obvod pupka (týždenné meranie)
+  const nPrev = getPreviousValue('navelCm');
+  const nSaved = day.navelCm !== null && day.navelCm !== undefined;
+  const nShown = nSaved ? day.navelCm : nPrev;
+  const nIsSug = !nSaved && nPrev !== null;
+  const navelLastDate = getNavelLastDate();
+  const navelDateLabel = navelLastDate ? formatShortDate(navelLastDate) : '';
+
+  // Režim Jednoduché — kompaktná 2-stĺpcová mriežka
   el.simpleWeightValue.textContent = formatWeight(wShown);
   el.simpleWeightValue.classList.toggle('is-suggestion', wIsSug);
-  el.simpleWeightHint.textContent = wIsSug
-    ? 'Návrh · upraviť klepnutím'
-    : 'Upraviť klepnutím';
+  el.simpleWeightHint.textContent = wIsSug ? 'Návrh · upraviť' : 'Upraviť klepnutím';
   el.simpleWeightHint.classList.toggle('is-suggestion', wIsSug);
+
+  el.simpleKcalValue.textContent = kShown !== null && kShown !== undefined ? formatNum(kShown) : '—';
+  el.simpleKcalValue.classList.toggle('is-suggestion', kIsSug);
+  if (kIsSug) {
+    el.simpleKcalHint.textContent = kGoal ? 'Návrh · cieľ ' + formatNum(kGoal) : 'Návrh · upraviť';
+  } else {
+    el.simpleKcalHint.textContent = kGoal ? 'Cieľ ' + formatNum(kGoal) + ' kcal' : 'Upraviť klepnutím';
+  }
+  el.simpleKcalHint.classList.toggle('is-suggestion', kIsSug);
 
   el.simpleSleepValue.textContent = sShown;
   el.simpleSleepValue.classList.toggle('is-suggestion', sIsSug);
-  el.simpleSleepHint.textContent = sIsSug
-    ? 'Návrh · upraviť klepnutím'
-    : 'Upraviť klepnutím';
+  el.simpleSleepHint.textContent = sIsSug ? 'Návrh · upraviť' : 'Upraviť klepnutím';
   el.simpleSleepHint.classList.toggle('is-suggestion', sIsSug);
 
   el.simpleQualityValue.textContent = qSaved ? day.sleepQuality + '/5' : '—';
   el.simpleQualityValue.classList.toggle('is-suggestion', !qSaved);
-  el.simpleQualityHint.textContent = qSaved ? 'Upraviť klepnutím' : 'Nevyplnené · upraviť';
+  el.simpleQualityHint.textContent = qSaved ? 'Upraviť klepnutím' : 'Nevyplnené';
   el.simpleQualityHint.classList.toggle('is-suggestion', !qSaved);
+
+  el.simpleProteinValue.textContent = pShown !== null && pShown !== undefined ? formatNum(pShown) : '—';
+  el.simpleProteinValue.classList.toggle('is-suggestion', pIsSug);
+  if (pIsSug) {
+    el.simpleProteinHint.textContent = pGoal ? 'Návrh · cieľ ' + formatNum(pGoal) + ' g' : 'Návrh · upraviť';
+  } else {
+    el.simpleProteinHint.textContent = pGoal ? 'Cieľ ' + formatNum(pGoal) + ' g' : 'Upraviť klepnutím';
+  }
+  el.simpleProteinHint.classList.toggle('is-suggestion', pIsSug);
 
   el.simpleHrValue.textContent = hrShown !== null && hrShown !== undefined ? String(hrShown) : '—';
   el.simpleHrValue.classList.toggle('is-suggestion', hrIsSug);
-  el.simpleHrHint.textContent = hrIsSug
-    ? 'Návrh · upraviť klepnutím'
-    : 'Upraviť klepnutím';
+  el.simpleHrHint.textContent = hrIsSug ? 'Návrh · upraviť' : 'Upraviť klepnutím';
   el.simpleHrHint.classList.toggle('is-suggestion', hrIsSug);
+
+  el.simpleNavelValue.textContent = formatWeight(nShown);
+  el.simpleNavelValue.classList.toggle('is-suggestion', nIsSug);
+  if (nSaved) {
+    el.simpleNavelHint.textContent = 'Týždenne · ' + day.shortDate;
+  } else if (navelDateLabel) {
+    el.simpleNavelHint.textContent = 'Týždenne · ' + navelDateLabel;
+  } else {
+    el.simpleNavelHint.textContent = 'Týždenne · bez merania';
+  }
+  el.simpleNavelHint.classList.toggle('is-suggestion', nIsSug);
 
   el.simpleCards.forEach(card => {
     card.classList.toggle('is-active', state.editorField === card.dataset.editor);
     card.disabled = !state.hasSnapshot;
   });
 
-  // Režim Podrobné — pôvodné ovládanie
+  // Režim Podrobné — stepper karty
   el.weightValue.textContent = formatWeight(wShown);
   el.weightValueBtn.classList.toggle('is-suggestion', wIsSug);
   el.weightHint.hidden = !wIsSug;
   el.weightHint.textContent = wIsSug ? 'návrh · ' + formatWeight(wPrev) + ' kg' : '';
+
+  el.kcalValue.textContent = kShown !== null && kShown !== undefined ? formatNum(kShown) : '—';
+  el.kcalValueBtn.classList.toggle('is-suggestion', kIsSug);
+  if (kIsSug) {
+    el.kcalHint.hidden = false;
+    el.kcalHint.textContent = 'návrh · ' + formatNum(kPrev) + ' kcal';
+  } else if (kGoal) {
+    el.kcalHint.hidden = false;
+    el.kcalHint.textContent = 'cieľ · ' + formatNum(kGoal) + ' kcal';
+  } else {
+    el.kcalHint.hidden = true;
+    el.kcalHint.textContent = '';
+  }
 
   el.sleepValue.textContent = sShown;
   el.sleepValueBtn.classList.toggle('is-suggestion', sIsSug);
@@ -915,12 +1246,49 @@ function renderDayPanel(activeDay) {
   });
   el.qualityHint.textContent = qSaved ? day.sleepQuality + '/5' : 'nevyplnené';
 
+  el.proteinValue.textContent = pShown !== null && pShown !== undefined ? formatNum(pShown) : '—';
+  el.proteinValueBtn.classList.toggle('is-suggestion', pIsSug);
+  if (pIsSug) {
+    el.proteinHint.hidden = false;
+    el.proteinHint.textContent = 'návrh · ' + formatNum(pPrev) + ' g';
+  } else if (pGoal) {
+    el.proteinHint.hidden = false;
+    el.proteinHint.textContent = 'cieľ · ' + formatNum(pGoal) + ' g';
+  } else {
+    el.proteinHint.hidden = true;
+    el.proteinHint.textContent = '';
+  }
+
   el.hrValue.textContent = hrShown !== null && hrShown !== undefined ? String(hrShown) : '—';
   el.hrValueBtn.classList.toggle('is-suggestion', hrIsSug);
   el.hrHint.hidden = !hrIsSug;
   el.hrHint.textContent = hrIsSug ? 'návrh · ' + hrPrev + ' bpm' : '';
 
+  el.navelValue.textContent = formatWeight(nShown);
+  el.navelValueBtn.classList.toggle('is-suggestion', nIsSug);
+  if (nSaved) {
+    el.navelHint.hidden = false;
+    el.navelHint.textContent = 'týždenne · ' + day.shortDate;
+  } else if (navelDateLabel) {
+    el.navelHint.hidden = false;
+    el.navelHint.textContent = 'týždenne · ' + navelDateLabel;
+  } else {
+    el.navelHint.hidden = false;
+    el.navelHint.textContent = 'týždenne';
+  }
+
   document.querySelectorAll('#dayDetailedView .mini-step-btn, #dayDetailedView .value-btn').forEach(btn => {
+    btn.disabled = !state.hasSnapshot;
+  });
+
+  // Príznaky retencie (spoločná karta pre oba režimy)
+  const activeFlagsCount = el.flagBtns.filter(btn => !btn.hidden && Boolean(day[btn.dataset.flag])).length;
+  el.retentionHint.textContent = activeFlagsCount > 0 ? activeFlagsCount + ' akt.' : 'voliteľné';
+  el.flagBtns.forEach(btn => {
+    const flagKey = btn.dataset.flag;
+    const active = Boolean(day[flagKey]);
+    btn.classList.toggle('active', active);
+    btn.setAttribute('aria-pressed', active ? 'true' : 'false');
     btn.disabled = !state.hasSnapshot;
   });
 
@@ -1127,9 +1495,10 @@ function adjustSleepDuration(deltaMinutes) {
   const day = getEffectiveDay(state.activeKey);
   const baseStr = day.sleepDuration || getPreviousValue('sleepDuration') || '8:00';
   const baseMins = sleepToMinutes(baseStr) ?? 480;
-  const next = minutesToSleep(baseMins + deltaMinutes);
+  const nextMins = Math.max(0, Math.min(23 * 60 + 59, Math.round(baseMins + deltaMinutes)));
+  const next = minutesToSleep(nextMins);
   vibrate(8);
-  applyDayPatch({ sleepDuration: next }, 'Spánok: ' + next, 'Uložené · spánok');
+  applyDayPatch({ sleepDuration: next, sleepDurationMin: nextMins }, 'Spánok: ' + next, 'Uložené · spánok');
 }
 
 function toggleSleepQuality(rating) {
@@ -1153,6 +1522,61 @@ function adjustRestingHr(delta) {
   const next = Math.max(30, Math.min(160, base + delta));
   vibrate(8);
   applyDayPatch({ restingHr: next }, 'Pokojový tep: ' + next + ' bpm', 'Uložené · tep');
+}
+
+function adjustKcal(delta) {
+  if (!state.hasSnapshot) return;
+  const day = getEffectiveDay(state.activeKey);
+  const goalKcal = toFiniteOrNull(state.goals && state.goals.kcal);
+  const base = day.kcal !== null && day.kcal !== undefined
+    ? day.kcal
+    : (getPreviousValue('kcal') ?? goalKcal ?? 2000);
+  const next = Math.max(0, Math.min(12000, Math.round(base + delta)));
+  vibrate(8);
+  applyDayPatch({ kcal: next }, 'Kalórie: ' + formatNum(next) + ' kcal', 'Uložené · kalórie');
+}
+
+function adjustProtein(delta) {
+  if (!state.hasSnapshot) return;
+  const day = getEffectiveDay(state.activeKey);
+  const goalProtein = toFiniteOrNull(state.goals && state.goals.proteinG);
+  const base = day.proteinG !== null && day.proteinG !== undefined
+    ? day.proteinG
+    : (getPreviousValue('proteinG') ?? goalProtein ?? 140);
+  const next = Math.max(0, Math.min(500, Math.round(base + delta)));
+  vibrate(8);
+  applyDayPatch({ proteinG: next }, 'Bielkoviny: ' + formatNum(next) + ' g', 'Uložené · bielkoviny');
+}
+
+function adjustNavel(delta) {
+  if (!state.hasSnapshot) return;
+  const day = getEffectiveDay(state.activeKey);
+  const base = day.navelCm !== null && day.navelCm !== undefined
+    ? day.navelCm
+    : (getPreviousValue('navelCm') ?? 90);
+  const next = Math.max(40, Math.min(200, Math.round((base + delta) * 10) / 10));
+  vibrate(8);
+  applyDayPatch({ navelCm: next }, 'Obvod pupka: ' + formatWeight(next) + ' cm', 'Uložené · pupok');
+}
+
+function toggleRetentionFlag(flagKey) {
+  if (!state.hasSnapshot) return;
+  const labels = {
+    highSaltCarbs: 'Soľ/sacharidy',
+    alcohol: 'Alkohol',
+    menstruation: 'Cyklus'
+  };
+  if (!Object.prototype.hasOwnProperty.call(labels, flagKey)) return;
+  const day = getEffectiveDay(state.activeKey);
+  const next = !Boolean(day[flagKey]);
+  const patch = {};
+  patch[flagKey] = next;
+  vibrate(8);
+  applyDayPatch(
+    patch,
+    labels[flagKey] + (next ? ': áno' : ': nie'),
+    'Uložené · ' + labels[flagKey].toLowerCase()
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -1314,6 +1738,96 @@ function renderSimpleEditorContent(day) {
       btn.addEventListener('click', () => adjustRestingHr(item.delta));
       el.editorControls.appendChild(btn);
     });
+  } else if (field === 'kcal') {
+    const prev = getPreviousValue('kcal');
+    const saved = day.kcal !== null && day.kcal !== undefined;
+    const shown = saved ? day.kcal : prev;
+    const goalKcal = toFiniteOrNull(state.goals && state.goals.kcal);
+    el.editorTitle.textContent = 'Kalórie';
+    el.editorValue.textContent = shown !== null && shown !== undefined ? formatNum(shown) : '—';
+    el.editorValue.classList.toggle('is-suggestion', !saved && prev !== null);
+    el.editorUnit.textContent = 'kcal';
+    el.editorValueBtn.setAttribute('aria-label', 'Zadať presné kalórie');
+    if (!saved && prev !== null) {
+      el.editorHint.textContent = 'Návrh ' + formatNum(prev) + ' kcal' + (goalKcal ? ' · cieľ ' + formatNum(goalKcal) : '');
+      el.editorHint.hidden = false;
+    } else if (goalKcal) {
+      el.editorHint.textContent = 'Cieľ ' + formatNum(goalKcal) + ' kcal';
+      el.editorHint.hidden = false;
+    }
+    [
+      { label: '−250', delta: -250, pos: false },
+      { label: '−50', delta: -50, pos: false },
+      { label: '+50', delta: 50, pos: true },
+      { label: '+250', delta: 250, pos: true }
+    ].forEach(item => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'editor-action-btn' + (item.pos ? ' is-positive' : '');
+      btn.textContent = item.label;
+      btn.setAttribute('aria-label', (item.delta > 0 ? 'Zvýšiť kalórie o ' : 'Znížiť kalórie o ') + Math.abs(item.delta) + ' kcal');
+      btn.addEventListener('click', () => adjustKcal(item.delta));
+      el.editorControls.appendChild(btn);
+    });
+  } else if (field === 'proteinG') {
+    const prev = getPreviousValue('proteinG');
+    const saved = day.proteinG !== null && day.proteinG !== undefined;
+    const shown = saved ? day.proteinG : prev;
+    const goalProtein = toFiniteOrNull(state.goals && state.goals.proteinG);
+    el.editorTitle.textContent = 'Bielkoviny';
+    el.editorValue.textContent = shown !== null && shown !== undefined ? formatNum(shown) : '—';
+    el.editorValue.classList.toggle('is-suggestion', !saved && prev !== null);
+    el.editorUnit.textContent = 'g';
+    el.editorValueBtn.setAttribute('aria-label', 'Zadať presné bielkoviny');
+    if (!saved && prev !== null) {
+      el.editorHint.textContent = 'Návrh ' + formatNum(prev) + ' g' + (goalProtein ? ' · cieľ ' + formatNum(goalProtein) : '');
+      el.editorHint.hidden = false;
+    } else if (goalProtein) {
+      el.editorHint.textContent = 'Cieľ ' + formatNum(goalProtein) + ' g';
+      el.editorHint.hidden = false;
+    }
+    [
+      { label: '−20', delta: -20, pos: false },
+      { label: '−5', delta: -5, pos: false },
+      { label: '+5', delta: 5, pos: true },
+      { label: '+20', delta: 20, pos: true }
+    ].forEach(item => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'editor-action-btn' + (item.pos ? ' is-positive' : '');
+      btn.textContent = item.label;
+      btn.setAttribute('aria-label', (item.delta > 0 ? 'Zvýšiť bielkoviny o ' : 'Znížiť bielkoviny o ') + Math.abs(item.delta) + ' g');
+      btn.addEventListener('click', () => adjustProtein(item.delta));
+      el.editorControls.appendChild(btn);
+    });
+  } else if (field === 'navelCm') {
+    const prev = getPreviousValue('navelCm');
+    const saved = day.navelCm !== null && day.navelCm !== undefined;
+    const shown = saved ? day.navelCm : prev;
+    const lastDate = getNavelLastDate();
+    el.editorTitle.textContent = 'Obvod pupka';
+    el.editorValue.textContent = formatWeight(shown);
+    el.editorValue.classList.toggle('is-suggestion', !saved && prev !== null);
+    el.editorUnit.textContent = 'cm';
+    el.editorValueBtn.setAttribute('aria-label', 'Zadať presný obvod pupka');
+    el.editorHint.textContent = lastDate
+      ? 'Týždenné meranie · naposledy ' + formatShortDate(lastDate)
+      : 'Týždenné meranie';
+    el.editorHint.hidden = false;
+    [
+      { label: '−1,0', delta: -1, pos: false },
+      { label: '−0,5', delta: -0.5, pos: false },
+      { label: '+0,5', delta: 0.5, pos: true },
+      { label: '+1,0', delta: 1, pos: true }
+    ].forEach(item => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'editor-action-btn' + (item.pos ? ' is-positive' : '');
+      btn.textContent = item.label;
+      btn.setAttribute('aria-label', (item.delta > 0 ? 'Zvýšiť obvod pupka o ' : 'Znížiť obvod pupka o ') + Math.abs(item.delta).toString().replace('.', ',') + ' cm');
+      btn.addEventListener('click', () => adjustNavel(item.delta));
+      el.editorControls.appendChild(btn);
+    });
   }
 }
 
@@ -1357,6 +1871,10 @@ window.addEventListener('popstate', () => {
     closeModal(true);
     return;
   }
+  if (!el.reportModalBackdrop.hidden) {
+    closeReportModal(true);
+    return;
+  }
   if (state.editorField && !el.simpleEditorSheet.hidden) {
     closeSimpleEditor(true);
   }
@@ -1366,6 +1884,10 @@ document.addEventListener('keydown', e => {
   if (e.key !== 'Escape') return;
   if (!el.modalBackdrop.hidden) {
     closeModal(false);
+    return;
+  }
+  if (!el.reportModalBackdrop.hidden) {
+    closeReportModal(false);
     return;
   }
   if (state.editorField && !el.simpleEditorSheet.hidden) {
@@ -1384,6 +1906,7 @@ function switchActiveDate(dateKey) {
 
 function switchTab(tab) {
   if (tab !== 'steps' && tab !== 'day') return;
+  if (tab === 'steps' && !isModuleEnabled('steps')) return;
   if (state.editorField) {
     closeSimpleEditor(false);
   }
@@ -1454,6 +1977,7 @@ async function apiCall(cfg, payload) {
       code === 'INVALID_DELTA' ||
       code === 'INVALID_STEPS' ||
       code === 'INVALID_DAY' ||
+      code === 'INVALID_RANGE' ||
       code === 'DATE_NOT_ALLOWED' ||
       code === 'OUT_OF_RANGE' ||
       code === 'BAD_JSON' ||
@@ -1470,12 +1994,24 @@ async function apiCall(cfg, payload) {
 }
 
 function applyServerSnapshot(data) {
-  state.goal = data.goal || 10000;
-  state.maxSteps = data.maxSteps || 100000;
-  if (data.defaults) {
-    state.defaults = data.defaults;
-  }
-  state.serverDays = data.days || {};
+  state.clientLabel = typeof data.clientLabel === 'string' ? data.clientLabel.trim() : '';
+  state.enabledModules = normalizeEnabledModules(data.enabledModules);
+  const serverGoals = data.goals && typeof data.goals === 'object' ? data.goals : {};
+  state.goal = toFiniteOrNull(serverGoals.steps) || toFiniteOrNull(data.goal) || 10000;
+  state.maxSteps = toFiniteOrNull(data.maxSteps) || 100000;
+  state.goals = {
+    steps: state.goal,
+    kcal: toFiniteOrNull(serverGoals.kcal),
+    proteinG: toFiniteOrNull(serverGoals.proteinG)
+  };
+  state.defaults = normalizeDefaults(data.defaults);
+  const rawDays = data.days && typeof data.days === 'object' ? data.days : {};
+  const todayBase = data.todayKey || getLocalTodayKey();
+  const normalizedDays = {};
+  Object.keys(rawDays).forEach(k => {
+    normalizedDays[k] = normalizeDayObject(rawDays[k], k, todayBase);
+  });
+  state.serverDays = normalizedDays;
   state.lastLoadedAt = Date.now();
   state.hasSnapshot = true;
   rebuildDateWindow(data.todayKey);
@@ -1485,7 +2021,13 @@ function applyServerSnapshot(data) {
 
 function applyDayResult(dayObj) {
   if (!dayObj || !dayObj.key) return;
-  state.serverDays[dayObj.key] = dayObj;
+  const normalized = normalizeDayObject(dayObj, dayObj.key, state.todayKey || getLocalTodayKey());
+  state.serverDays[normalized.key] = normalized;
+  if (normalized.navelCm !== null && normalized.navelCm !== undefined) {
+    if (!state.defaults.navelLastDate || normalized.key >= state.defaults.navelLastDate) {
+      state.defaults.navelLastDate = normalized.key;
+    }
+  }
   state.lastLoadedAt = Date.now();
   saveSnapshot();
 }
@@ -1795,6 +2337,33 @@ function openModal(mode) {
     el.modalHint.textContent = 'Celé číslo od 30 do 160';
     el.modalHint.hidden = false;
     el.modalClearBtn.hidden = (day.restingHr === null);
+  } else if (mode === 'kcal') {
+    const k = day.kcal !== null ? day.kcal : getPreviousValue('kcal');
+    el.modalTitle.textContent = 'Kalórie (kcal)';
+    el.modalInput.inputMode = 'numeric';
+    el.modalInput.placeholder = 'Napr. 2200';
+    el.modalInput.value = k !== null ? String(Math.round(k)) : '';
+    el.modalHint.textContent = 'Celé číslo od 0 do 12 000';
+    el.modalHint.hidden = false;
+    el.modalClearBtn.hidden = (day.kcal === null);
+  } else if (mode === 'protein') {
+    const p = day.proteinG !== null ? day.proteinG : getPreviousValue('proteinG');
+    el.modalTitle.textContent = 'Bielkoviny (g)';
+    el.modalInput.inputMode = 'numeric';
+    el.modalInput.placeholder = 'Napr. 150';
+    el.modalInput.value = p !== null ? String(Math.round(p)) : '';
+    el.modalHint.textContent = 'Celé číslo od 0 do 500';
+    el.modalHint.hidden = false;
+    el.modalClearBtn.hidden = (day.proteinG === null);
+  } else if (mode === 'navel') {
+    const n = day.navelCm !== null ? day.navelCm : getPreviousValue('navelCm');
+    el.modalTitle.textContent = 'Obvod pupka (cm)';
+    el.modalInput.inputMode = 'decimal';
+    el.modalInput.placeholder = 'Napr. 94,5';
+    el.modalInput.value = n !== null ? Number(n).toFixed(1).replace('.', ',') : '';
+    el.modalHint.textContent = 'Číslo od 40 do 200 cm (týždenné meranie)';
+    el.modalHint.hidden = false;
+    el.modalClearBtn.hidden = (day.navelCm === null);
   }
 
   pushHistoryOverlay('modal');
@@ -1816,6 +2385,271 @@ function closeModal(fromPopState) {
   } else {
     popHistoryOverlay('modal');
   }
+}
+
+// ---------------------------------------------------------------------------
+// Report modál (strict CSP: len DOM textContent + bezpečný Blob download)
+// ---------------------------------------------------------------------------
+function sanitizeReportFilename(name) {
+  const base = typeof name === 'string' ? name.trim() : '';
+  const cleaned = base.replace(/[^a-zA-Z0-9._-]/g, '_').replace(/^\.+/, '');
+  if (!cleaned) return 'kroky-report.html';
+  return /\.html?$/i.test(cleaned) ? cleaned : cleaned + '.html';
+}
+
+function formatReportPeriodButtons() {
+  const is14 = state.reportPeriodDays !== 30;
+  el.reportPeriod14Btn.classList.toggle('active', is14);
+  el.reportPeriod14Btn.setAttribute('aria-pressed', is14 ? 'true' : 'false');
+  el.reportPeriod30Btn.classList.toggle('active', !is14);
+  el.reportPeriod30Btn.setAttribute('aria-pressed', !is14 ? 'true' : 'false');
+}
+
+function formatConfidenceLabel(conf) {
+  const c = typeof conf === 'string' ? conf.trim().toLowerCase() : '';
+  if (c === 'high' || c === 'vysoká' || c === 'vysoka') return 'Vysoká spoľahlivosť';
+  if (c === 'medium' || c === 'stredná' || c === 'stredna') return 'Stredná spoľahlivosť';
+  if (c === 'low' || c === 'nízka' || c === 'nizka') return 'Nízka spoľahlivosť';
+  if (c === 'none' || c === 'insufficient' || c === 'nedostatok') return 'Málo dát';
+  return conf ? String(conf) : 'Bez odhadu';
+}
+
+function appendReportStatCard(container, label, value, sub, valueClass) {
+  const card = document.createElement('div');
+  card.className = 'report-stat-card';
+
+  const labelEl = document.createElement('div');
+  labelEl.className = 'report-stat-label';
+  labelEl.textContent = label;
+
+  const valueEl = document.createElement('div');
+  valueEl.className = 'report-stat-value' + (valueClass ? ' ' + valueClass : '');
+  valueEl.textContent = value;
+
+  card.appendChild(labelEl);
+  card.appendChild(valueEl);
+
+  if (sub) {
+    const subEl = document.createElement('div');
+    subEl.className = 'report-stat-sub';
+    subEl.textContent = sub;
+    card.appendChild(subEl);
+  }
+
+  container.appendChild(card);
+}
+
+function renderReportView() {
+  formatReportPeriodButtons();
+  el.reportLoadBtn.disabled = state.reportLoading;
+  el.reportLoadBtn.textContent = state.reportLoading ? 'Načítavam…' : 'Načítať report';
+  el.reportMeta.classList.remove('is-error');
+
+  if (state.reportLoading) {
+    el.reportMeta.textContent = 'Generujem report za posledných ' + state.reportPeriodDays + ' dní…';
+    return;
+  }
+
+  const data = state.reportData;
+  if (!data || !data.summary) {
+    el.reportSummary.hidden = true;
+    el.reportSummary.textContent = '';
+    el.reportNote.hidden = true;
+    el.reportNote.textContent = '';
+    el.reportActions.hidden = true;
+    return;
+  }
+
+  const s = data.summary;
+  const fromLbl = typeof data.fromDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(data.fromDate)
+    ? formatShortDate(data.fromDate)
+    : (data.fromDate || '');
+  const toLbl = typeof data.toDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(data.toDate)
+    ? formatShortDate(data.toDate)
+    : (data.toDate || '');
+  const metaParts = [];
+  if (s.clientLabel) metaParts.push(s.clientLabel);
+  if (fromLbl && toLbl) metaParts.push(fromLbl + ' – ' + toLbl);
+  metaParts.push((data.periodDays || state.reportPeriodDays) + ' dní');
+  el.reportMeta.textContent = metaParts.join(' · ');
+
+  el.reportSummary.textContent = '';
+  const avgW = toFiniteOrNull(s.avgWeightKg);
+  const chgW = toFiniteOrNull(s.weightChangeKg);
+  const weightDays = toFiniteOrNull(s.loggedWeightDays);
+  const weightSub = chgW !== null
+    ? 'Zmena ' + formatSignedDecimal(chgW, 'kg') + (weightDays !== null ? ' · ' + weightDays + ' dní' : '')
+    : (weightDays !== null ? weightDays + ' meraní' : '');
+  const weightTone = chgW !== null ? (chgW < 0 ? 'is-good' : (chgW > 0.3 ? 'is-warn' : '')) : '';
+  appendReportStatCard(
+    el.reportSummary,
+    'Priem. hmotnosť',
+    avgW !== null ? formatWeight(avgW) + ' kg' : '—',
+    weightSub,
+    weightTone
+  );
+
+  const avgKcal = toFiniteOrNull(s.avgKcal);
+  const kcalDays = toFiniteOrNull(s.loggedKcalDays);
+  appendReportStatCard(
+    el.reportSummary,
+    'Priem. kalórie',
+    avgKcal !== null ? formatNum(avgKcal) + ' kcal' : '—',
+    kcalDays !== null ? kcalDays + ' zapísaných dní' : '',
+    ''
+  );
+
+  const avgSteps = toFiniteOrNull(s.avgSteps);
+  appendReportStatCard(
+    el.reportSummary,
+    'Priem. kroky',
+    avgSteps !== null ? formatNum(avgSteps) : '—',
+    state.goal ? 'Cieľ ' + formatNum(state.goal) : '',
+    avgSteps !== null && avgSteps >= state.goal ? 'is-good' : ''
+  );
+
+  const tdee = toFiniteOrNull(s.estimatedTdeeKcal);
+  appendReportStatCard(
+    el.reportSummary,
+    'Odhad TDEE',
+    tdee !== null ? formatNum(tdee) + ' kcal' : '—',
+    formatConfidenceLabel(s.tdeeConfidence),
+    ''
+  );
+
+  const latestNavel = toFiniteOrNull(s.latestNavelCm);
+  const chgNavel = toFiniteOrNull(s.navelChangeCm);
+  appendReportStatCard(
+    el.reportSummary,
+    'Obvod pupka',
+    latestNavel !== null ? formatWeight(latestNavel) + ' cm' : '—',
+    chgNavel !== null ? 'Zmena ' + formatSignedDecimal(chgNavel, 'cm') : 'Týždenné meranie',
+    chgNavel !== null ? (chgNavel < 0 ? 'is-good' : '') : ''
+  );
+
+  const jumpCount = toFiniteOrNull(s.retentionJumpCount);
+  appendReportStatCard(
+    el.reportSummary,
+    'Skoky retencie',
+    jumpCount !== null ? String(jumpCount) : '0',
+    'dní so skokom váhy',
+    jumpCount !== null && jumpCount > 0 ? 'is-warn' : ''
+  );
+
+  el.reportSummary.hidden = false;
+
+  el.reportNote.textContent = '';
+  const noteParts = [];
+  if (data.emailSent) noteParts.push('Report bol odoslaný e-mailom.');
+  let safeDriveUrl = null;
+  if (typeof data.driveFileUrl === 'string' && data.driveFileUrl.trim()) {
+    try {
+      const parsed = new URL(data.driveFileUrl.trim());
+      if (parsed.protocol === 'https:') safeDriveUrl = parsed.toString();
+    } catch (_) {}
+  }
+  if (noteParts.length > 0 || safeDriveUrl) {
+    if (noteParts.length > 0) {
+      const span = document.createElement('span');
+      span.textContent = noteParts.join(' ') + (safeDriveUrl ? ' ' : '');
+      el.reportNote.appendChild(span);
+    }
+    if (safeDriveUrl) {
+      const a = document.createElement('a');
+      a.href = safeDriveUrl;
+      a.target = '_blank';
+      a.rel = 'noopener noreferrer';
+      a.textContent = 'Uložené na Google Drive';
+      el.reportNote.appendChild(a);
+    }
+    el.reportNote.hidden = false;
+  } else {
+    el.reportNote.hidden = true;
+  }
+
+  const hasHtml = typeof data.html === 'string' && data.html.trim().length > 0;
+  el.reportActions.hidden = !hasHtml;
+}
+
+function openReportModal() {
+  if (!state.config) return;
+  if (state.editorField) {
+    closeSimpleEditor(false);
+  }
+  el.reportModalBackdrop.hidden = false;
+  renderReportView();
+  pushHistoryOverlay('report');
+}
+
+function closeReportModal(fromPopState) {
+  if (el.reportModalBackdrop.hidden) return;
+  el.reportModalBackdrop.hidden = true;
+  if (fromPopState) {
+    removeOverlayFromStack('report');
+  } else {
+    popHistoryOverlay('report');
+  }
+}
+
+async function loadReport() {
+  if (!state.config || state.reportLoading) return;
+  if (!navigator.onLine) {
+    el.reportMeta.textContent = 'Report vyžaduje internetové pripojenie.';
+    el.reportMeta.classList.add('is-error');
+    return;
+  }
+  state.reportLoading = true;
+  renderReportView();
+  try {
+    const data = await apiCall(state.config, {
+      action: 'report',
+      days: state.reportPeriodDays === 30 ? 30 : 14
+    });
+    state.reportData = data || null;
+    state.reportLoading = false;
+    renderReportView();
+  } catch (err) {
+    state.reportLoading = false;
+    if (err instanceof AuthError) {
+      closeReportModal(false);
+      showSetup('Neplatný alebo zmenený token. Prihlás sa znova.', false);
+      return;
+    }
+    renderReportView();
+    el.reportMeta.textContent = err && err.message ? err.message : 'Nepodarilo sa načítať report.';
+    el.reportMeta.classList.add('is-error');
+  }
+}
+
+function downloadReportHtml() {
+  const data = state.reportData;
+  if (!data || typeof data.html !== 'string' || !data.html.trim()) return;
+  const filename = sanitizeReportFilename(data.filename);
+  const blob = new Blob([data.html], { type: 'text/html;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  a.rel = 'noopener';
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+  showToast('Report stiahnutý');
+}
+
+function openReportInNewWindow() {
+  const data = state.reportData;
+  if (!data || typeof data.html !== 'string' || !data.html.trim()) return;
+  const blob = new Blob([data.html], { type: 'text/html;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const win = window.open(url, '_blank', 'noopener,noreferrer');
+  if (!win) {
+    URL.revokeObjectURL(url);
+    showToast('Nové okno zablokované — použi Stiahnuť HTML.');
+    return;
+  }
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
 }
 
 function handleShortcuts() {
@@ -1893,10 +2727,47 @@ el.setupClearBtn.addEventListener('click', () => {
   showToast('Token vymazaný z mobilu');
 });
 
+el.reportBtn.addEventListener('click', () => {
+  vibrate(6);
+  openReportModal();
+});
 el.settingsBtn.addEventListener('click', () => showSetup('', true));
 el.refreshBtn.addEventListener('click', () => {
   vibrate(8);
   loadData(false);
+});
+
+el.reportCloseBtn.addEventListener('click', () => closeReportModal(false));
+el.reportModalBackdrop.addEventListener('click', e => {
+  if (e.target === el.reportModalBackdrop) closeReportModal(false);
+});
+el.reportPeriod14Btn.addEventListener('click', () => {
+  if (state.reportPeriodDays === 14) return;
+  vibrate(6);
+  state.reportPeriodDays = 14;
+  state.reportData = null;
+  el.reportMeta.textContent = 'Vybrané obdobie 14 dní — klikni Načítať report.';
+  renderReportView();
+});
+el.reportPeriod30Btn.addEventListener('click', () => {
+  if (state.reportPeriodDays === 30) return;
+  vibrate(6);
+  state.reportPeriodDays = 30;
+  state.reportData = null;
+  el.reportMeta.textContent = 'Vybrané obdobie 30 dní — klikni Načítať report.';
+  renderReportView();
+});
+el.reportLoadBtn.addEventListener('click', () => {
+  vibrate(8);
+  loadReport();
+});
+el.reportDownloadBtn.addEventListener('click', () => {
+  vibrate(8);
+  downloadReportHtml();
+});
+el.reportOpenBtn.addEventListener('click', () => {
+  vibrate(8);
+  openReportInNewWindow();
 });
 
 el.tabToday.addEventListener('click', () => switchActiveDate(state.todayKey));
@@ -1959,6 +2830,9 @@ el.editorValueBtn.addEventListener('click', () => {
   if (state.editorField === 'weight') openModal('weight');
   else if (state.editorField === 'sleepDuration') openModal('sleep');
   else if (state.editorField === 'restingHr') openModal('hr');
+  else if (state.editorField === 'kcal') openModal('kcal');
+  else if (state.editorField === 'proteinG') openModal('protein');
+  else if (state.editorField === 'navelCm') openModal('navel');
 });
 
 // Ovládanie režimu Podrobné (okamžité automatické uloženie)
@@ -1969,6 +2843,15 @@ document.querySelectorAll('[data-weight-delta]').forEach(btn => {
 el.weightValueBtn.addEventListener('click', () => {
   if (!state.hasSnapshot) return;
   openModal('weight');
+});
+
+document.querySelectorAll('[data-kcal-delta]').forEach(btn => {
+  btn.addEventListener('click', () => adjustKcal(parseInt(btn.dataset.kcalDelta, 10)));
+});
+
+el.kcalValueBtn.addEventListener('click', () => {
+  if (!state.hasSnapshot) return;
+  openModal('kcal');
 });
 
 document.querySelectorAll('[data-sleep-delta]').forEach(btn => {
@@ -1984,6 +2867,15 @@ el.ratingBtns.forEach(btn => {
   btn.addEventListener('click', () => toggleSleepQuality(parseInt(btn.dataset.rating, 10)));
 });
 
+document.querySelectorAll('[data-protein-delta]').forEach(btn => {
+  btn.addEventListener('click', () => adjustProtein(parseInt(btn.dataset.proteinDelta, 10)));
+});
+
+el.proteinValueBtn.addEventListener('click', () => {
+  if (!state.hasSnapshot) return;
+  openModal('protein');
+});
+
 document.querySelectorAll('[data-hr-delta]').forEach(btn => {
   btn.addEventListener('click', () => adjustRestingHr(parseInt(btn.dataset.hrDelta, 10)));
 });
@@ -1991,6 +2883,20 @@ document.querySelectorAll('[data-hr-delta]').forEach(btn => {
 el.hrValueBtn.addEventListener('click', () => {
   if (!state.hasSnapshot) return;
   openModal('hr');
+});
+
+document.querySelectorAll('[data-navel-delta]').forEach(btn => {
+  btn.addEventListener('click', () => adjustNavel(parseFloat(btn.dataset.navelDelta)));
+});
+
+el.navelValueBtn.addEventListener('click', () => {
+  if (!state.hasSnapshot) return;
+  openModal('navel');
+});
+
+// Príznaky retencie (1-tap auto-save)
+el.flagBtns.forEach(btn => {
+  btn.addEventListener('click', () => toggleRetentionFlag(btn.dataset.flag));
 });
 
 // Aktivita a tréning (Relax nikdy nevynucuje Full Body A/B/C)
@@ -2044,9 +2950,15 @@ el.modalClearBtn.addEventListener('click', () => {
   if (mode === 'weight') {
     applyDayPatch({ weight: null }, 'Hmotnosť vymazaná', 'Uložené · hmotnosť');
   } else if (mode === 'sleep') {
-    applyDayPatch({ sleepDuration: null }, 'Spánok vymazaný', 'Uložené · spánok');
+    applyDayPatch({ sleepDuration: null, sleepDurationMin: null }, 'Spánok vymazaný', 'Uložené · spánok');
   } else if (mode === 'hr') {
     applyDayPatch({ restingHr: null }, 'Tep vymazaný', 'Uložené · tep');
+  } else if (mode === 'kcal') {
+    applyDayPatch({ kcal: null }, 'Kalórie vymazané', 'Uložené · kalórie');
+  } else if (mode === 'protein') {
+    applyDayPatch({ proteinG: null }, 'Bielkoviny vymazané', 'Uložené · bielkoviny');
+  } else if (mode === 'navel') {
+    applyDayPatch({ navelCm: null }, 'Obvod pupka vymazaný', 'Uložené · pupok');
   }
 });
 
@@ -2090,7 +3002,7 @@ el.modalForm.addEventListener('submit', e => {
     }
     const formatted = minutesToSleep(mins);
     closeModal(false);
-    applyDayPatch({ sleepDuration: formatted }, 'Spánok: ' + formatted, 'Uložené · spánok');
+    applyDayPatch({ sleepDuration: formatted, sleepDurationMin: mins }, 'Spánok: ' + formatted, 'Uložené · spánok');
     return;
   }
 
@@ -2106,6 +3018,48 @@ el.modalForm.addEventListener('submit', e => {
     }
     closeModal(false);
     applyDayPatch({ restingHr: hr }, 'Pokojový tep: ' + hr + ' bpm', 'Uložené · tep');
+    return;
+  }
+
+  if (state.modalMode === 'kcal') {
+    if (!/^\d+$/.test(raw)) {
+      showToast('Zadaj celé nezáporné číslo.');
+      return;
+    }
+    const kcal = parseInt(raw, 10);
+    if (kcal < 0 || kcal > 12000) {
+      showToast('Kalórie musia byť medzi 0 a 12 000 kcal.');
+      return;
+    }
+    closeModal(false);
+    applyDayPatch({ kcal: kcal }, 'Kalórie: ' + formatNum(kcal) + ' kcal', 'Uložené · kalórie');
+    return;
+  }
+
+  if (state.modalMode === 'protein') {
+    if (!/^\d+$/.test(raw)) {
+      showToast('Zadaj celé nezáporné číslo.');
+      return;
+    }
+    const protein = parseInt(raw, 10);
+    if (protein < 0 || protein > 500) {
+      showToast('Bielkoviny musia byť medzi 0 a 500 g.');
+      return;
+    }
+    closeModal(false);
+    applyDayPatch({ proteinG: protein }, 'Bielkoviny: ' + formatNum(protein) + ' g', 'Uložené · bielkoviny');
+    return;
+  }
+
+  if (state.modalMode === 'navel') {
+    const num = parseFloat(raw.replace(',', '.'));
+    if (!isFinite(num) || num < 40 || num > 200) {
+      showToast('Zadaj obvod medzi 40 a 200 cm.');
+      return;
+    }
+    const rounded = Math.round(num * 10) / 10;
+    closeModal(false);
+    applyDayPatch({ navelCm: rounded }, 'Obvod pupka: ' + formatWeight(rounded) + ' cm', 'Uložené · pupok');
   }
 });
 
@@ -2148,10 +3102,24 @@ state.queue = loadQueue();
 
 const cached = loadSnapshot();
 if (cached) {
-  state.goal = cached.goal || 10000;
-  state.maxSteps = cached.maxSteps || 100000;
-  state.defaults = cached.defaults || state.defaults;
-  state.serverDays = cached.days || {};
+  state.clientLabel = typeof cached.clientLabel === 'string' ? cached.clientLabel.trim() : '';
+  state.enabledModules = normalizeEnabledModules(cached.enabledModules);
+  const cachedGoals = cached.goals && typeof cached.goals === 'object' ? cached.goals : {};
+  state.goal = toFiniteOrNull(cachedGoals.steps) || toFiniteOrNull(cached.goal) || 10000;
+  state.maxSteps = toFiniteOrNull(cached.maxSteps) || 100000;
+  state.goals = {
+    steps: state.goal,
+    kcal: toFiniteOrNull(cachedGoals.kcal),
+    proteinG: toFiniteOrNull(cachedGoals.proteinG)
+  };
+  state.defaults = normalizeDefaults(cached.defaults);
+  const rawDays = cached.days && typeof cached.days === 'object' ? cached.days : {};
+  const cachedToday = cached.todayKey || getLocalTodayKey();
+  const normalizedDays = {};
+  Object.keys(rawDays).forEach(k => {
+    normalizedDays[k] = normalizeDayObject(rawDays[k], k, cachedToday);
+  });
+  state.serverDays = normalizedDays;
   state.lastLoadedAt = cached.savedAt || 0;
   state.hasSnapshot = true;
   rebuildDateWindow(cached.todayKey);
