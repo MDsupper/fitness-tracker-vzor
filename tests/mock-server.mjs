@@ -157,6 +157,72 @@ function sendJson(res, status, obj) {
   res.end(body);
 }
 
+function buildMockReport(days) {
+  const allRows = [];
+  for (let i = days + 5; i >= 0; i--) {
+    const k = shiftDateKey(todayKey, -i);
+    allRows.push(mockState.days[k] || makeDayMeta(k, todayKey, { exists: false }));
+  }
+  const rollingAll = reportEngine.computeRollingWeightAvg(allRows, 7);
+  const offset = allRows.length - days;
+  const rows = allRows.slice(offset);
+  const rollingAvg = rollingAll.slice(offset);
+  const jumps = reportEngine.detectRetentionJumps(rows, 0.4);
+  const tdee = reportEngine.estimateTdee(rows);
+  const weeklyTable = reportEngine.buildWeeklyTable(rows);
+
+  const weights = rows.map((r) => r.weight).filter((v) => typeof v === 'number');
+  const steps = rows.map((r) => r.steps).filter((v) => typeof v === 'number' && v > 0);
+  const navels = rows.map((r) => r.navelCm).filter((v) => typeof v === 'number');
+  const summary = {
+    clientLabel: mockState.clientLabel,
+    avgWeightKg: weights.length ? Number((weights.reduce((a, b) => a + b, 0) / weights.length).toFixed(2)) : null,
+    weightChangeKg: tdee.weightChangeKg,
+    first7AvgWeightKg: tdee.first7AvgWeightKg,
+    last7AvgWeightKg: tdee.last7AvgWeightKg,
+    avgKcal: tdee.avgKcal,
+    avgSteps: steps.length ? Math.round(steps.reduce((a, b) => a + b, 0) / steps.length) : null,
+    estimatedTdeeKcal: tdee.estimatedTdeeKcal,
+    tdeeConfidence: tdee.tdeeConfidence,
+    loggedWeightDays: tdee.loggedWeightDays,
+    loggedKcalDays: tdee.loggedKcalDays,
+    retentionJumpCount: jumps.length,
+    latestNavelCm: navels.length ? navels[navels.length - 1] : null,
+    navelChangeCm: navels.length >= 2 ? Number((navels[navels.length - 1] - navels[0]).toFixed(1)) : 0
+  };
+
+  const fromDate = rows[0].key;
+  const toDate = rows[rows.length - 1].key;
+  const generatedAt = new Date().toISOString().slice(0, 16).replace('T', ' ');
+  const html = reportEngine.buildReportHtml({
+    clientLabel: mockState.clientLabel,
+    periodDays: days,
+    fromDate,
+    toDate,
+    generatedAt,
+    goalSteps: mockState.goalSteps,
+    goalKcal: mockState.goalKcal,
+    rows,
+    rollingAvg,
+    jumps,
+    tdee,
+    weeklyTable,
+    summary
+  });
+
+  return {
+    periodDays: days,
+    fromDate,
+    toDate,
+    generatedAt,
+    filename: `kroky-den-report-${days}d-${toDate}.html`,
+    summary,
+    html,
+    driveFileUrl: null,
+    emailSent: false
+  };
+}
+
 function handleMockApi(payload, res) {
   const action = payload && typeof payload.action === 'string' ? payload.action : '';
 
@@ -236,70 +302,9 @@ function handleMockApi(payload, res) {
         error: 'Povolený rozsah reportu je iba 14 alebo 30 dní.'
       });
     }
-    const allRows = [];
-    for (let i = days + 5; i >= 0; i--) {
-      const k = shiftDateKey(todayKey, -i);
-      allRows.push(mockState.days[k] || makeDayMeta(k, todayKey, { exists: false }));
-    }
-    const rollingAll = reportEngine.computeRollingWeightAvg(allRows, 7);
-    const offset = allRows.length - days;
-    const rows = allRows.slice(offset);
-    const rollingAvg = rollingAll.slice(offset);
-    const jumps = reportEngine.detectRetentionJumps(rows, 0.4);
-    const tdee = reportEngine.estimateTdee(rows);
-    const weeklyTable = reportEngine.buildWeeklyTable(rows);
-
-    const weights = rows.map((r) => r.weight).filter((v) => typeof v === 'number');
-    const steps = rows.map((r) => r.steps).filter((v) => typeof v === 'number' && v > 0);
-    const navels = rows.map((r) => r.navelCm).filter((v) => typeof v === 'number');
-    const summary = {
-      clientLabel: mockState.clientLabel,
-      avgWeightKg: weights.length ? Number((weights.reduce((a, b) => a + b, 0) / weights.length).toFixed(2)) : null,
-      weightChangeKg: tdee.weightChangeKg,
-      first7AvgWeightKg: tdee.first7AvgWeightKg,
-      last7AvgWeightKg: tdee.last7AvgWeightKg,
-      avgKcal: tdee.avgKcal,
-      avgSteps: steps.length ? Math.round(steps.reduce((a, b) => a + b, 0) / steps.length) : null,
-      estimatedTdeeKcal: tdee.estimatedTdeeKcal,
-      tdeeConfidence: tdee.tdeeConfidence,
-      loggedWeightDays: tdee.loggedWeightDays,
-      loggedKcalDays: tdee.loggedKcalDays,
-      retentionJumpCount: jumps.length,
-      latestNavelCm: navels.length ? navels[navels.length - 1] : null,
-      navelChangeCm: navels.length >= 2 ? Number((navels[navels.length - 1] - navels[0]).toFixed(1)) : 0
-    };
-
-    const fromDate = rows[0].key;
-    const toDate = rows[rows.length - 1].key;
-    const html = reportEngine.buildReportHtml({
-      clientLabel: mockState.clientLabel,
-      periodDays: days,
-      fromDate,
-      toDate,
-      generatedAt: new Date().toISOString().slice(0, 16).replace('T', ' '),
-      goalSteps: mockState.goalSteps,
-      goalKcal: mockState.goalKcal,
-      rows,
-      rollingAvg,
-      jumps,
-      tdee,
-      weeklyTable,
-      summary
-    });
-
     return sendJson(res, 200, {
       ok: true,
-      data: {
-        periodDays: days,
-        fromDate,
-        toDate,
-        generatedAt: new Date().toISOString().slice(0, 16).replace('T', ' '),
-        filename: `kroky-den-report-${days}d-${toDate}.html`,
-        summary,
-        html,
-        driveFileUrl: null,
-        emailSent: false
-      }
+      data: buildMockReport(days)
     });
   }
 
@@ -327,6 +332,18 @@ export function createMockServer() {
       return;
     }
 
+    if (req.method === 'GET' && reqUrl.pathname === '/mock-report-preview') {
+      const requested = Number(reqUrl.searchParams.get('days') || '14');
+      const days = requested === 30 ? 30 : 14;
+      const report = buildMockReport(days);
+      res.writeHead(200, {
+        'Content-Type': 'text/html; charset=utf-8',
+        'Cache-Control': 'no-store'
+      });
+      res.end(report.html);
+      return;
+    }
+
     if (req.method !== 'GET' && req.method !== 'HEAD') {
       res.writeHead(405);
       res.end('Method Not Allowed');
@@ -348,6 +365,28 @@ export function createMockServer() {
         return;
       }
       const ext = path.extname(fullPath).toLowerCase();
+      if (reqUrl.pathname === '/app.js' && process.env.QA_PROXY_MOCK === '1') {
+        fs.readFile(fullPath, 'utf8', (readErr, src) => {
+          if (readErr) {
+            res.writeHead(500);
+            res.end('Internal Server Error');
+            return;
+          }
+          const patched = src
+            .replace('fetch(cfg.apiUrl, {', "fetch('/mock-api', {")
+            .replace("'serviceWorker' in navigator", 'false');
+          res.writeHead(200, {
+            'Content-Type': MIME_TYPES[ext] || 'application/javascript; charset=utf-8',
+            'Cache-Control': 'no-store'
+          });
+          if (req.method === 'HEAD') {
+            res.end();
+            return;
+          }
+          res.end(patched);
+        });
+        return;
+      }
       res.writeHead(200, {
         'Content-Type': MIME_TYPES[ext] || 'application/octet-stream',
         'Cache-Control': 'no-cache'
