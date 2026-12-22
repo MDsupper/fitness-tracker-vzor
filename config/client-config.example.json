@@ -1,0 +1,39 @@
+{
+  "clientLabel": "Klient Ukážka",
+  "timezone": "Europe/Bratislava",
+  "enabledModules": [
+    "steps",
+    "weight",
+    "sleep",
+    "training",
+    "kcal",
+    "retention_flags",
+    "navel_cm"
+  ],
+  "optionalModules": [
+    "protein_g",
+    "resting_hr",
+    "menstruation"
+  ],
+  "goals": {
+    "steps": 10000,
+    "maxSteps": 100000,
+    "kcal": 2200,
+    "proteinG": 150
+  },
+  "report": {
+    "defaultPeriodDays": 14,
+    "supportedPeriods": [14, 30],
+    "scaleJumpThresholdKg": 0.4,
+    "folderId": "<REPORT_FOLDER_ID>",
+    "email": "<CLIENT_EMAIL>",
+    "autoWeeklyEnabled": false
+  },
+  "api": {
+    "spreadsheetId": "<SPREADSHEET_ID>",
+    "webAppUrl": "https://script.google.com/macros/s/<DEPLOYMENT_ID>/exec",
+    "tokenPropertyName": "STEPS_API_TOKEN",
+    "minTokenLength": 32,
+    "opIdHistoryLimit": 300
+  }
+}
