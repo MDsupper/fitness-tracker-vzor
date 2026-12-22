@@ -1,0 +1,46 @@
+{
+  "name": "Kroky & Deň Tracker",
+  "short_name": "Kroky",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#F5F5F2",
+  "theme_color": "#F5F5F2",
+  "icons": [
+    {
+      "src": "./icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "./icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "./icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "+1 000 krokov",
+      "short_name": "+1 000",
+      "description": "Rýchlo pripočíta 1 000 krokov na dnešok",
+      "url": "./?quick=add1000",
+      "icons": [{ "src": "./icon-192.png", "sizes": "192x192", "type": "image/png" }]
+    },
+    {
+      "name": "Ranný zápis",
+      "short_name": "Deň",
+      "description": "Otvorí zápis hmotnosti, spánku, tepu a tréningu",
+      "url": "./?tab=day",
+      "icons": [{ "src": "./icon-192.png", "sizes": "192x192", "type": "image/png" }]
+    }
+  ]
+}

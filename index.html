@@ -1,0 +1,570 @@
+<!DOCTYPE html>
+<html lang="sk">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+  <meta name="referrer" content="no-referrer">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self' https://script.google.com https://script.googleusercontent.com; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'">
+  <meta name="theme-color" content="#F5F5F2">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <title>Kroky &amp; Deň</title>
+  <link rel="manifest" href="./manifest.json">
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%23141413'/%3E%3Cpath d='M16 43l10-12 8 8 14-18' fill='none' stroke='%23ffffff' stroke-width='5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+  <link rel="apple-touch-icon" href="./icon-192.png">
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Hlavná plocha nad spodnou navigáciou (editor aj toast sú ukotvené presne na jej spodný okraj) -->
+    <div class="stage">
+      <div class="app-scroll" id="appScroll">
+        <main class="app">
+          <!-- Úvodné nastavenie / správa tokenu -->
+          <section class="card setup-card" id="setupView" hidden>
+            <div class="setup-head">
+              <h1>Pripojenie tabuľky</h1>
+              <p class="setup-sub">URL aj token sa uložia výhradne lokálne do tohto prehliadača.</p>
+            </div>
+
+            <form class="setup-form" id="setupForm" autocomplete="off">
+              <label class="field">
+                <span class="field-label">Apps Script Web App URL (končí na /exec)</span>
+                <input
+                  class="manual-input"
+                  id="apiUrlInput"
+                  type="url"
+                  placeholder="https://script.google.com/macros/s/.../exec"
+                  autocomplete="off"
+                  spellcheck="false"
+                  required
+                >
+              </label>
+
+              <label class="field">
+                <span class="field-label">Tajný token (min. 32 znakov)</span>
+                <input
+                  class="manual-input"
+                  id="tokenInput"
+                  type="password"
+                  placeholder="Vlož token z PropertiesService"
+                  autocomplete="off"
+                  spellcheck="false"
+                  required
+                >
+              </label>
+
+              <p class="setup-error" id="setupError" hidden></p>
+
+              <button class="btn-solid" id="setupSaveBtn" type="submit">Uložiť a pripojiť</button>
+              <button class="btn-ghost" id="setupCancelBtn" type="button" hidden>Späť</button>
+              <button class="btn-danger-ghost" id="setupClearBtn" type="button" hidden>Vymazať uložený token z mobilu</button>
+            </form>
+          </section>
+
+          <!-- Hlavná aplikácia -->
+          <div class="main-view" id="appView" hidden>
+            <!-- 1. Horný riadok: stav, Report, Nastavenia, Obnoviť -->
+            <header class="topbar">
+              <div class="status-meta" id="statusWrap" role="status" aria-live="polite">
+                <span class="status">
+                  <span class="dot" id="statusDot" aria-hidden="true"></span>
+                  <span id="statusText">Načítavam…</span>
+                </span>
+                <span class="client-label" id="clientLabel" hidden></span>
+              </div>
+              <div class="topbar-actions">
+                <button class="icon-btn" id="reportBtn" type="button" aria-label="Otvoriť report">Report</button>
+                <button class="icon-btn" id="settingsBtn" type="button" aria-label="Nastavenia pripojenia">Nastavenia</button>
+                <button class="icon-btn" id="refreshBtn" type="button" aria-label="Obnoviť dáta">Obnoviť</button>
+              </div>
+            </header>
+
+            <!-- 2. Prepínač Dnes / Včera / vybraný konkrétny deň -->
+            <div class="segmented date-segmented" id="dateSegmented" role="group" aria-label="Výber dňa">
+              <button class="seg-btn active" id="tabToday" type="button" aria-pressed="true">Dnes</button>
+              <button class="seg-btn" id="tabYesterday" type="button" aria-pressed="false">
+                <span>Včera</span>
+                <span class="seg-dot" id="yesterdayDot" hidden aria-label="Nevyplnené údaje"></span>
+              </button>
+              <button class="seg-btn" id="tabOther" type="button" hidden aria-pressed="false"></button>
+            </div>
+
+            <!-- OBRAZOVKA: KROKY -->
+            <section class="tab-panel" id="panelSteps" data-module="steps" aria-label="Kroky">
+              <!-- Upozornenie na chýbajúce údaje zo včera (len ak niečo chýba) -->
+              <button class="missing-banner" id="missingBanner" type="button" hidden>
+                <span class="missing-banner-dot" aria-hidden="true"></span>
+                <span class="missing-banner-text" id="missingBannerText"></span>
+                <span class="missing-banner-cta">Doplniť</span>
+              </button>
+
+              <!-- 3. Karta vybraného dňa -->
+              <section class="card hero-card" aria-label="Počet krokov vybraného dňa">
+                <div class="date-label">
+                  <span id="dateLabel"></span>
+                </div>
+
+                <div class="count-wrap">
+                  <button class="count-btn" id="stepCountBtn" type="button" aria-label="Zadať presný počet krokov">
+                    <span class="count" id="stepCount">0</span>
+                    <span class="edit-hint" aria-hidden="true">
+                      <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                        <path d="M12 20h9"></path>
+                        <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"></path>
+                      </svg>
+                    </span>
+                  </button>
+                  <span class="unit">krokov</span>
+                </div>
+
+                <div class="track" aria-hidden="true">
+                  <div class="fill" id="progressFill"></div>
+                </div>
+
+                <div class="progress-meta">
+                  <span id="progressStatus">Cieľ: 10 000</span>
+                  <strong id="progressPct">0 %</strong>
+                </div>
+              </section>
+
+              <!-- 4. Samostatná karta Posledných 7 dní s grafom a čiarou cieľa -->
+              <section class="card card-recent" aria-label="Trend krokov za posledných 7 dní">
+                <div class="section-head">
+                  <h2 class="section-title">Posledných 7 dní</h2>
+                  <div class="section-hint goal-legend">
+                    <span class="goal-legend-line" aria-hidden="true"></span>
+                    <span id="chartGoalLabel">10 000</span>
+                    <span class="hint-sep" aria-hidden="true">·</span>
+                    <span>Ťukni na deň</span>
+                  </div>
+                </div>
+                <div class="recent-chart" id="recentGrid"></div>
+              </section>
+
+              <!-- 5. Ovládacie tlačidlá v zóne palca (bez prekrývania grafu alebo navigácie) -->
+              <div class="steps-controls" aria-label="Pridať alebo odpočítať kroky">
+                <div class="grid-4">
+                  <button class="step-btn primary" type="button" data-delta="100" aria-label="Pridať 100 krokov">+100</button>
+                  <button class="step-btn primary" type="button" data-delta="200" aria-label="Pridať 200 krokov">+200</button>
+                  <button class="step-btn primary" type="button" data-delta="500" aria-label="Pridať 500 krokov">+500</button>
+                  <button class="step-btn primary" type="button" data-delta="1000" aria-label="Pridať 1 000 krokov">+1 000</button>
+                </div>
+                <div class="grid-4">
+                  <button class="step-btn secondary minus" type="button" data-delta="-100" aria-label="Odpočítať 100 krokov">−100</button>
+                  <button class="step-btn secondary minus" type="button" data-delta="-200" aria-label="Odpočítať 200 krokov">−200</button>
+                  <button class="step-btn secondary minus" type="button" data-delta="-500" aria-label="Odpočítať 500 krokov">−500</button>
+                  <button class="step-btn secondary minus" type="button" data-delta="-1000" aria-label="Odpočítať 1 000 krokov">−1 000</button>
+                </div>
+              </div>
+            </section>
+
+            <!-- OBRAZOVKA: DEŇ -->
+            <section class="tab-panel panel-day" id="panelDay" aria-label="Denný záznam" hidden>
+              <!-- 3. Výber dňa v týždni -->
+              <section class="card card-strip" aria-label="Výber dňa v týždni">
+                <div class="strip-grid" id="dayStripGrid"></div>
+              </section>
+
+              <!-- 4. Prepínač režimu zadávania: Jednoduché / Podrobné -->
+              <div class="segmented mode-segmented" id="dayModeSwitch" role="group" aria-label="Režim zadávania">
+                <button class="seg-btn active" id="modeSimpleBtn" type="button" aria-pressed="true">Jednoduché</button>
+                <button class="seg-btn" id="modeDetailedBtn" type="button" aria-pressed="false">Podrobné</button>
+              </div>
+
+              <!-- REŽIM: JEDNODUCHÉ (kompaktná 2-stĺpcová mriežka + spodný editor) -->
+              <div class="mode-panel" id="daySimpleView">
+                <div class="simple-grid" id="daySimpleGrid">
+                  <!-- Hmotnosť -->
+                  <button class="card simple-metric-card" id="simpleWeightCard" type="button" data-editor="weight" data-module="weight" aria-haspopup="dialog" aria-controls="simpleEditorSheet">
+                    <span class="simple-card-top">
+                      <span class="simple-card-title">Hmotnosť</span>
+                      <span class="simple-card-chevron" aria-hidden="true">
+                        <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                          <path d="m9 18 6-6-6-6"></path>
+                        </svg>
+                      </span>
+                    </span>
+                    <span class="simple-card-main">
+                      <span class="simple-card-value" id="simpleWeightValue">—</span>
+                      <span class="simple-card-unit">kg</span>
+                    </span>
+                    <span class="simple-card-hint" id="simpleWeightHint">Upraviť klepnutím</span>
+                  </button>
+
+                  <!-- Kalórie -->
+                  <button class="card simple-metric-card" id="simpleKcalCard" type="button" data-editor="kcal" data-module="kcal" aria-haspopup="dialog" aria-controls="simpleEditorSheet">
+                    <span class="simple-card-top">
+                      <span class="simple-card-title">Kalórie</span>
+                      <span class="simple-card-chevron" aria-hidden="true">
+                        <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                          <path d="m9 18 6-6-6-6"></path>
+                        </svg>
+                      </span>
+                    </span>
+                    <span class="simple-card-main">
+                      <span class="simple-card-value" id="simpleKcalValue">—</span>
+                      <span class="simple-card-unit">kcal</span>
+                    </span>
+                    <span class="simple-card-hint" id="simpleKcalHint">Upraviť klepnutím</span>
+                  </button>
+
+                  <!-- Dĺžka spánku -->
+                  <button class="card simple-metric-card" id="simpleSleepCard" type="button" data-editor="sleepDuration" data-module="sleep" aria-haspopup="dialog" aria-controls="simpleEditorSheet">
+                    <span class="simple-card-top">
+                      <span class="simple-card-title">Spánok</span>
+                      <span class="simple-card-chevron" aria-hidden="true">
+                        <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                          <path d="m9 18 6-6-6-6"></path>
+                        </svg>
+                      </span>
+                    </span>
+                    <span class="simple-card-main">
+                      <span class="simple-card-value" id="simpleSleepValue">—</span>
+                    </span>
+                    <span class="simple-card-hint" id="simpleSleepHint">Upraviť klepnutím</span>
+                  </button>
+
+                  <!-- Kvalita spánku -->
+                  <button class="card simple-metric-card" id="simpleQualityCard" type="button" data-editor="sleepQuality" data-module="sleep" aria-haspopup="dialog" aria-controls="simpleEditorSheet">
+                    <span class="simple-card-top">
+                      <span class="simple-card-title">Kvalita</span>
+                      <span class="simple-card-chevron" aria-hidden="true">
+                        <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                          <path d="m9 18 6-6-6-6"></path>
+                        </svg>
+                      </span>
+                    </span>
+                    <span class="simple-card-main">
+                      <span class="simple-card-value" id="simpleQualityValue">—</span>
+                    </span>
+                    <span class="simple-card-hint" id="simpleQualityHint">Upraviť klepnutím</span>
+                  </button>
+
+                  <!-- Bielkoviny (voliteľný modul) -->
+                  <button class="card simple-metric-card" id="simpleProteinCard" type="button" data-editor="proteinG" data-module="protein_g" aria-haspopup="dialog" aria-controls="simpleEditorSheet" hidden>
+                    <span class="simple-card-top">
+                      <span class="simple-card-title">Bielkoviny</span>
+                      <span class="simple-card-chevron" aria-hidden="true">
+                        <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                          <path d="m9 18 6-6-6-6"></path>
+                        </svg>
+                      </span>
+                    </span>
+                    <span class="simple-card-main">
+                      <span class="simple-card-value" id="simpleProteinValue">—</span>
+                      <span class="simple-card-unit">g</span>
+                    </span>
+                    <span class="simple-card-hint" id="simpleProteinHint">Upraviť klepnutím</span>
+                  </button>
+
+                  <!-- Pokojový tep (voliteľný modul) -->
+                  <button class="card simple-metric-card" id="simpleHrCard" type="button" data-editor="restingHr" data-module="resting_hr" aria-haspopup="dialog" aria-controls="simpleEditorSheet" hidden>
+                    <span class="simple-card-top">
+                      <span class="simple-card-title">Pokojový tep</span>
+                      <span class="simple-card-chevron" aria-hidden="true">
+                        <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                          <path d="m9 18 6-6-6-6"></path>
+                        </svg>
+                      </span>
+                    </span>
+                    <span class="simple-card-main">
+                      <span class="simple-card-value" id="simpleHrValue">—</span>
+                      <span class="simple-card-unit">bpm</span>
+                    </span>
+                    <span class="simple-card-hint" id="simpleHrHint">Upraviť klepnutím</span>
+                  </button>
+
+                  <!-- Obvod pupka (týždenne) -->
+                  <button class="card simple-metric-card" id="simpleNavelCard" type="button" data-editor="navelCm" data-module="navel_cm" aria-haspopup="dialog" aria-controls="simpleEditorSheet">
+                    <span class="simple-card-top">
+                      <span class="simple-card-title">Obvod pupka</span>
+                      <span class="simple-card-chevron" aria-hidden="true">
+                        <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                          <path d="m9 18 6-6-6-6"></path>
+                        </svg>
+                      </span>
+                    </span>
+                    <span class="simple-card-main">
+                      <span class="simple-card-value" id="simpleNavelValue">—</span>
+                      <span class="simple-card-unit">cm</span>
+                    </span>
+                    <span class="simple-card-hint" id="simpleNavelHint">Týždenne</span>
+                  </button>
+                </div>
+              </div>
+
+              <!-- REŽIM: PODROBNÉ (kompaktné ovládanie so všetkými +/− tlačidlami) -->
+              <div class="mode-panel" id="dayDetailedView" hidden>
+                <!-- Hmotnosť -->
+                <section class="card day-card" data-module="weight" aria-label="Hmotnosť">
+                  <div class="card-top-row">
+                    <h2 class="section-title no-margin">Hmotnosť</h2>
+                    <span class="suggestion-pill" id="weightHint" hidden></span>
+                  </div>
+                  <div class="stepper-row">
+                    <button class="mini-step-btn" type="button" data-weight-delta="-0.5" aria-label="Znížiť hmotnosť o 0,5 kg">−0,5</button>
+                    <button class="mini-step-btn" type="button" data-weight-delta="-0.1" aria-label="Znížiť hmotnosť o 0,1 kg">−0,1</button>
+                    <button class="value-btn" id="weightValueBtn" type="button" aria-label="Zadať presnú hmotnosť">
+                      <span class="value-inner">
+                        <span class="value-main" id="weightValue">—</span>
+                        <span class="value-unit">kg</span>
+                      </span>
+                    </button>
+                    <button class="mini-step-btn" type="button" data-weight-delta="0.1" aria-label="Zvýšiť hmotnosť o 0,1 kg">+0,1</button>
+                    <button class="mini-step-btn" type="button" data-weight-delta="0.5" aria-label="Zvýšiť hmotnosť o 0,5 kg">+0,5</button>
+                  </div>
+                </section>
+
+                <!-- Kalórie -->
+                <section class="card day-card" data-module="kcal" aria-label="Kalórie">
+                  <div class="card-top-row">
+                    <h2 class="section-title no-margin">Kalórie</h2>
+                    <span class="suggestion-pill" id="kcalHint" hidden></span>
+                  </div>
+                  <div class="stepper-row">
+                    <button class="mini-step-btn" type="button" data-kcal-delta="-250" aria-label="Znížiť kalórie o 250">−250</button>
+                    <button class="mini-step-btn" type="button" data-kcal-delta="-50" aria-label="Znížiť kalórie o 50">−50</button>
+                    <button class="value-btn" id="kcalValueBtn" type="button" aria-label="Zadať presné kalórie">
+                      <span class="value-inner">
+                        <span class="value-main" id="kcalValue">—</span>
+                        <span class="value-unit">kcal</span>
+                      </span>
+                    </button>
+                    <button class="mini-step-btn" type="button" data-kcal-delta="50" aria-label="Zvýšiť kalórie o 50">+50</button>
+                    <button class="mini-step-btn" type="button" data-kcal-delta="250" aria-label="Zvýšiť kalórie o 250">+250</button>
+                  </div>
+                </section>
+
+                <!-- Dĺžka spánku -->
+                <section class="card day-card" data-module="sleep" aria-label="Dĺžka spánku">
+                  <div class="card-top-row">
+                    <h2 class="section-title no-margin">Dĺžka spánku</h2>
+                    <span class="suggestion-pill" id="sleepHint" hidden></span>
+                  </div>
+                  <div class="stepper-row">
+                    <button class="mini-step-btn" type="button" data-sleep-delta="-30" aria-label="Skrátiť spánok o 30 minút">−30m</button>
+                    <button class="mini-step-btn" type="button" data-sleep-delta="-15" aria-label="Skrátiť spánok o 15 minút">−15m</button>
+                    <button class="value-btn" id="sleepValueBtn" type="button" aria-label="Zadať presnú dĺžku spánku">
+                      <span class="value-inner">
+                        <span class="value-main" id="sleepValue">—</span>
+                      </span>
+                    </button>
+                    <button class="mini-step-btn" type="button" data-sleep-delta="15" aria-label="Predĺžiť spánok o 15 minút">+15m</button>
+                    <button class="mini-step-btn" type="button" data-sleep-delta="30" aria-label="Predĺžiť spánok o 30 minút">+30m</button>
+                  </div>
+                </section>
+
+                <!-- Kvalita spánku -->
+                <section class="card day-card" data-module="sleep" aria-label="Kvalita spánku">
+                  <div class="card-top-row">
+                    <h2 class="section-title no-margin">Kvalita spánku</h2>
+                    <span class="value-subtle" id="qualityHint">nevyplnené</span>
+                  </div>
+                  <div class="rating-row" id="ratingRow" role="group" aria-label="Hodnotenie kvality spánku od 1 do 5">
+                    <button class="rating-btn" type="button" data-rating="1" aria-pressed="false" aria-label="Kvalita 1 z 5">1</button>
+                    <button class="rating-btn" type="button" data-rating="2" aria-pressed="false" aria-label="Kvalita 2 z 5">2</button>
+                    <button class="rating-btn" type="button" data-rating="3" aria-pressed="false" aria-label="Kvalita 3 z 5">3</button>
+                    <button class="rating-btn" type="button" data-rating="4" aria-pressed="false" aria-label="Kvalita 4 z 5">4</button>
+                    <button class="rating-btn" type="button" data-rating="5" aria-pressed="false" aria-label="Kvalita 5 z 5">5</button>
+                  </div>
+                </section>
+
+                <!-- Bielkoviny (voliteľný modul) -->
+                <section class="card day-card" data-module="protein_g" aria-label="Bielkoviny" hidden>
+                  <div class="card-top-row">
+                    <h2 class="section-title no-margin">Bielkoviny</h2>
+                    <span class="suggestion-pill" id="proteinHint" hidden></span>
+                  </div>
+                  <div class="stepper-row">
+                    <button class="mini-step-btn" type="button" data-protein-delta="-20" aria-label="Znížiť bielkoviny o 20 g">−20</button>
+                    <button class="mini-step-btn" type="button" data-protein-delta="-5" aria-label="Znížiť bielkoviny o 5 g">−5</button>
+                    <button class="value-btn" id="proteinValueBtn" type="button" aria-label="Zadať presné bielkoviny">
+                      <span class="value-inner">
+                        <span class="value-main" id="proteinValue">—</span>
+                        <span class="value-unit">g</span>
+                      </span>
+                    </button>
+                    <button class="mini-step-btn" type="button" data-protein-delta="5" aria-label="Zvýšiť bielkoviny o 5 g">+5</button>
+                    <button class="mini-step-btn" type="button" data-protein-delta="20" aria-label="Zvýšiť bielkoviny o 20 g">+20</button>
+                  </div>
+                </section>
+
+                <!-- Pokojový tep (voliteľný modul) -->
+                <section class="card day-card" data-module="resting_hr" aria-label="Pokojový tep" hidden>
+                  <div class="card-top-row">
+                    <h2 class="section-title no-margin">Pokojový tep</h2>
+                    <span class="suggestion-pill" id="hrHint" hidden></span>
+                  </div>
+                  <div class="stepper-row">
+                    <button class="mini-step-btn" type="button" data-hr-delta="-5" aria-label="Znížiť pokojový tep o 5">−5</button>
+                    <button class="mini-step-btn" type="button" data-hr-delta="-1" aria-label="Znížiť pokojový tep o 1">−1</button>
+                    <button class="value-btn" id="hrValueBtn" type="button" aria-label="Zadať presný pokojový tep">
+                      <span class="value-inner">
+                        <span class="value-main" id="hrValue">—</span>
+                        <span class="value-unit">bpm</span>
+                      </span>
+                    </button>
+                    <button class="mini-step-btn" type="button" data-hr-delta="1" aria-label="Zvýšiť pokojový tep o 1">+1</button>
+                    <button class="mini-step-btn" type="button" data-hr-delta="5" aria-label="Zvýšiť pokojový tep o 5">+5</button>
+                  </div>
+                </section>
+
+                <!-- Obvod pupka (týždenne) -->
+                <section class="card day-card" data-module="navel_cm" aria-label="Obvod pupka">
+                  <div class="card-top-row">
+                    <h2 class="section-title no-margin">Obvod pupka</h2>
+                    <span class="suggestion-pill" id="navelHint" hidden></span>
+                  </div>
+                  <div class="stepper-row">
+                    <button class="mini-step-btn" type="button" data-navel-delta="-1" aria-label="Znížiť obvod pupka o 1,0 cm">−1,0</button>
+                    <button class="mini-step-btn" type="button" data-navel-delta="-0.5" aria-label="Znížiť obvod pupka o 0,5 cm">−0,5</button>
+                    <button class="value-btn" id="navelValueBtn" type="button" aria-label="Zadať presný obvod pupka">
+                      <span class="value-inner">
+                        <span class="value-main" id="navelValue">—</span>
+                        <span class="value-unit">cm</span>
+                      </span>
+                    </button>
+                    <button class="mini-step-btn" type="button" data-navel-delta="0.5" aria-label="Zvýšiť obvod pupka o 0,5 cm">+0,5</button>
+                    <button class="mini-step-btn" type="button" data-navel-delta="1" aria-label="Zvýšiť obvod pupka o 1,0 cm">+1,0</button>
+                  </div>
+                </section>
+              </div>
+
+              <!-- Príznaky retencie (spoločná karta pre oba režimy) -->
+              <section class="card day-card retention-card" id="retentionCard" aria-label="Príznaky retencie">
+                <div class="card-top-row">
+                  <h2 class="section-title no-margin">Príznaky retencie</h2>
+                  <span class="value-subtle" id="retentionHint"></span>
+                </div>
+                <div class="retention-row" id="retentionRow" role="group" aria-label="Faktory retencie vody">
+                  <button class="flag-chip" type="button" data-flag="highSaltCarbs" data-module="retention_flags" aria-pressed="false">Soľ/sacharidy</button>
+                  <button class="flag-chip" type="button" data-flag="alcohol" data-module="retention_flags" aria-pressed="false">Alkohol</button>
+                  <button class="flag-chip" type="button" data-flag="menstruation" data-module="menstruation" aria-pressed="false" hidden>Cyklus</button>
+                </div>
+              </section>
+
+              <!-- Aktivita (spoločná pre oba režimy) -->
+              <section class="card day-card activity-card" data-module="training" aria-label="Aktivita dňa">
+                <div class="card-top-row">
+                  <h2 class="section-title no-margin">Aktivita</h2>
+                  <span class="value-subtle" id="dayDateLabel"></span>
+                </div>
+                <div class="segmented activity-segmented" id="activityRow" role="group" aria-label="Typ aktivity">
+                  <button class="seg-btn" type="button" data-activity="Relax" aria-pressed="false">Relax</button>
+                  <button class="seg-btn" type="button" data-activity="Silový trening" aria-pressed="false">Silový</button>
+                  <button class="seg-btn" type="button" data-activity="Kardio" aria-pressed="false">Kardio</button>
+                </div>
+                <div class="workout-row" id="workoutRow" role="group" aria-label="Typ silového tréningu" hidden>
+                  <button class="chip-btn" type="button" data-workout="Full Body A" aria-pressed="false">Full Body A</button>
+                  <button class="chip-btn" type="button" data-workout="Full Body B" aria-pressed="false">Full Body B</button>
+                  <button class="chip-btn" type="button" data-workout="Full Body C" aria-pressed="false">Full Body C</button>
+                </div>
+              </section>
+
+              <!-- 10. Jednotný stav uloženia (rovnaký zdroj ako horný indikátor, skrytý v kľude) -->
+              <div class="day-save-status" id="daySaveStatus" role="status" aria-live="polite" hidden>
+                <span class="dot ok" id="daySaveDot" aria-hidden="true"></span>
+                <span id="daySaveText"></span>
+              </div>
+            </section>
+          </div>
+        </main>
+      </div>
+
+      <!-- Spodný editor pre režim Jednoduché (čisto v CSS ukotvený 0 px nad spodnou navigáciou) -->
+      <div class="sheet-backdrop" id="simpleEditorBackdrop" hidden></div>
+      <section class="editor-sheet" id="simpleEditorSheet" role="dialog" aria-modal="true" aria-labelledby="editorTitle" hidden>
+        <div class="editor-header">
+          <div class="editor-meta">
+            <div class="editor-title" id="editorTitle"></div>
+            <div class="editor-hint" id="editorHint" hidden></div>
+          </div>
+          <button class="editor-value-btn" id="editorValueBtn" type="button" aria-label="Zadať presnú hodnotu">
+            <span class="editor-value-inner">
+              <span class="editor-value" id="editorValue">—</span>
+              <span class="editor-unit" id="editorUnit"></span>
+            </span>
+          </button>
+        </div>
+        <div class="editor-controls" id="editorControls"></div>
+        <button class="btn-solid editor-done-btn" id="editorDoneBtn" type="button">Hotovo</button>
+      </section>
+
+      <!-- Toast + Undo -->
+      <div class="toast" id="toast" role="status" aria-live="polite">
+        <span id="toastText"></span>
+        <button class="toast-undo" id="toastUndoBtn" type="button" hidden>Vrátiť</button>
+      </div>
+    </div>
+
+    <!-- 11. Spodná navigácia Kroky / Deň (v normálnom flex toku — nikdy neprekryje obsah!) -->
+    <nav class="bottom-nav" id="bottomNav" aria-label="Hlavná navigácia" hidden>
+      <div class="bottom-nav-inner" id="bottomNavInner">
+        <button class="nav-btn active" id="navSteps" type="button" data-module="steps" aria-current="page">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M4 17l5-6 4 4 7-8"></path>
+          </svg>
+          <span>Kroky</span>
+        </button>
+        <button class="nav-btn" id="navDay" type="button">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"></path>
+          </svg>
+          <span>Deň</span>
+          <span class="nav-dot" id="navDayDot" hidden aria-label="Včera chýbajú údaje"></span>
+        </button>
+      </div>
+    </nav>
+  </div>
+
+  <!-- Modál pre prehľad a stiahnutie reportu (strict CSP: len bezpečné DOM vykreslenie) -->
+  <div class="modal-backdrop" id="reportModalBackdrop" hidden>
+    <div class="modal-sheet report-modal-sheet" role="dialog" aria-modal="true" aria-labelledby="reportModalTitle">
+      <div class="report-head">
+        <div class="modal-title no-margin" id="reportModalTitle">Report pokroku</div>
+        <button class="icon-btn report-close-btn" id="reportCloseBtn" type="button" aria-label="Zavrieť report">Zavrieť</button>
+      </div>
+
+      <div class="segmented report-period-segmented" role="group" aria-label="Obdobie reportu">
+        <button class="seg-btn active" id="reportPeriod14Btn" type="button" aria-pressed="true">14 dní</button>
+        <button class="seg-btn" id="reportPeriod30Btn" type="button" aria-pressed="false">30 dní</button>
+      </div>
+
+      <button class="btn-solid report-load-btn" id="reportLoadBtn" type="button">Načítať report</button>
+
+      <div class="report-meta" id="reportMeta">Vyber obdobie a načítaj prehľad.</div>
+
+      <div class="report-summary-grid" id="reportSummary" hidden></div>
+
+      <div class="report-note" id="reportNote" hidden></div>
+
+      <div class="report-actions" id="reportActions" hidden>
+        <button class="btn-solid" id="reportDownloadBtn" type="button">Stiahnuť HTML</button>
+        <button class="btn-ghost" id="reportOpenBtn" type="button">Otvoriť v novom okne</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modál pre presný vstup čísel / času -->
+  <div class="modal-backdrop" id="modalBackdrop" hidden>
+    <div class="modal-sheet" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+      <div class="modal-title" id="modalTitle">Upraviť hodnotu</div>
+      <form class="modal-form" id="modalForm" autocomplete="off">
+        <input class="manual-input modal-input" id="modalInput" type="text" autocomplete="off">
+        <div class="modal-hint" id="modalHint" hidden></div>
+        <div class="modal-actions">
+          <button class="btn-ghost" id="modalClearBtn" type="button" hidden>Vymazať</button>
+          <button class="btn-ghost" id="modalCancelBtn" type="button">Zrušiť</button>
+          <button class="btn-solid" id="modalConfirmBtn" type="submit">Použiť</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Vrstva pre animačné efekty oslavy cieľa a poklesu váhy -->
+  <div class="celebration-layer" id="celebrationLayer" aria-hidden="true"></div>
+
+  <script src="./app.js" defer></script>
+</body>
+</html>
