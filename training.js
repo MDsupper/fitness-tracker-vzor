@@ -1189,14 +1189,23 @@
         chip.type = 'button';
         chip.className = 'warmup-chip' + (done ? ' is-done' : '');
         chip.setAttribute('aria-pressed', done ? 'true' : 'false');
-        let label = spec.code + ' ';
+        const codeSpan = document.createElement('span');
+        codeSpan.className = 'warmup-chip-code';
+        codeSpan.textContent = (done ? '✓ ' : '') + spec.code;
+
+        const detailSpan = document.createElement('span');
+        detailSpan.className = 'warmup-chip-detail';
+        let detail = '';
         if (est !== null && est > 0) {
-          label += formatLoad(roundWarmupWeight(est * spec.pct)) + '×' + spec.reps;
+          detail = formatLoad(roundWarmupWeight(est * spec.pct)) + '×' + spec.reps;
         } else {
-          label += Math.round(spec.pct * 100) + '%×' + spec.reps;
+          detail = Math.round(spec.pct * 100) + '%×' + spec.reps;
         }
-        label += ' (' + spec.rest + 's)';
-        chip.textContent = (done ? '✓ ' : '') + label;
+        detail += ' (' + spec.rest + 's)';
+        detailSpan.textContent = detail;
+
+        chip.appendChild(codeSpan);
+        chip.appendChild(detailSpan);
         chip.addEventListener('click', () => {
           if (!ex.warmupDone || typeof ex.warmupDone !== 'object') ex.warmupDone = {};
           const nextDone = !ex.warmupDone[spec.code];
