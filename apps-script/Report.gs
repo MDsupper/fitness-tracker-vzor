@@ -205,7 +205,9 @@ function _selectXAxisLabelIndices(count, xAtFn, minGapPx) {
 }
 
 /**
- * Build one concise, data-backed Slovak verdict sentence for the report period.
+ * Build 1–2 concise, human, data-backed Slovak verdict sentences for the report period.
+ * Respects activityProfile, 11/14 adherence rule, 5+2 maintenance days, restaurant lunch calibration,
+ * and never judges progress from a single morning weigh-in.
  * @param {Object} summary
  * @param {Object} tdee
  * @param {Array<Object>} jumps
@@ -214,6 +216,7 @@ function _selectXAxisLabelIndices(count, xAtFn, minGapPx) {
 function buildVerdictSentence(summary, tdee, jumps) {
   var t = tdee || {};
   var s = summary || {};
+  var cs = s.coachSummary || {};
   var jumpCount = Array.isArray(jumps) ? jumps.length : 0;
   var delta = typeof s.weightChangeKg === 'number' && isFinite(s.weightChangeKg)
     ? s.weightChangeKg
@@ -221,7 +224,7 @@ function buildVerdictSentence(summary, tdee, jumps) {
 
   var trendPart;
   if (delta === null) {
-    trendPart = 'V tomto období nie je dosť vážení na vyhodnotenie 7-dňového trendu hmotnosti';
+    trendPart = 'V tomto období nie je dosť vážení na vyhodnotenie 7-dňového trendu hmotnosti (jedna ranná váha nerozhoduje)';
   } else if (delta <= -0.15) {
     trendPart = '7-dňový priemer hmotnosti klesá (' + _fmtSignedDecSk(delta, 2) + ' kg)';
   } else if (delta >= 0.15) {
@@ -235,8 +238,6 @@ function buildVerdictSentence(summary, tdee, jumps) {
     jumpPart = 'bez výrazných retenčných skokov nad +0,4 kg';
   } else if (jumpCount === 1) {
     jumpPart = 'pri 1 dočasnom retenčnom skoku nad +0,4 kg';
-  } else if (jumpCount >= 2 && jumpCount <= 4) {
-    jumpPart = 'pri ' + jumpCount + ' dočasných retenčných skokoch nad +0,4 kg';
   } else {
     jumpPart = 'pri ' + jumpCount + ' dočasných retenčných skokoch nad +0,4 kg';
   }
@@ -252,7 +253,42 @@ function buildVerdictSentence(summary, tdee, jumps) {
     confText = 'na spoľahlivý odhad TDEE zatiaľ chýba dostatok párových dní váhy a kalórií';
   }
 
-  return trendPart + ', ' + jumpPart + '; ' + confText + '.';
+  var firstSentence = trendPart + ', ' + jumpPart + '; ' + confText + '.';
+
+  var secondParts = [];
+  var calibrationAllowed = s.calibrationAllowed !== undefined
+    ? s.calibrationAllowed
+    : cs.calibrationAllowed;
+  var inRegimeDays14 = typeof s.inRegimeDays14 === 'number'
+    ? s.inRegimeDays14
+    : (typeof cs.inRegimeDays14 === 'number' ? cs.inRegimeDays14 : null);
+  var adherenceMinDays14 = typeof s.adherenceMinDays14 === 'number'
+    ? s.adherenceMinDays14
+    : (typeof cs.adherenceMinDays14 === 'number' ? cs.adherenceMinDays14 : 11);
+  var suspectedLunch = s.suspectedLunchUnderestimation === true || cs.suspectedLunchUnderestimation === true;
+  var dietMode = s.dietMode || cs.dietMode || null;
+  var maintenanceDaysOk = typeof s.maintenanceDaysOk === 'number'
+    ? s.maintenanceDaysOk
+    : (typeof cs.maintenanceDaysOk === 'number' ? cs.maintenanceDaysOk : 0);
+
+  if (calibrationAllowed === false && inRegimeDays14 !== null) {
+    secondParts.push(
+      'V režime bolo ' + inRegimeDays14 + '/' + 14 + ' dní (minimum ' + adherenceMinDays14 + '/14) — najprv stabilizujte konzistenciu a kalórie zatiaľ neznižujte'
+    );
+  } else if (suspectedLunch) {
+    secondParts.push(
+      'Po 14 kontrolovaných dňoch stoja váha aj pupok, preto je pravdepodobné podhodnotenie reštauračných obedov'
+    );
+  } else if (calibrationAllowed === true && dietMode === '5_2_maintenance') {
+    secondParts.push(
+      'Režim 5+2 je stabilný (' + inRegimeDays14 + '/14 dní v režime, ' + maintenanceDaysOk + ' maintenance dní v strope)'
+    );
+  }
+
+  if (secondParts.length === 0) {
+    return firstSentence;
+  }
+  return firstSentence + ' ' + secondParts.join('; ') + '.';
 }
 
 /**
@@ -406,9 +442,128 @@ function _getIsoWeekKey(dateKey) {
   return dt.getUTCFullYear() + '-W' + (weekNo < 10 ? '0' + weekNo : String(weekNo));
 }
 
+function _getIsoWeekdayLocal(dateKey) {
+  var m = String(dateKey || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!m) return 0;
+  var dt = new Date(Date.UTC(parseInt(m[1], 10), parseInt(m[2], 10) - 1, parseInt(m[3], 10), 12, 0, 0));
+  var wd = dt.getUTCDay();
+  return wd === 0 ? 7 : wd;
+}
+
+function _normKeyLocal(raw) {
+  if (raw === null || raw === undefined) return '';
+  var s = String(raw).trim().toLowerCase();
+  if (!s) return '';
+  if (typeof s.normalize === 'function') {
+    s = s.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  }
+  return s.replace(/[\s\/\-]+/g, '_').replace(/[^a-z0-9_]+/g, '_').replace(/_+/g, '_').replace(/^_+|_+$/g, '');
+}
+
+function _sanitizeTextLocal(value, maxLen) {
+  if (typeof sanitizeTextForSheet === 'function') {
+    return sanitizeTextForSheet(value, maxLen);
+  }
+  if (value === null || value === undefined) return '';
+  var limit = typeof maxLen === 'number' && maxLen > 0 ? Math.floor(maxLen) : 200;
+  var raw = String(value);
+  var startsDangerous = /^[=+\-@\t\r]/.test(raw);
+  var cleaned = raw.replace(/[\x00-\x1F\x7F]+/g, ' ').trim();
+  if (!cleaned) return '';
+  if (startsDangerous || /^[=+\-@]/.test(cleaned)) {
+    cleaned = "'" + cleaned;
+  }
+  if (cleaned.length > limit) {
+    cleaned = cleaned.slice(0, limit).trim();
+  }
+  return cleaned;
+}
+
+function _resolveSettingsForDateLocal(dateKey, cfg, historyRows) {
+  if (typeof resolveSettingsForDate === 'function') {
+    return resolveSettingsForDate(dateKey, cfg, historyRows);
+  }
+  var base = cfg && typeof cfg === 'object' ? Object.assign({}, cfg) : {};
+  var target = String(dateKey || '').trim().slice(0, 10);
+  var rows = Array.isArray(historyRows) ? historyRows : [];
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(target) || rows.length === 0) return base;
+
+  var winners = {};
+  for (var i = 0; i < rows.length; i++) {
+    var row = rows[i];
+    if (!row || typeof row !== 'object') continue;
+    var effRaw = row.effectiveFrom !== undefined ? row.effectiveFrom : row.effective_from;
+    var eff = String(effRaw || '').trim().slice(0, 10);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(eff) || eff > target) continue;
+    var key = _normKeyLocal(row.key);
+    if (!key) continue;
+    if (!winners[key] || eff >= winners[key].eff) {
+      winners[key] = { eff: eff, value: row.value };
+    }
+  }
+
+  function toInt(v, min, max) {
+    if (v === null || v === undefined || v === '') return null;
+    var n = Number(String(v).replace(',', '.').trim());
+    if (!isFinite(n)) return null;
+    var r = Math.round(n);
+    if (Math.abs(n - r) > 1e-6 || r < min || r > max) return null;
+    return r;
+  }
+
+  var keys = Object.keys(winners);
+  for (var k = 0; k < keys.length; k++) {
+    var wk = keys[k];
+    var rv = winners[wk].value;
+    if (wk === 'goal_kcal') {
+      var gk = toInt(rv, 500, 12000);
+      if (gk !== null) base.goalKcal = gk;
+    } else if (wk === 'maintenance_kcal') {
+      base.maintenanceKcal = (rv === '' || rv === null) ? null : toInt(rv, 500, 12000);
+    } else if (wk === 'protein_min_g') {
+      base.proteinMinG = (rv === '' || rv === null) ? null : toInt(rv, 20, 500);
+    } else if (wk === 'protein_max_g') {
+      base.proteinMaxG = (rv === '' || rv === null) ? null : toInt(rv, 20, 500);
+    } else if (wk === 'goal_protein_g') {
+      var gp = toInt(rv, 20, 500);
+      if (gp !== null) base.goalProteinG = gp;
+    } else if (wk === 'goal_steps') {
+      var gs = toInt(rv, 100, 100000);
+      if (gs !== null) base.goalSteps = gs;
+    } else if (wk === 'adherence_min_days_14') {
+      var ad = toInt(rv, 1, 14);
+      if (ad !== null) base.adherenceMinDays14 = ad;
+    } else if (wk === 'activity_profile') {
+      var ap = _normKeyLocal(rv);
+      if (['gym', 'home_light', 'steps_only', 'other_sport'].indexOf(ap) !== -1) base.activityProfile = ap;
+    } else if (wk === 'diet_mode') {
+      var dm = _normKeyLocal(rv);
+      if (['flat', 'carb_cycling', '5_2_maintenance'].indexOf(dm) !== -1) base.dietMode = dm;
+    } else if (wk === 'meal_structure') {
+      var ms = _normKeyLocal(rv);
+      if (['batch_exact', 'hybrid_anchors', 'family_flexible'].indexOf(ms) !== -1) base.mealStructure = ms;
+    } else if (wk === 'restaurant_lunch_mode') {
+      var rl = _normKeyLocal(rv);
+      if (['none', 'occasional', 'regular'].indexOf(rl) !== -1) base.restaurantLunchMode = rl;
+    } else if (wk === 'enabled_modules') {
+      if (Array.isArray(rv)) base.enabledModules = rv.slice();
+      else if (typeof rv === 'string' && rv.trim()) base.enabledModules = rv.split(',').map(_normKeyLocal).filter(Boolean);
+    }
+  }
+  return base;
+}
+
 function _rowMatchesStrength(row) {
-  if (!row || row.training !== true) return false;
+  if (!row) return false;
   var act = String(row.activity || '').trim().toLowerCase();
+  if (act === 'relax') return false;
+  var effort = typeof row.activityEffort === 'number' && isFinite(row.activityEffort)
+    ? row.activityEffort
+    : null;
+  if (effort !== null && effort >= 4) {
+    return true;
+  }
+  if (row.training !== true) return false;
   return act === 'silový trening' || act === 'silový tréning' || act === 'silovy trening';
 }
 
@@ -741,6 +896,446 @@ function buildWeeklyTable(rows, sets) {
   return result;
 }
 
+/**
+ * Pure coach summary computation for Coach_Summary sheet and offline HTML reports.
+ * Evaluates each day against resolveSettingsForDate(), enforces 11/14 adherence + 5+2 rules,
+ * restaurant lunch calibration, protein range with trend context, and activity-profile movement stats.
+ * @param {Object} input - { rows, sets, cfg, settingsHistory, todayKey, periodDays }
+ * @return {Object}
+ */
+function computeCoachSummary(input) {
+  var inp = input || {};
+  var rows = Array.isArray(inp.rows) ? inp.rows : [];
+  var sets = Array.isArray(inp.sets) ? inp.sets : [];
+  var cfg = inp.cfg && typeof inp.cfg === 'object' ? inp.cfg : {};
+  var historyRows = Array.isArray(inp.settingsHistory) ? inp.settingsHistory : [];
+  var periodDays = typeof inp.periodDays === 'number' && inp.periodDays > 0 ? inp.periodDays : (rows.length || 14);
+  var lastRowDate = rows.length > 0 ? _getRowDate(rows[rows.length - 1]) : '';
+  var todayKey = inp.todayKey || lastRowDate || '';
+
+  var latestCfg = _resolveSettingsForDateLocal(todayKey, cfg, historyRows);
+  var activityProfile = latestCfg.activityProfile || 'steps_only';
+  var dietMode = latestCfg.dietMode || 'flat';
+  var mealStructure = latestCfg.mealStructure || 'hybrid_anchors';
+  var adherenceMinDays14 = (typeof latestCfg.adherenceMinDays14 === 'number' && isFinite(latestCfg.adherenceMinDays14))
+    ? Math.max(1, Math.min(14, Math.round(latestCfg.adherenceMinDays14)))
+    : 11;
+
+  // Overall period stats
+  var tdee = estimateTdee(rows);
+  var jumps = detectRetentionJumps(rows, 0.4);
+  var setsSummary = summarizeSets(sets);
+
+  var stepsSum = 0;
+  var stepsCount = 0;
+  var sleepSum = 0;
+  var sleepCount = 0;
+  var proteinSum = 0;
+  var proteinCount = 0;
+  var firstNavel = null;
+  var latestNavel = null;
+  var flagCounts = { S: 0, C: 0, Z: 0, A: 0, M: 0 };
+
+  var activitySessionsCount = 0;
+  var activityTotalMin = 0;
+  var activityEffortSum = 0;
+  var activityEffortCount = 0;
+  var activityPainNotes = [];
+
+  for (var i = 0; i < rows.length; i++) {
+    var r = rows[i];
+    if (!r) continue;
+    var dk = _getRowDate(r);
+    if (typeof r.steps === 'number' && isFinite(r.steps) && r.steps > 0) {
+      stepsSum += r.steps;
+      stepsCount += 1;
+    }
+    if (typeof r.sleepDurationMin === 'number' && isFinite(r.sleepDurationMin) && r.sleepDurationMin > 0) {
+      sleepSum += r.sleepDurationMin;
+      sleepCount += 1;
+    }
+    if (typeof r.proteinG === 'number' && isFinite(r.proteinG) && r.proteinG > 0) {
+      proteinSum += r.proteinG;
+      proteinCount += 1;
+    }
+    if (typeof r.navelCm === 'number' && isFinite(r.navelCm)) {
+      if (firstNavel === null) firstNavel = r.navelCm;
+      latestNavel = r.navelCm;
+    }
+    if (_rowMatchesStrength(r)) flagCounts.S += 1;
+    if (r.highSaltCarbs === true) flagCounts.C += 1;
+    if (_rowMatchesPoorSleep(r)) flagCounts.Z += 1;
+    if (r.alcohol === true) flagCounts.A += 1;
+    if (r.menstruation === true) flagCounts.M += 1;
+
+    var actLower = String(r.activity || '').trim().toLowerCase();
+    var hasActivity = (actLower && actLower !== 'relax') || (typeof r.activityDurationMin === 'number' && isFinite(r.activityDurationMin) && r.activityDurationMin > 0);
+    if (hasActivity) {
+      activitySessionsCount += 1;
+      if (typeof r.activityDurationMin === 'number' && isFinite(r.activityDurationMin) && r.activityDurationMin > 0) {
+        activityTotalMin += Math.round(r.activityDurationMin);
+      }
+      if (typeof r.activityEffort === 'number' && isFinite(r.activityEffort) && r.activityEffort > 0) {
+        activityEffortSum += r.activityEffort;
+        activityEffortCount += 1;
+      }
+    }
+    if (r.activityPainNote && String(r.activityPainNote).trim()) {
+      activityPainNotes.push({
+        dateKey: dk,
+        activity: r.activity || '',
+        note: String(r.activityPainNote).trim()
+      });
+    }
+  }
+  if (activityPainNotes.length > 10) {
+    activityPainNotes = activityPainNotes.slice(-10);
+  }
+
+  var avgSteps = stepsCount > 0 ? Math.round(stepsSum / stepsCount) : null;
+  var avgSleepMin = sleepCount > 0 ? Math.round(sleepSum / sleepCount) : null;
+  var avgSleepText = avgSleepMin !== null ? (Math.floor(avgSleepMin / 60) + ':' + ((avgSleepMin % 60) < 10 ? '0' : '') + (avgSleepMin % 60)) : null;
+  var avgProteinG = proteinCount > 0 ? Math.round(proteinSum / proteinCount) : null;
+  var navelChangeCm = (firstNavel !== null && latestNavel !== null && firstNavel !== latestNavel)
+    ? _roundTo(latestNavel - firstNavel, 1)
+    : (latestNavel !== null ? 0 : null);
+  var navelTrend = 'none';
+  if (firstNavel !== null && latestNavel !== null) {
+    if (navelChangeCm <= -0.3) navelTrend = 'down';
+    else if (navelChangeCm >= 0.3) navelTrend = 'up';
+    else navelTrend = 'flat';
+  }
+
+  // Trailing 14-day window for 7d vs 7d weight, 11/14 adherence, 5+2, and restaurant lunch analysis
+  var window14 = rows.length > 14 ? rows.slice(rows.length - 14) : rows.slice();
+  var w7Last = window14.length > 7 ? window14.slice(window14.length - 7) : window14.slice();
+  var w7Prev = window14.length > 7 ? window14.slice(0, window14.length - 7) : [];
+
+  function avgWeightSlice(slice) {
+    var sum = 0;
+    var cnt = 0;
+    for (var si = 0; si < slice.length; si++) {
+      if (slice[si] && typeof slice[si].weight === 'number' && isFinite(slice[si].weight)) {
+        sum += slice[si].weight;
+        cnt += 1;
+      }
+    }
+    return cnt > 0 ? _roundTo(sum / cnt, 2) : null;
+  }
+
+  var avgWeight7d = avgWeightSlice(w7Last);
+  var prevWeight7d = avgWeightSlice(w7Prev);
+  var avgWeight14d = avgWeightSlice(window14);
+  var weightChange7dVs7d = (avgWeight7d !== null && prevWeight7d !== null)
+    ? _roundTo(avgWeight7d - prevWeight7d, 2)
+    : tdee.weightChangeKg;
+
+  var inRegimeDays14 = 0;
+  var deficitDaysOk = 0;
+  var maintenanceDaysOk = 0;
+  var weekendDaysOk = 0;
+  var overMaintenanceDays14 = 0;
+  var loggedWeightDays14 = 0;
+  var loggedKcalDays14 = 0;
+  var steps14Sum = 0;
+  var steps14Count = 0;
+  var weekMaintUsed = {};
+
+  var restaurantLunchCount14 = 0;
+  var restaurantKcalSum = 0;
+  var restaurantKcalCount = 0;
+  var lowConfidenceDays14 = 0;
+  var mixedConfidenceDays14 = 0;
+  var homeAnchorsCount = 0;
+  var lunchMenuNotes = [];
+
+  for (var j = 0; j < window14.length; j++) {
+    var dRow = window14[j];
+    if (!dRow) continue;
+    var dKey = _getRowDate(dRow);
+    var dayCfg = _resolveSettingsForDateLocal(dKey, cfg, historyRows);
+    var dayGoalKcal = typeof dayCfg.goalKcal === 'number' && isFinite(dayCfg.goalKcal) ? dayCfg.goalKcal : null;
+    var dayMaintKcal = typeof dayCfg.maintenanceKcal === 'number' && isFinite(dayCfg.maintenanceKcal) ? dayCfg.maintenanceKcal : dayGoalKcal;
+    var dayDietMode = dayCfg.dietMode || 'flat';
+
+    var hasWeight = typeof dRow.weight === 'number' && isFinite(dRow.weight);
+    var hasKcal = typeof dRow.kcal === 'number' && isFinite(dRow.kcal) && dRow.kcal > 0;
+    if (hasWeight) loggedWeightDays14 += 1;
+    if (hasKcal) loggedKcalDays14 += 1;
+    if (typeof dRow.steps === 'number' && isFinite(dRow.steps) && dRow.steps > 0) {
+      steps14Sum += dRow.steps;
+      steps14Count += 1;
+    }
+
+    // Restaurant lunch & home anchors tracking
+    if (dRow.anchorBreakfast === 'anchor') homeAnchorsCount += 1;
+    if (dRow.anchorDinner === 'anchor') homeAnchorsCount += 1;
+    if (dRow.kcalConfidence === 'low') lowConfidenceDays14 += 1;
+    if (dRow.kcalConfidence === 'mixed') mixedConfidenceDays14 += 1;
+    if (dRow.lunchSource === 'restaurant') {
+      restaurantLunchCount14 += 1;
+      if (hasKcal) {
+        restaurantKcalSum += dRow.kcal;
+        restaurantKcalCount += 1;
+      }
+      if (dRow.lunchMenuNote && String(dRow.lunchMenuNote).trim()) {
+        lunchMenuNotes.push({ dateKey: dKey, note: String(dRow.lunchMenuNote).trim() });
+      }
+    }
+
+    // 11/14 & 5+2 adherence logic
+    var isoWk = _getIsoWeekKey(dKey);
+    var weekday = _getIsoWeekdayLocal(dKey);
+    var isWeekend = weekday === 6 || weekday === 7;
+    var rawDayKind = dRow.dayKind || null;
+
+    if (hasKcal && dayMaintKcal !== null && dRow.kcal > dayMaintKcal) {
+      overMaintenanceDays14 += 1;
+    }
+
+    if (rawDayKind === 'off_regime' || !hasKcal) {
+      continue;
+    }
+
+    var effectiveKind = rawDayKind;
+    if (!effectiveKind) {
+      if (dayDietMode === '5_2_maintenance' && dayGoalKcal !== null && dayMaintKcal !== null && dRow.kcal > dayGoalKcal && dRow.kcal <= dayMaintKcal && (weekMaintUsed[isoWk] || 0) < 2) {
+        effectiveKind = 'maintenance';
+      } else {
+        effectiveKind = 'deficit';
+      }
+    }
+
+    if (effectiveKind === 'maintenance') {
+      weekMaintUsed[isoWk] = (weekMaintUsed[isoWk] || 0) + 1;
+      var withinMaintQuota = dayDietMode === '5_2_maintenance' ? weekMaintUsed[isoWk] <= 2 : true;
+      var withinMaintCap = dayMaintKcal !== null ? dRow.kcal <= dayMaintKcal : true;
+      if (withinMaintQuota && withinMaintCap) {
+        maintenanceDaysOk += 1;
+        inRegimeDays14 += 1;
+        if (isWeekend) weekendDaysOk += 1;
+      }
+    } else {
+      var withinDeficitCap = dayGoalKcal !== null ? dRow.kcal <= dayGoalKcal : true;
+      if (withinDeficitCap) {
+        deficitDaysOk += 1;
+        inRegimeDays14 += 1;
+        if (isWeekend) weekendDaysOk += 1;
+      }
+    }
+  }
+
+  var avgSteps14 = steps14Count > 0 ? Math.round(steps14Sum / steps14Count) : null;
+  var restaurantLunchAvgKcal = restaurantKcalCount > 0 ? Math.round(restaurantKcalSum / restaurantKcalCount) : null;
+  var homeAnchorsRatio = window14.length > 0 ? _roundTo(homeAnchorsCount / (window14.length * 2), 2) : null;
+
+  var calibrationAllowed = Boolean(
+    inRegimeDays14 >= adherenceMinDays14 &&
+    loggedWeightDays14 >= 6 &&
+    loggedKcalDays14 >= adherenceMinDays14
+  );
+
+  var goalStepsRef = typeof latestCfg.goalSteps === 'number' && isFinite(latestCfg.goalSteps) && latestCfg.goalSteps > 0
+    ? latestCfg.goalSteps
+    : 10000;
+  var stepsControlled = avgSteps14 !== null && avgSteps14 >= goalStepsRef * 0.85;
+  var weightStalled = weightChange7dVs7d !== null && weightChange7dVs7d >= -0.1;
+  var navelStalled = navelChangeCm !== null && navelChangeCm >= -0.2;
+
+  var suspectedLunchUnderestimation = Boolean(
+    window14.length >= 14 &&
+    calibrationAllowed &&
+    restaurantLunchCount14 >= 2 &&
+    homeAnchorsRatio !== null && homeAnchorsRatio >= 0.7 &&
+    stepsControlled &&
+    weightStalled &&
+    navelStalled
+  );
+
+  // Protein range evaluation with trend context
+  var proteinMinG = (typeof latestCfg.proteinMinG === 'number' && isFinite(latestCfg.proteinMinG))
+    ? latestCfg.proteinMinG
+    : ((typeof latestCfg.goalProteinG === 'number' && isFinite(latestCfg.goalProteinG)) ? latestCfg.goalProteinG : null);
+  var proteinMaxG = (typeof latestCfg.proteinMaxG === 'number' && isFinite(latestCfg.proteinMaxG))
+    ? latestCfg.proteinMaxG
+    : ((typeof latestCfg.goalProteinG === 'number' && isFinite(latestCfg.goalProteinG)) ? latestCfg.goalProteinG : null);
+  var trendDown = (weightChange7dVs7d !== null && weightChange7dVs7d <= -0.15) || (navelChangeCm !== null && navelChangeCm <= -0.3);
+  var proteinStatus = 'none';
+  var trendOkNote = false;
+  if (avgProteinG !== null && proteinMinG !== null) {
+    if (avgProteinG >= proteinMinG && (proteinMaxG === null || avgProteinG <= proteinMaxG)) {
+      proteinStatus = 'in_range';
+    } else if (proteinMaxG !== null && avgProteinG > proteinMaxG) {
+      proteinStatus = 'above';
+    } else if (trendDown) {
+      proteinStatus = 'below_trend_ok';
+      trendOkNote = true;
+    } else {
+      proteinStatus = 'below';
+    }
+  }
+
+  var calorieAdvice;
+  if (!calibrationAllowed) {
+    calorieAdvice = 'Najprv stabilizujte aspoň ' + adherenceMinDays14 + '/14 dní v režime (aktuálne ' + inRegimeDays14 + '/14) — kalórie zatiaľ neznižujte.';
+  } else if (suspectedLunchUnderestimation) {
+    calorieAdvice = 'Po 14 kontrolovaných dňoch stoja váha aj pupok; overte odhad reštauračných obedov pred ďalším znižovaním kalórií.';
+  } else if (trendDown) {
+    calorieAdvice = 'Trend klesá správnym smerom — pokračujte bez zmeny kalorického cieľa.';
+  } else {
+    calorieAdvice = 'Režim je splnený (' + inRegimeDays14 + '/14); zhodnoťte 14-dňový trend pred prípadnou úpravou kalórií.';
+  }
+
+  var activityAvgEffort = activityEffortCount > 0 ? _roundTo(activityEffortSum / activityEffortCount, 1) : null;
+
+  var sheetRows = [
+    { section: 'overview', metric: 'period_days', value: String(periodDays), context: 'Analyzované obdobie (dni)' },
+    { section: 'overview', metric: 'activity_profile', value: activityProfile, context: 'Profil pohybu' },
+    { section: 'overview', metric: 'diet_mode', value: dietMode, context: 'Režim stravovania' },
+    { section: 'overview', metric: 'meal_structure', value: mealStructure, context: 'Štruktúra jedál' },
+    { section: 'overview', metric: 'avg_weight_7d_kg', value: avgWeight7d !== null ? String(avgWeight7d) : '', context: '7-dňový priemer hmotnosti' },
+    { section: 'overview', metric: 'avg_weight_14d_kg', value: avgWeight14d !== null ? String(avgWeight14d) : '', context: '14-dňový priemer hmotnosti' },
+    { section: 'overview', metric: 'weight_change_7d_vs_7d_kg', value: weightChange7dVs7d !== null ? String(weightChange7dVs7d) : '', context: 'Zmena 7d vs predch. 7d' },
+    { section: 'overview', metric: 'latest_navel_cm', value: latestNavel !== null ? String(latestNavel) : '', context: 'Posledný obvod pupka (cm)' },
+    { section: 'overview', metric: 'navel_trend', value: navelTrend, context: 'Trend obvodu pupka' },
+    { section: 'overview', metric: 'avg_steps', value: avgSteps !== null ? String(avgSteps) : '', context: 'Priemerné kroky' },
+    { section: 'overview', metric: 'avg_sleep', value: avgSleepText || '', context: 'Priemerná dĺžka spánku' },
+    { section: 'adherence', metric: 'in_regime_days_14', value: String(inRegimeDays14), context: 'Minimum: ' + adherenceMinDays14 + '/14' },
+    { section: 'adherence', metric: 'adherence_min_days_14', value: String(adherenceMinDays14), context: 'Prah kalibrácie' },
+    { section: 'adherence', metric: 'calibration_allowed', value: calibrationAllowed ? 'true' : 'false', context: calibrationAllowed ? 'Dostatok dát na kalibráciu' : 'Neznižovať kcal, najprv stabilizovať' },
+    { section: 'adherence', metric: 'deficit_days_ok', value: String(deficitDaysOk), context: 'Dni v deficite v strope' },
+    { section: 'adherence', metric: 'maintenance_days_ok', value: String(maintenanceDaysOk), context: 'Maintenance dni v strope (5+2 max 2/týždeň)' },
+    { section: 'adherence', metric: 'weekend_days_ok', value: String(weekendDaysOk), context: 'Víkendové dni v režime' },
+    { section: 'adherence', metric: 'over_maintenance_days_14', value: String(overMaintenanceDays14), context: 'Dni nad maintenance stropom' },
+    { section: 'protein', metric: 'avg_protein_g', value: avgProteinG !== null ? String(avgProteinG) : '', context: 'Priemerný príjem bielkovín (g)' },
+    { section: 'protein', metric: 'protein_range_g', value: (proteinMinG !== null || proteinMaxG !== null) ? ((proteinMinG !== null ? proteinMinG : '?') + '-' + (proteinMaxG !== null ? proteinMaxG : '?')) : '', context: 'Cieľový rozsah bielkovín' },
+    { section: 'protein', metric: 'protein_status', value: proteinStatus, context: trendOkNote ? 'Mierne pod rozsahom, ale trend klesá' : '' },
+    { section: 'restaurant', metric: 'restaurant_lunch_count_14', value: String(restaurantLunchCount14), context: 'Reštauračné obedy za 14 dní' },
+    { section: 'restaurant', metric: 'restaurant_lunch_avg_kcal', value: restaurantLunchAvgKcal !== null ? String(restaurantLunchAvgKcal) : '', context: 'Priemerné kcal v dňoch s reštauračným obedom' },
+    { section: 'restaurant', metric: 'low_confidence_days_14', value: String(lowConfidenceDays14), context: 'Dni s nízkou istotou kcal' },
+    { section: 'restaurant', metric: 'mixed_confidence_days_14', value: String(mixedConfidenceDays14), context: 'Dni so zmiešanou istotou kcal' },
+    { section: 'restaurant', metric: 'home_anchors_ratio', value: homeAnchorsRatio !== null ? String(homeAnchorsRatio) : '', context: 'Podiel domácich kotiev (raňajky + večera)' },
+    { section: 'restaurant', metric: 'suspected_lunch_underestimation', value: suspectedLunchUnderestimation ? 'true' : 'false', context: suspectedLunchUnderestimation ? 'Váha aj pupok stoja po 14 kontrolovaných dňoch' : '' },
+    { section: 'retention', metric: 'retention_jumps', value: String(jumps.length), context: 'S:' + flagCounts.S + ' C:' + flagCounts.C + ' Z:' + flagCounts.Z + ' A:' + flagCounts.A + ' M:' + flagCounts.M },
+    { section: 'guidance', metric: 'calorie_advice', value: calorieAdvice, context: 'Bezpečné odporúčanie' }
+  ];
+
+  if (activityProfile === 'gym') {
+    sheetRows.push({ section: 'activity', metric: 'strength_sessions_count', value: String(setsSummary.strengthSessionsCount), context: 'Silové sedenia (Sets)' });
+    sheetRows.push({ section: 'activity', metric: 'working_sets_count', value: String(setsSummary.workingSetsCount), context: 'Working Sets Only' });
+    sheetRows.push({ section: 'activity', metric: 'working_volume_load_kg', value: String(setsSummary.workingVolumeLoadKg), context: 'Σ(load_kg × reps), bez warmup/backoff/drop' });
+  } else if (activityProfile === 'home_light' || activityProfile === 'other_sport') {
+    sheetRows.push({ section: 'activity', metric: 'activity_sessions_count', value: String(activitySessionsCount), context: 'Zaznamenané aktivity' });
+    sheetRows.push({ section: 'activity', metric: 'activity_total_min', value: String(activityTotalMin), context: 'Celkové trvanie (min)' });
+    sheetRows.push({ section: 'activity', metric: 'activity_avg_effort', value: activityAvgEffort !== null ? String(activityAvgEffort) : '', context: 'Priemerná námaha (1–5)' });
+    if (activityPainNotes.length > 0) {
+      sheetRows.push({
+        section: 'activity',
+        metric: 'activity_pain_notes',
+        value: activityPainNotes.map(function(n) { return n.dateKey + ': ' + n.note; }).join(' | '),
+        context: 'Poznámky bolesti/komfortu'
+      });
+    }
+  }
+
+  return {
+    periodDays: periodDays,
+    activityProfile: activityProfile,
+    dietMode: dietMode,
+    mealStructure: mealStructure,
+    avgWeight7d: avgWeight7d,
+    avgWeight14d: avgWeight14d,
+    weightChange7dVs7d: weightChange7dVs7d,
+    latestNavelCm: latestNavel,
+    navelChangeCm: navelChangeCm,
+    navelTrend: navelTrend,
+    avgSteps: avgSteps,
+    avgSleepMin: avgSleepMin,
+    avgSleepText: avgSleepText,
+    flagCounts: flagCounts,
+    retentionJumpCount: jumps.length,
+    inRegimeDays14: inRegimeDays14,
+    adherenceMinDays14: adherenceMinDays14,
+    deficitDaysOk: deficitDaysOk,
+    maintenanceDaysOk: maintenanceDaysOk,
+    weekendDaysOk: weekendDaysOk,
+    overMaintenanceDays14: overMaintenanceDays14,
+    calibrationAllowed: calibrationAllowed,
+    restaurantLunchCount14: restaurantLunchCount14,
+    restaurantLunchAvgKcal: restaurantLunchAvgKcal,
+    lowConfidenceDays14: lowConfidenceDays14,
+    mixedConfidenceDays14: mixedConfidenceDays14,
+    homeAnchorsRatio: homeAnchorsRatio,
+    suspectedLunchUnderestimation: suspectedLunchUnderestimation,
+    lunchMenuNotes: lunchMenuNotes.slice(-10),
+    avgProteinG: avgProteinG,
+    proteinMinG: proteinMinG,
+    proteinMaxG: proteinMaxG,
+    proteinStatus: proteinStatus,
+    trendOkNote: trendOkNote,
+    strengthSessionsCount: setsSummary.strengthSessionsCount,
+    workingSetsCount: setsSummary.workingSetsCount,
+    workingVolumeLoadKg: setsSummary.workingVolumeLoadKg,
+    activitySessionsCount: activitySessionsCount,
+    activityTotalMin: activityTotalMin,
+    activityAvgEffort: activityAvgEffort,
+    activityPainNotes: activityPainNotes,
+    calorieAdvice: calorieAdvice,
+    sheetRows: sheetRows
+  };
+}
+
+/**
+ * Idempotently rewrite ONLY the Coach_Summary sheet with header ['section', 'metric', 'value', 'context'].
+ * Sanitizes all text cells and applies '@' text format. Leaves all other sheets untouched.
+ * @param {Object} summary
+ * @return {{ sheetName: string, rowsWritten: number }}
+ */
+function writeCoachSummarySheet(summary) {
+  var sheetName = 'Coach_Summary';
+  var headers = ['section', 'metric', 'value', 'context'];
+  var rows = (summary && Array.isArray(summary.sheetRows)) ? summary.sheetRows : [];
+  if (typeof SpreadsheetApp === 'undefined') {
+    return { sheetName: sheetName, rowsWritten: 0 };
+  }
+  var ss = typeof getSpreadsheet === 'function' ? getSpreadsheet() : SpreadsheetApp.getActiveSpreadsheet();
+  var sheet = ss.getSheetByName(sheetName);
+  if (!sheet) {
+    sheet = ss.insertSheet(sheetName);
+  }
+  if (typeof sheet.clearContents === 'function') {
+    sheet.clearContents();
+  } else if (sheet.getLastRow() > 0 && sheet.getLastColumn() > 0) {
+    var blanks = [];
+    var oldR = sheet.getLastRow();
+    var oldC = Math.max(sheet.getLastColumn(), 4);
+    for (var br = 0; br < oldR; br++) {
+      var line = [];
+      for (var bc = 0; bc < oldC; bc++) line.push('');
+      blanks.push(line);
+    }
+    sheet.getRange(1, 1, oldR, oldC).setValues(blanks);
+  }
+
+  var values = [headers];
+  for (var i = 0; i < rows.length; i++) {
+    var r = rows[i] || {};
+    values.push([
+      _sanitizeTextLocal(r.section, 40),
+      _sanitizeTextLocal(r.metric, 80),
+      _sanitizeTextLocal(r.value, 240),
+      _sanitizeTextLocal(r.context, 240)
+    ]);
+  }
+  var targetRange = sheet.getRange(1, 1, values.length, headers.length);
+  targetRange.setNumberFormat('@');
+  targetRange.setValues(values);
+  if (typeof SpreadsheetApp.flush === 'function') {
+    SpreadsheetApp.flush();
+  }
+  return { sheetName: sheetName, rowsWritten: rows.length };
+}
+
 // ---------------------------------------------------------------------------
 // Inline SVG Chart Generators (zero external libraries)
 // ---------------------------------------------------------------------------
@@ -1001,6 +1596,7 @@ function buildReportHtml(reportInput) {
   var weeklyTable = Array.isArray(inp.weeklyTable) ? inp.weeklyTable : buildWeeklyTable(rows, sets);
   var setsSummary = inp.setsSummary || summarizeSets(sets);
   var summary = inp.summary || {};
+  var coachSummary = inp.coachSummary || summary.coachSummary || null;
 
   var clientLabel = inp.clientLabel ? String(inp.clientLabel) : (summary.clientLabel ? String(summary.clientLabel) : 'Klient');
   var periodDays = inp.periodDays || rows.length || 14;
@@ -1012,6 +1608,12 @@ function buildReportHtml(reportInput) {
   var plannedWorkouts = typeof inp.plannedWorkoutsPerWeek === 'number'
     ? inp.plannedWorkoutsPerWeek
     : (typeof summary.plannedWorkoutsPerWeek === 'number' ? summary.plannedWorkoutsPerWeek : null);
+
+  // Backward compat: when caller omits activityProfile explicitly, show gym section if sets exist.
+  var activityProfile = inp.activityProfile
+    || summary.activityProfile
+    || (coachSummary && coachSummary.activityProfile)
+    || (sets.length > 0 ? 'gym' : 'steps_only');
 
   var avgWeightVal = typeof summary.avgWeightKg === 'number' ? summary.avgWeightKg : null;
   var weightChangeVal = typeof summary.weightChangeKg === 'number' ? summary.weightChangeKg : tdee.weightChangeKg;
@@ -1156,6 +1758,90 @@ function buildReportHtml(reportInput) {
       (sesItemsHtml.length > 0 ? '<h3 class="sub-h">Posledné silové sedenia</h3><ul class="notes-list">' + sesItemsHtml.join('') + '</ul>' : '');
   }
 
+  var activitySectionHtml = '';
+  if (activityProfile === 'gym') {
+    activitySectionHtml =
+      '<section class="card">' +
+        '<h2>Silový tréning</h2>' +
+        strengthSectionHtml +
+      '</section>';
+  } else if (activityProfile === 'home_light' || activityProfile === 'other_sport') {
+    var actTitle = activityProfile === 'home_light' ? 'Domáci pohyb' : 'Pohyb a šport';
+    var actSess = coachSummary && typeof coachSummary.activitySessionsCount === 'number' ? coachSummary.activitySessionsCount : 0;
+    var actMin = coachSummary && typeof coachSummary.activityTotalMin === 'number' ? coachSummary.activityTotalMin : 0;
+    var actEff = coachSummary && coachSummary.activityAvgEffort !== null && coachSummary.activityAvgEffort !== undefined
+      ? _fmtDecSk(coachSummary.activityAvgEffort, 1) + ' / 5'
+      : '—';
+    var painItems = (coachSummary && Array.isArray(coachSummary.activityPainNotes)) ? coachSummary.activityPainNotes : [];
+    var painHtml = '';
+    if (painItems.length > 0) {
+      var pLis = [];
+      for (var pi = 0; pi < painItems.length; pi++) {
+        pLis.push('<li><strong>' + escapeHtml(_fmtShortDateSk(painItems[pi].dateKey)) + ':</strong> ' + escapeHtml(painItems[pi].note) + '</li>');
+      }
+      painHtml = '<h3 class="sub-h">Poznámky k bolesti / komfortu</h3><ul class="notes-list">' + pLis.join('') + '</ul>';
+    }
+    activitySectionHtml =
+      '<section class="card">' +
+        '<h2>Pohyb — ' + escapeHtml(actTitle) + '</h2>' +
+        '<div class="verdict-grid">' +
+          '<div class="kpi"><div class="kpi-label">Počet sedení</div><div class="kpi-val">' + escapeHtml(String(actSess)) + '</div><div class="kpi-sub">Zaznamenané dni pohybu</div></div>' +
+          '<div class="kpi"><div class="kpi-label">Celkový čas</div><div class="kpi-val kpi-green">' + escapeHtml(String(actMin) + ' min') + '</div><div class="kpi-sub">Súčet trvania</div></div>' +
+          '<div class="kpi"><div class="kpi-label">Priemerná námaha</div><div class="kpi-val">' + escapeHtml(actEff) + '</div><div class="kpi-sub">Škála 1–5</div></div>' +
+        '</div>' +
+        painHtml +
+      '</section>';
+  }
+
+  var coachCardHtml = '';
+  if (coachSummary) {
+    var protLabel = '—';
+    if (coachSummary.avgProteinG !== null && coachSummary.avgProteinG !== undefined) {
+      protLabel = _fmtNumSk(coachSummary.avgProteinG) + ' g';
+    }
+    var protRangeText = (coachSummary.proteinMinG !== null || coachSummary.proteinMaxG !== null)
+      ? 'Rozsah: ' + (coachSummary.proteinMinG !== null ? coachSummary.proteinMinG : '—') + '–' + (coachSummary.proteinMaxG !== null ? coachSummary.proteinMaxG : '—') + ' g'
+      : 'Bez nastaveného rozsahu';
+    var protStatusText = '';
+    if (coachSummary.proteinStatus === 'in_range') protStatusText = 'V rozsahu';
+    else if (coachSummary.proteinStatus === 'above') protStatusText = 'Nad rozsahom';
+    else if (coachSummary.proteinStatus === 'below_trend_ok') protStatusText = 'Pod rozsahom (trend OK)';
+    else if (coachSummary.proteinStatus === 'below') protStatusText = 'Pod rozsahom';
+
+    var lunchNotesHtml = '';
+    if (Array.isArray(coachSummary.lunchMenuNotes) && coachSummary.lunchMenuNotes.length > 0) {
+      var lLis = [];
+      for (var ln = 0; ln < coachSummary.lunchMenuNotes.length; ln++) {
+        lLis.push('<li><strong>' + escapeHtml(_fmtShortDateSk(coachSummary.lunchMenuNotes[ln].dateKey)) + ':</strong> ' + escapeHtml(coachSummary.lunchMenuNotes[ln].note) + '</li>');
+      }
+      lunchNotesHtml = '<h3 class="sub-h">Poznámky z reštauračných obedov</h3><ul class="notes-list">' + lLis.join('') + '</ul>';
+    }
+
+    coachCardHtml =
+      '<section class="card">' +
+        '<h2>Režim, bielkoviny a kalibrácia</h2>' +
+        '<div class="verdict-grid">' +
+          '<div class="kpi">' +
+            '<div class="kpi-label">Dni v režime (14d)</div>' +
+            '<div class="kpi-val ' + (coachSummary.calibrationAllowed ? 'kpi-green' : 'kpi-amber') + '">' + escapeHtml(String(coachSummary.inRegimeDays14) + '/14') + '</div>' +
+            '<div class="kpi-sub">Minimum: ' + escapeHtml(String(coachSummary.adherenceMinDays14) + '/14') + ' · Víkendy OK: ' + escapeHtml(String(coachSummary.weekendDaysOk)) + '</div>' +
+          '</div>' +
+          '<div class="kpi">' +
+            '<div class="kpi-label">Bielkoviny (priemer)</div>' +
+            '<div class="kpi-val">' + escapeHtml(protLabel) + '</div>' +
+            '<div class="kpi-sub">' + escapeHtml(protRangeText + (protStatusText ? ' · ' + protStatusText : '')) + '</div>' +
+          '</div>' +
+          '<div class="kpi">' +
+            '<div class="kpi-label">Reštauračné obedy (14d)</div>' +
+            '<div class="kpi-val">' + escapeHtml(String(coachSummary.restaurantLunchCount14)) + '</div>' +
+            '<div class="kpi-sub">' + escapeHtml(coachSummary.restaurantLunchAvgKcal !== null ? 'Priem. kcal v dni: ' + _fmtNumSk(coachSummary.restaurantLunchAvgKcal) : 'Bez reštauračných dní') + '</div>' +
+          '</div>' +
+        '</div>' +
+        (coachSummary.calorieAdvice ? '<p class="verdict-note">' + escapeHtml(coachSummary.calorieAdvice) + '</p>' : '') +
+        lunchNotesHtml +
+      '</section>';
+  }
+
   var workoutNotes = [];
   for (var wn = 0; wn < rows.length; wn++) {
     if (rows[wn] && rows[wn].workoutLabel) {
@@ -1293,10 +1979,9 @@ function buildReportHtml(reportInput) {
       jumpCardsHtml +
     '</section>' +
 
-    '<section class="card">' +
-      '<h2>Silový tréning</h2>' +
-      strengthSectionHtml +
-    '</section>' +
+    coachCardHtml +
+
+    activitySectionHtml +
 
     '<section class="card">' +
       '<h2>Denné kroky</h2>' +
@@ -1380,10 +2065,19 @@ function generateReportData(options) {
     : new Date().toISOString().slice(0, 16).replace('T', ' ');
 
   var sets = typeof readSetsInRange === 'function' ? readSetsInRange(fromDate, toDate, cfg) : [];
+  var settingsHistory = typeof readSettingsHistory === 'function' ? readSettingsHistory(cfg) : [];
   var setsSummary = summarizeSets(sets);
   var jumps = detectRetentionJumps(rows, 0.4);
   var tdee = estimateTdee(rows);
   var weeklyTable = buildWeeklyTable(rows, sets);
+  var coachSummary = computeCoachSummary({
+    rows: rows,
+    sets: sets,
+    cfg: cfg,
+    settingsHistory: settingsHistory,
+    todayKey: todayKey,
+    periodDays: periodDays
+  });
 
   var weightSum = 0;
   var weightCount = 0;
@@ -1432,7 +2126,30 @@ function generateReportData(options) {
     strengthSessionsCount: setsSummary.strengthSessionsCount,
     workingSetsCount: setsSummary.workingSetsCount,
     workingVolumeLoadKg: setsSummary.workingVolumeLoadKg,
-    plannedWorkoutsPerWeek: plannedWorkoutsPerWeek
+    plannedWorkoutsPerWeek: plannedWorkoutsPerWeek,
+    activityProfile: coachSummary.activityProfile,
+    dietMode: coachSummary.dietMode,
+    inRegimeDays14: coachSummary.inRegimeDays14,
+    adherenceMinDays14: coachSummary.adherenceMinDays14,
+    calibrationAllowed: coachSummary.calibrationAllowed,
+    deficitDaysOk: coachSummary.deficitDaysOk,
+    maintenanceDaysOk: coachSummary.maintenanceDaysOk,
+    weekendDaysOk: coachSummary.weekendDaysOk,
+    overMaintenanceDays14: coachSummary.overMaintenanceDays14,
+    restaurantLunchCount14: coachSummary.restaurantLunchCount14,
+    restaurantLunchAvgKcal: coachSummary.restaurantLunchAvgKcal,
+    lowConfidenceDays14: coachSummary.lowConfidenceDays14,
+    mixedConfidenceDays14: coachSummary.mixedConfidenceDays14,
+    homeAnchorsRatio: coachSummary.homeAnchorsRatio,
+    suspectedLunchUnderestimation: coachSummary.suspectedLunchUnderestimation,
+    avgProteinG: coachSummary.avgProteinG,
+    proteinMinG: coachSummary.proteinMinG,
+    proteinMaxG: coachSummary.proteinMaxG,
+    proteinStatus: coachSummary.proteinStatus,
+    activitySessionsCount: coachSummary.activitySessionsCount,
+    activityTotalMin: coachSummary.activityTotalMin,
+    activityAvgEffort: coachSummary.activityAvgEffort,
+    coachSummary: coachSummary
   };
 
   var html = buildReportHtml({
@@ -1444,6 +2161,7 @@ function generateReportData(options) {
     goalSteps: cfg.goalSteps,
     goalKcal: cfg.goalKcal,
     plannedWorkoutsPerWeek: plannedWorkoutsPerWeek,
+    activityProfile: coachSummary.activityProfile,
     rows: rows,
     sets: sets,
     setsSummary: setsSummary,
@@ -1451,6 +2169,7 @@ function generateReportData(options) {
     jumps: jumps,
     tdee: tdee,
     weeklyTable: weeklyTable,
+    coachSummary: coachSummary,
     summary: summary
   });
 

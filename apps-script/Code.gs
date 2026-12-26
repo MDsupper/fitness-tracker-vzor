@@ -13,6 +13,8 @@ var CONFIG_SHEET_NAME = 'Config';
 var SETS_SHEET_NAME = 'Sets';
 var PROGRAM_SHEET_NAME = 'Program';
 var BODY_MEASURES_SHEET_NAME = 'Body_Measures';
+var SETTINGS_HISTORY_SHEET_NAME = 'Settings_History';
+var COACH_SUMMARY_SHEET_NAME = 'Coach_Summary';
 var TOKEN_PROPERTY_KEY = 'STEPS_API_TOKEN';
 var MIN_TOKEN_LENGTH = 32;
 var MAX_PAYLOAD_BYTES = 65536;
@@ -25,7 +27,7 @@ var OP_ID_COUNT_KEY = 'STEPS_OP_IDS_COUNT';
 var OP_ID_CHUNK_MAX_BYTES = 7500;
 
 var DEFAULT_TIMEZONE = 'Europe/Bratislava';
-var DEFAULT_COACH_TONE = 'vecny';
+var DEFAULT_COACH_TONE = 'kombinovany';
 var DEFAULT_GOAL_TYPE = 'rekompozicia';
 var DEFAULT_GOAL_STEPS = 10000;
 var DEFAULT_MAX_STEPS = 100000;
@@ -35,10 +37,97 @@ var DEFAULT_SLEEP_MIN = 480;
 var DEFAULT_PLANNED_WORKOUTS_PER_WEEK = 3;
 var DEFAULT_TRAINING_SPLIT = 'Full Body';
 var DEFAULT_WORKOUT_LABELS = ['Full Body A', 'Full Body B', 'Full Body C'];
+var DEFAULT_ACTIVITY_PROFILE = 'steps_only';
+var DEFAULT_DIET_MODE = 'flat';
+var DEFAULT_MEAL_STRUCTURE = 'hybrid_anchors';
+var DEFAULT_RESTAURANT_LUNCH_MODE = 'none';
+var DEFAULT_RESTAURANT_LUNCH_PER_WEEK = 0;
+var DEFAULT_ADHERENCE_MIN_DAYS_14 = 11;
+var DEFAULT_WHEY_AVAILABLE = false;
 var DEFAULT_HISTORY_DAYS = 45;
 var MIN_HISTORY_DAYS = 7;
 var MAX_HISTORY_DAYS = 180;
 var MAX_SETS_PER_SESSION = 300;
+
+var ALLOWED_COACH_TONES = [
+  'kombinovany',
+  'podporny',
+  'analyticky',
+  'ultra_prisny'
+];
+
+var ALLOWED_ACTIVITY_PROFILES = [
+  'gym',
+  'home_light',
+  'steps_only',
+  'other_sport'
+];
+
+var ALLOWED_DIET_MODES = [
+  'flat',
+  'carb_cycling',
+  '5_2_maintenance'
+];
+
+var ALLOWED_MEAL_STRUCTURES = [
+  'batch_exact',
+  'hybrid_anchors',
+  'family_flexible'
+];
+
+var ALLOWED_RESTAURANT_LUNCH_MODES = [
+  'none',
+  'occasional',
+  'regular'
+];
+
+var ALLOWED_DAY_KINDS = [
+  'deficit',
+  'maintenance',
+  'off_regime'
+];
+
+var ALLOWED_ANCHOR_MODES = [
+  'anchor',
+  'estimate',
+  'none'
+];
+
+var ALLOWED_LUNCH_SOURCES = [
+  'home_anchor',
+  'restaurant',
+  'estimate',
+  'none'
+];
+
+var ALLOWED_KCAL_CONFIDENCES = [
+  'high',
+  'mixed',
+  'low'
+];
+
+var ALLOWED_LUNCH_FLAGS = [
+  'soup',
+  'fried',
+  'sauce_fat',
+  'sweet_drink',
+  'alcohol_drink',
+  'dessert_snack'
+];
+
+var RESTAURANT_LUNCH_BASE = {
+  low: 550,
+  high: 750
+};
+
+var RESTAURANT_LUNCH_FLAG_ADDONS = {
+  soup: { low: 120, high: 220 },
+  fried: { low: 200, high: 350 },
+  sauce_fat: { low: 120, high: 250 },
+  sweet_drink: { low: 140, high: 220 },
+  alcohol_drink: { low: 150, high: 280 },
+  dessert_snack: { low: 200, high: 350 }
+};
 
 var ALLOWED_SET_TYPES = [
   'working',
@@ -73,7 +162,9 @@ var ALLOWED_MODULES = [
 var ALLOWED_ACTIVITIES = [
   'Relax',
   'Silový trening',
-  'Kardio'
+  'Kardio',
+  'Domáci pohyb',
+  'Iný šport'
 ];
 
 var CORE_HEADERS = [
@@ -98,7 +189,19 @@ var OPTIONAL_HEADERS = [
   'carbs_g',
   'fat_g',
   'meal_codes',
-  'note'
+  'note',
+  'day_kind',
+  'anchor_breakfast',
+  'anchor_dinner',
+  'lunch_source',
+  'lunch_flags',
+  'lunch_menu_note',
+  'kcal_low',
+  'kcal_high',
+  'kcal_confidence',
+  'activity_duration_min',
+  'activity_effort',
+  'activity_pain_note'
 ];
 
 var DATA_HEADERS = CORE_HEADERS.concat(OPTIONAL_HEADERS);
@@ -154,6 +257,20 @@ var BODY_MEASURES_HEADERS = [
   'note'
 ];
 
+var SETTINGS_HISTORY_HEADERS = [
+  'effective_from',
+  'key',
+  'value',
+  'note'
+];
+
+var COACH_SUMMARY_HEADERS = [
+  'section',
+  'metric',
+  'value',
+  'context'
+];
+
 var HEADER_ALIASES = {
   date: ['date', 'datum', 'dátum', 'day', 'date_key'],
   steps: ['steps', 'kroky', 'step_count'],
@@ -181,7 +298,19 @@ var HEADER_ALIASES = {
   carbs_g: ['carbs_g', 'carbs', 'sacharidy', 'sacharidy_g'],
   fat_g: ['fat_g', 'fat', 'tuky', 'tuky_g'],
   meal_codes: ['meal_codes', 'meals', 'jedla', 'kody_jedal'],
-  note: ['note', 'notes', 'poznamka', 'poznámka']
+  note: ['note', 'notes', 'poznamka', 'poznámka'],
+  day_kind: ['day_kind', 'typ_dna', 'day_type', 'rezim_dna'],
+  anchor_breakfast: ['anchor_breakfast', 'ranajky_kotva', 'breakfast_anchor'],
+  anchor_dinner: ['anchor_dinner', 'vecera_kotva', 'dinner_anchor'],
+  lunch_source: ['lunch_source', 'zdroj_obeda', 'obed_zdroj'],
+  lunch_flags: ['lunch_flags', 'obed_priznaky', 'lunch_addons'],
+  lunch_menu_note: ['lunch_menu_note', 'obed_menu', 'poznamka_obed', 'menu_note'],
+  kcal_low: ['kcal_low', 'kcal_min', 'kalorie_min'],
+  kcal_high: ['kcal_high', 'kcal_max', 'kalorie_max'],
+  kcal_confidence: ['kcal_confidence', 'kcal_istota', 'spolahlivost_kcal'],
+  activity_duration_min: ['activity_duration_min', 'trvanie_aktivity_min', 'duration_min', 'activity_minutes'],
+  activity_effort: ['activity_effort', 'namaha', 'effort', 'activity_rpe'],
+  activity_pain_note: ['activity_pain_note', 'bolest_poznamka', 'pain_note']
 };
 
 // Note: load_kg MUST NEVER alias weight_kg (body weight vs. training load separation).
@@ -238,8 +367,18 @@ var CONFIG_KEYS = [
   'goal_steps',
   'max_steps',
   'goal_kcal',
+  'maintenance_kcal',
+  'protein_min_g',
+  'protein_max_g',
   'goal_protein_g',
   'enabled_modules',
+  'activity_profile',
+  'diet_mode',
+  'meal_structure',
+  'restaurant_lunch_mode',
+  'restaurant_lunch_per_week',
+  'adherence_min_days_14',
+  'whey_available',
   'planned_workouts_per_week',
   'training_split',
   'workout_labels',
@@ -250,7 +389,7 @@ var CONFIG_KEYS = [
 var CONFIG_TEMPLATE_ROWS = {
   client_label: { defaultValue: 'Klient', description: 'Meno alebo označenie klienta zobrazené v aplikácii a reportoch' },
   timezone: { defaultValue: DEFAULT_TIMEZONE, description: 'Časové pásmo klienta (IANA formát)' },
-  coach_tone: { defaultValue: DEFAULT_COACH_TONE, description: 'Tón spätnej väzby kouča (vecny, povzbudivy, priamy)' },
+  coach_tone: { defaultValue: DEFAULT_COACH_TONE, description: 'Tón spätnej väzby kouča (kombinovany, podporny, analyticky, ultra_prisny)' },
   goal_type: { defaultValue: DEFAULT_GOAL_TYPE, description: 'Hlavný cieľ klienta (redukcia, rekompozicia, objem, udrzanie)' },
   start_weight_kg: { defaultValue: '', description: 'Počiatočná hmotnosť v kg (voliteľné)' },
   target_weight_kg: { defaultValue: '', description: 'Cieľová hmotnosť v kg (voliteľné)' },
@@ -260,8 +399,18 @@ var CONFIG_TEMPLATE_ROWS = {
   goal_steps: { defaultValue: DEFAULT_GOAL_STEPS, description: 'Denný cieľ krokov' },
   max_steps: { defaultValue: DEFAULT_MAX_STEPS, description: 'Maximálny povolený denný počet krokov' },
   goal_kcal: { defaultValue: DEFAULT_GOAL_KCAL, description: 'Denný cieľ príjmu kalórií (kcal)' },
-  goal_protein_g: { defaultValue: DEFAULT_GOAL_PROTEIN_G, description: 'Denný cieľ bielkovín (g)' },
+  maintenance_kcal: { defaultValue: '', description: 'Udržiavacie kalórie pre dni maintenance / režim 5+2 (kcal, voliteľné)' },
+  protein_min_g: { defaultValue: '', description: 'Spodná hranica rozsahu bielkovín (g, voliteľné)' },
+  protein_max_g: { defaultValue: '', description: 'Horná hranica rozsahu bielkovín (g, voliteľné)' },
+  goal_protein_g: { defaultValue: DEFAULT_GOAL_PROTEIN_G, description: 'Cieľ bielkovín (g, fallback ak nie je zadaný rozsah)' },
   enabled_modules: { defaultValue: DEFAULT_ENABLED_MODULES.join(','), description: 'Povolené moduly oddelené čiarkou' },
+  activity_profile: { defaultValue: DEFAULT_ACTIVITY_PROFILE, description: 'Profil pohybu (gym, home_light, steps_only, other_sport)' },
+  diet_mode: { defaultValue: DEFAULT_DIET_MODE, description: 'Režim stravovania (flat, carb_cycling, 5_2_maintenance)' },
+  meal_structure: { defaultValue: DEFAULT_MEAL_STRUCTURE, description: 'Štruktúra jedál (batch_exact, hybrid_anchors, family_flexible)' },
+  restaurant_lunch_mode: { defaultValue: DEFAULT_RESTAURANT_LUNCH_MODE, description: 'Režim reštauračných obedov (none, occasional, regular)' },
+  restaurant_lunch_per_week: { defaultValue: DEFAULT_RESTAURANT_LUNCH_PER_WEEK, description: 'Typický počet reštauračných obedov za týždeň (0–14)' },
+  adherence_min_days_14: { defaultValue: DEFAULT_ADHERENCE_MIN_DAYS_14, description: 'Minimálny počet dní v režime za 14 dní pred kalibráciou kcal (1–14, default 11)' },
+  whey_available: { defaultValue: DEFAULT_WHEY_AVAILABLE, description: 'Dostupný proteínový doplnok / srvátka (true/false)' },
   planned_workouts_per_week: { defaultValue: DEFAULT_PLANNED_WORKOUTS_PER_WEEK, description: 'Plánovaný počet silových tréningov za týždeň (0–14)' },
   training_split: { defaultValue: DEFAULT_TRAINING_SPLIT, description: 'Názov tréningového splitu' },
   workout_labels: { defaultValue: DEFAULT_WORKOUT_LABELS.join(','), description: 'Zoznam tréningových jednotiek oddelený čiarkou' },
@@ -599,6 +748,197 @@ function parseStrictBoolean(raw) {
   return { ok: false, value: false };
 }
 
+function _normalizeEnum(raw, allowed, fallback) {
+  if (raw === null || raw === undefined || raw === '') return fallback;
+  var s = normalizeHeaderKey(raw);
+  if (!s) return fallback;
+  for (var i = 0; i < allowed.length; i++) {
+    if (allowed[i] === s) return allowed[i];
+  }
+  return fallback;
+}
+
+function normalizeLunchFlags(raw) {
+  if (raw === null || raw === undefined || raw === '') {
+    return { ok: true, flags: [], csv: '' };
+  }
+  var list = Array.isArray(raw) ? raw : (typeof raw === 'string' ? raw.split(',') : null);
+  if (!list) {
+    return { ok: false, flags: [], csv: '', invalid: [String(raw)] };
+  }
+  var allowedSet = {};
+  for (var i = 0; i < ALLOWED_LUNCH_FLAGS.length; i++) {
+    allowedSet[ALLOWED_LUNCH_FLAGS[i]] = true;
+  }
+  var seen = {};
+  var invalid = [];
+  for (var j = 0; j < list.length; j++) {
+    var token = normalizeHeaderKey(list[j]);
+    if (!token) continue;
+    if (allowedSet[token]) {
+      seen[token] = true;
+    } else {
+      invalid.push(token);
+    }
+  }
+  if (invalid.length > 0) {
+    return { ok: false, flags: [], csv: '', invalid: invalid };
+  }
+  var ordered = [];
+  for (var k = 0; k < ALLOWED_LUNCH_FLAGS.length; k++) {
+    if (seen[ALLOWED_LUNCH_FLAGS[k]]) ordered.push(ALLOWED_LUNCH_FLAGS[k]);
+  }
+  return { ok: true, flags: ordered, csv: ordered.join(',') };
+}
+
+function _parseLunchFlagsList(raw) {
+  if (raw === null || raw === undefined || raw === '') return [];
+  var list = Array.isArray(raw) ? raw : String(raw).split(',');
+  var allowedSet = {};
+  for (var i = 0; i < ALLOWED_LUNCH_FLAGS.length; i++) {
+    allowedSet[ALLOWED_LUNCH_FLAGS[i]] = true;
+  }
+  var seen = {};
+  for (var j = 0; j < list.length; j++) {
+    var token = normalizeHeaderKey(list[j]);
+    if (token && allowedSet[token]) seen[token] = true;
+  }
+  var ordered = [];
+  for (var k = 0; k < ALLOWED_LUNCH_FLAGS.length; k++) {
+    if (seen[ALLOWED_LUNCH_FLAGS[k]]) ordered.push(ALLOWED_LUNCH_FLAGS[k]);
+  }
+  return ordered;
+}
+
+/**
+ * Pure conservative estimator for restaurant lunch calories (low, high, conservativeKcal at 75th percentile).
+ * @param {Array<string>|string} lunchFlags
+ * @param {boolean=} hasMenuNote
+ * @return {{ low: number, high: number, conservativeKcal: number, confidence: string, flags: Array<string>, hasMenuNote: boolean, isRoughEstimate: boolean }}
+ */
+function estimateRestaurantLunchRange(lunchFlags, hasMenuNote) {
+  var flags = _parseLunchFlagsList(lunchFlags);
+  var low = RESTAURANT_LUNCH_BASE.low;
+  var high = RESTAURANT_LUNCH_BASE.high;
+  for (var i = 0; i < flags.length; i++) {
+    var addon = RESTAURANT_LUNCH_FLAG_ADDONS[flags[i]];
+    if (addon) {
+      low += addon.low;
+      high += addon.high;
+    }
+  }
+  var conservativeKcal = Math.round(low + (high - low) * 0.75);
+  return {
+    low: low,
+    high: high,
+    conservativeKcal: conservativeKcal,
+    confidence: 'low',
+    flags: flags,
+    hasMenuNote: Boolean(hasMenuNote),
+    isRoughEstimate: true
+  };
+}
+
+/**
+ * Resolve effective client settings for a given dateKey using Settings_History.
+ * For each key, selects the latest row with effective_from <= dateKey; otherwise falls back to cfg.
+ * Changing goals today MUST NOT retroactively rewrite historical weeks.
+ * @param {string} dateKey
+ * @param {Object} cfg
+ * @param {Array<Object>=} historyRows
+ * @return {Object}
+ */
+function resolveSettingsForDate(dateKey, cfg, historyRows) {
+  var base = cfg && typeof cfg === 'object' ? Object.assign({}, cfg) : {};
+  var targetDate = parseDateKey(dateKey, base.timezone);
+  var rows = Array.isArray(historyRows) ? historyRows : [];
+  if (!targetDate || rows.length === 0) {
+    return base;
+  }
+
+  var winners = {};
+  for (var i = 0; i < rows.length; i++) {
+    var row = rows[i];
+    if (!row || typeof row !== 'object') continue;
+    var effRaw = row.effectiveFrom !== undefined ? row.effectiveFrom : row.effective_from;
+    var effDate = parseDateKey(effRaw, base.timezone);
+    if (!effDate || effDate > targetDate) continue;
+    var keyNorm = normalizeHeaderKey(row.key);
+    if (!keyNorm) continue;
+    var prev = winners[keyNorm];
+    if (!prev || effDate >= prev.effDate) {
+      winners[keyNorm] = { effDate: effDate, value: row.value };
+    }
+  }
+
+  var winningKeys = Object.keys(winners);
+  for (var k = 0; k < winningKeys.length; k++) {
+    var key = winningKeys[k];
+    var rawVal = winners[key].value;
+    if (key === 'goal_kcal') {
+      var gk = parseBoundedInt(rawVal, 500, 12000);
+      if (gk !== null) base.goalKcal = gk;
+    } else if (key === 'maintenance_kcal') {
+      var mk = (rawVal === '' || rawVal === null || rawVal === undefined) ? null : parseBoundedInt(rawVal, 500, 12000);
+      if (mk !== null || rawVal === '' || rawVal === null) base.maintenanceKcal = mk;
+    } else if (key === 'protein_min_g') {
+      var pmin = (rawVal === '' || rawVal === null || rawVal === undefined) ? null : parseBoundedInt(rawVal, 20, 500);
+      if (pmin !== null || rawVal === '' || rawVal === null) base.proteinMinG = pmin;
+    } else if (key === 'protein_max_g') {
+      var pmax = (rawVal === '' || rawVal === null || rawVal === undefined) ? null : parseBoundedInt(rawVal, 20, 500);
+      if (pmax !== null || rawVal === '' || rawVal === null) base.proteinMaxG = pmax;
+    } else if (key === 'goal_protein_g') {
+      var gp = parseBoundedInt(rawVal, 20, 500);
+      if (gp !== null) base.goalProteinG = gp;
+    } else if (key === 'goal_steps') {
+      var gs = parseBoundedInt(rawVal, 100, 100000);
+      if (gs !== null) base.goalSteps = gs;
+    } else if (key === 'max_steps') {
+      var ms = parseBoundedInt(rawVal, 1000, 500000);
+      if (ms !== null) base.maxSteps = ms;
+    } else if (key === 'activity_profile') {
+      var ap = _normalizeEnum(rawVal, ALLOWED_ACTIVITY_PROFILES, null);
+      if (ap) base.activityProfile = ap;
+    } else if (key === 'diet_mode') {
+      var dm = _normalizeEnum(rawVal, ALLOWED_DIET_MODES, null);
+      if (dm) base.dietMode = dm;
+    } else if (key === 'meal_structure') {
+      var mst = _normalizeEnum(rawVal, ALLOWED_MEAL_STRUCTURES, null);
+      if (mst) base.mealStructure = mst;
+    } else if (key === 'restaurant_lunch_mode') {
+      var rlm = _normalizeEnum(rawVal, ALLOWED_RESTAURANT_LUNCH_MODES, null);
+      if (rlm) base.restaurantLunchMode = rlm;
+    } else if (key === 'restaurant_lunch_per_week') {
+      var rlpw = parseBoundedInt(rawVal, 0, 14);
+      if (rlpw !== null) base.restaurantLunchPerWeek = rlpw;
+    } else if (key === 'adherence_min_days_14') {
+      var adm = parseBoundedInt(rawVal, 1, 14);
+      if (adm !== null) base.adherenceMinDays14 = adm;
+    } else if (key === 'whey_available') {
+      var wa = parseStrictBoolean(rawVal);
+      if (wa.ok) base.wheyAvailable = wa.value;
+    } else if (key === 'enabled_modules') {
+      base.enabledModules = validateEnabledModules(rawVal);
+    } else if (key === 'coach_tone') {
+      var ct = _normalizeEnum(rawVal, ALLOWED_COACH_TONES, null);
+      if (ct) base.coachTone = ct;
+    } else if (key === 'goal_type') {
+      var gt = _sanitizeDisplayString(rawVal, 40, '');
+      if (gt) base.goalType = gt;
+    } else if (key === 'planned_workouts_per_week') {
+      var pw = parseBoundedInt(rawVal, 0, 14);
+      if (pw !== null) base.plannedWorkoutsPerWeek = pw;
+    } else if (key === 'training_split') {
+      var ts = _sanitizeDisplayString(rawVal, 60, '');
+      if (ts) base.trainingSplit = ts;
+    } else if (key === 'workout_labels') {
+      base.workoutLabels = parseWorkoutLabels(rawVal);
+    }
+  }
+
+  return base;
+}
+
 /**
  * Normalize activity_type to one of ALLOWED_ACTIVITIES or null.
  * @param {*} raw
@@ -613,6 +953,8 @@ function normalizeActivity(raw) {
     return 'Silový trening';
   }
   if (s === 'kardio' || s === 'cardio') return 'Kardio';
+  if (s === 'domaci_pohyb' || s === 'home_light' || s === 'home' || s === 'doma') return 'Domáci pohyb';
+  if (s === 'iny_sport' || s === 'other_sport' || s === 'other' || s === 'sport') return 'Iný šport';
   return null;
 }
 
@@ -879,7 +1221,19 @@ function buildDayObject(dateKey, todayKey, fields, rowNumber, exists) {
     carbsG: typeof f.carbsG === 'number' && isFinite(f.carbsG) ? f.carbsG : null,
     fatG: typeof f.fatG === 'number' && isFinite(f.fatG) ? f.fatG : null,
     mealCodes: f.mealCodes || null,
-    note: f.note || null
+    note: f.note || null,
+    dayKind: f.dayKind || null,
+    anchorBreakfast: f.anchorBreakfast || null,
+    anchorDinner: f.anchorDinner || null,
+    lunchSource: f.lunchSource || null,
+    lunchFlags: Array.isArray(f.lunchFlags) ? f.lunchFlags.slice() : _parseLunchFlagsList(f.lunchFlags),
+    lunchMenuNote: f.lunchMenuNote || null,
+    kcalLow: typeof f.kcalLow === 'number' && isFinite(f.kcalLow) ? f.kcalLow : null,
+    kcalHigh: typeof f.kcalHigh === 'number' && isFinite(f.kcalHigh) ? f.kcalHigh : null,
+    kcalConfidence: f.kcalConfidence || null,
+    activityDurationMin: typeof f.activityDurationMin === 'number' && isFinite(f.activityDurationMin) ? Math.round(f.activityDurationMin) : null,
+    activityEffort: typeof f.activityEffort === 'number' && isFinite(f.activityEffort) ? Math.round(f.activityEffort) : null,
+    activityPainNote: f.activityPainNote || null
   };
 }
 
@@ -1175,6 +1529,169 @@ function validateDayPatch(input, maxSteps) {
     }
   }
 
+  var dkKey = hasOwn.call(input, 'dayKind') ? 'dayKind' : (hasOwn.call(input, 'day_kind') ? 'day_kind' : null);
+  if (dkKey) {
+    var dkRaw = input[dkKey];
+    if (dkRaw === null || dkRaw === '') {
+      patch.dayKind = null;
+    } else {
+      var dkVal = _normalizeEnum(dkRaw, ALLOWED_DAY_KINDS, null);
+      if (!dkVal) {
+        return { ok: false, code: 'INVALID_DAY', error: 'Neplatný typ dňa (povolené: deficit, maintenance, off_regime).' };
+      }
+      patch.dayKind = dkVal;
+    }
+  }
+
+  var abKey = hasOwn.call(input, 'anchorBreakfast') ? 'anchorBreakfast' : (hasOwn.call(input, 'anchor_breakfast') ? 'anchor_breakfast' : null);
+  if (abKey) {
+    var abRaw = input[abKey];
+    if (abRaw === null || abRaw === '') {
+      patch.anchorBreakfast = null;
+    } else {
+      var abVal = _normalizeEnum(abRaw, ALLOWED_ANCHOR_MODES, null);
+      if (!abVal) {
+        return { ok: false, code: 'INVALID_DAY', error: 'Neplatná hodnota kotvy raňajok (anchor, estimate, none).' };
+      }
+      patch.anchorBreakfast = abVal;
+    }
+  }
+
+  var adKey = hasOwn.call(input, 'anchorDinner') ? 'anchorDinner' : (hasOwn.call(input, 'anchor_dinner') ? 'anchor_dinner' : null);
+  if (adKey) {
+    var adRaw = input[adKey];
+    if (adRaw === null || adRaw === '') {
+      patch.anchorDinner = null;
+    } else {
+      var adVal = _normalizeEnum(adRaw, ALLOWED_ANCHOR_MODES, null);
+      if (!adVal) {
+        return { ok: false, code: 'INVALID_DAY', error: 'Neplatná hodnota kotvy večere (anchor, estimate, none).' };
+      }
+      patch.anchorDinner = adVal;
+    }
+  }
+
+  var lsKey = hasOwn.call(input, 'lunchSource') ? 'lunchSource' : (hasOwn.call(input, 'lunch_source') ? 'lunch_source' : null);
+  if (lsKey) {
+    var lsRaw = input[lsKey];
+    if (lsRaw === null || lsRaw === '') {
+      patch.lunchSource = null;
+    } else {
+      var lsVal = _normalizeEnum(lsRaw, ALLOWED_LUNCH_SOURCES, null);
+      if (!lsVal) {
+        return { ok: false, code: 'INVALID_DAY', error: 'Neplatný zdroj obeda (home_anchor, restaurant, estimate, none).' };
+      }
+      patch.lunchSource = lsVal;
+    }
+  }
+
+  var lfKey = hasOwn.call(input, 'lunchFlags') ? 'lunchFlags' : (hasOwn.call(input, 'lunch_flags') ? 'lunch_flags' : null);
+  if (lfKey) {
+    var lfRes = normalizeLunchFlags(input[lfKey]);
+    if (!lfRes.ok) {
+      return { ok: false, code: 'INVALID_DAY', error: 'Neplatné príznaky obeda.' };
+    }
+    patch.lunchFlags = lfRes.flags;
+  }
+
+  var lmnKey = hasOwn.call(input, 'lunchMenuNote') ? 'lunchMenuNote' : (hasOwn.call(input, 'lunch_menu_note') ? 'lunch_menu_note' : null);
+  if (lmnKey) {
+    var lmnRaw = input[lmnKey];
+    if (lmnRaw === null || lmnRaw === '') {
+      patch.lunchMenuNote = null;
+    } else {
+      var lmn = sanitizeTextForSheet(lmnRaw, 120);
+      patch.lunchMenuNote = lmn || null;
+    }
+  }
+
+  var klKey = hasOwn.call(input, 'kcalLow') ? 'kcalLow' : (hasOwn.call(input, 'kcal_low') ? 'kcal_low' : null);
+  if (klKey) {
+    var klRaw = input[klKey];
+    if (klRaw === null || klRaw === '') {
+      patch.kcalLow = null;
+    } else {
+      var kl = parseBoundedInt(klRaw, 0, 12000);
+      if (kl === null) {
+        return { ok: false, code: 'OUT_OF_RANGE', error: 'Spodný odhad kcal musí byť v rozsahu 0–12000.' };
+      }
+      patch.kcalLow = kl;
+    }
+  }
+
+  var khKey = hasOwn.call(input, 'kcalHigh') ? 'kcalHigh' : (hasOwn.call(input, 'kcal_high') ? 'kcal_high' : null);
+  if (khKey) {
+    var khRaw = input[khKey];
+    if (khRaw === null || khRaw === '') {
+      patch.kcalHigh = null;
+    } else {
+      var kh = parseBoundedInt(khRaw, 0, 12000);
+      if (kh === null) {
+        return { ok: false, code: 'OUT_OF_RANGE', error: 'Horný odhad kcal musí byť v rozsahu 0–12000.' };
+      }
+      patch.kcalHigh = kh;
+    }
+  }
+
+  if (patch.kcalLow !== undefined && patch.kcalLow !== null &&
+      patch.kcalHigh !== undefined && patch.kcalHigh !== null &&
+      patch.kcalLow > patch.kcalHigh) {
+    return { ok: false, code: 'OUT_OF_RANGE', error: 'Spodný odhad kcal nesmie byť vyšší ako horný odhad.' };
+  }
+
+  var kconfKey = hasOwn.call(input, 'kcalConfidence') ? 'kcalConfidence' : (hasOwn.call(input, 'kcal_confidence') ? 'kcal_confidence' : null);
+  if (kconfKey) {
+    var kconfRaw = input[kconfKey];
+    if (kconfRaw === null || kconfRaw === '') {
+      patch.kcalConfidence = null;
+    } else {
+      var kconfVal = _normalizeEnum(kconfRaw, ALLOWED_KCAL_CONFIDENCES, null);
+      if (!kconfVal) {
+        return { ok: false, code: 'INVALID_DAY', error: 'Neplatná spoľahlivosť kcal (high, mixed, low).' };
+      }
+      patch.kcalConfidence = kconfVal;
+    }
+  }
+
+  var admKey = hasOwn.call(input, 'activityDurationMin') ? 'activityDurationMin' : (hasOwn.call(input, 'activity_duration_min') ? 'activity_duration_min' : null);
+  if (admKey) {
+    var admRaw = input[admKey];
+    if (admRaw === null || admRaw === '') {
+      patch.activityDurationMin = null;
+    } else {
+      var adm = parseBoundedInt(admRaw, 1, 600);
+      if (adm === null) {
+        return { ok: false, code: 'OUT_OF_RANGE', error: 'Trvanie aktivity musí byť 1–600 min.' };
+      }
+      patch.activityDurationMin = adm;
+    }
+  }
+
+  var aeKey = hasOwn.call(input, 'activityEffort') ? 'activityEffort' : (hasOwn.call(input, 'activity_effort') ? 'activity_effort' : null);
+  if (aeKey) {
+    var aeRaw = input[aeKey];
+    if (aeRaw === null || aeRaw === '') {
+      patch.activityEffort = null;
+    } else {
+      var ae = parseBoundedInt(aeRaw, 1, 5);
+      if (ae === null) {
+        return { ok: false, code: 'OUT_OF_RANGE', error: 'Námaha aktivity musí byť celé číslo 1–5.' };
+      }
+      patch.activityEffort = ae;
+    }
+  }
+
+  var apnKey = hasOwn.call(input, 'activityPainNote') ? 'activityPainNote' : (hasOwn.call(input, 'activity_pain_note') ? 'activity_pain_note' : null);
+  if (apnKey) {
+    var apnRaw = input[apnKey];
+    if (apnRaw === null || apnRaw === '') {
+      patch.activityPainNote = null;
+    } else {
+      var apn = sanitizeTextForSheet(apnRaw, 200);
+      patch.activityPainNote = apn || null;
+    }
+  }
+
   return { ok: true, patch: patch };
 }
 
@@ -1231,6 +1748,16 @@ function parseSheetRow(rowValues, colMap, timezone) {
     ? null
     : sanitizeTextForSheet(ntRaw, 200) || null;
 
+  var lmnRaw = cell('lunch_menu_note');
+  var lunchMenuNote = lmnRaw === '' || lmnRaw === null || lmnRaw === undefined
+    ? null
+    : sanitizeTextForSheet(lmnRaw, 120) || null;
+
+  var apnRaw = cell('activity_pain_note');
+  var activityPainNote = apnRaw === '' || apnRaw === null || apnRaw === undefined
+    ? null
+    : sanitizeTextForSheet(apnRaw, 200) || null;
+
   var stepsVal = parseBoundedInt(cell('steps'), 0, 500000);
   var fields = {
     steps: stepsVal === null ? 0 : stepsVal,
@@ -1251,7 +1778,19 @@ function parseSheetRow(rowValues, colMap, timezone) {
     carbsG: parseBoundedInt(cell('carbs_g'), 0, 1500),
     fatG: parseBoundedInt(cell('fat_g'), 0, 500),
     mealCodes: mealCodes,
-    note: note
+    note: note,
+    dayKind: _normalizeEnum(cell('day_kind'), ALLOWED_DAY_KINDS, null),
+    anchorBreakfast: _normalizeEnum(cell('anchor_breakfast'), ALLOWED_ANCHOR_MODES, null),
+    anchorDinner: _normalizeEnum(cell('anchor_dinner'), ALLOWED_ANCHOR_MODES, null),
+    lunchSource: _normalizeEnum(cell('lunch_source'), ALLOWED_LUNCH_SOURCES, null),
+    lunchFlags: _parseLunchFlagsList(cell('lunch_flags')),
+    lunchMenuNote: lunchMenuNote,
+    kcalLow: parseBoundedInt(cell('kcal_low'), 0, 12000),
+    kcalHigh: parseBoundedInt(cell('kcal_high'), 0, 12000),
+    kcalConfidence: _normalizeEnum(cell('kcal_confidence'), ALLOWED_KCAL_CONFIDENCES, null),
+    activityDurationMin: parseBoundedInt(cell('activity_duration_min'), 1, 600),
+    activityEffort: parseBoundedInt(cell('activity_effort'), 1, 5),
+    activityPainNote: activityPainNote
   };
 
   return { dateKey: dateKey, fields: fields };
@@ -1832,8 +2371,13 @@ function loadAppConfig() {
   var goalSteps = parseBoundedInt(rawMap.goal_steps, 100, 100000);
   var maxSteps = parseBoundedInt(rawMap.max_steps, 1000, 500000);
   var goalKcal = parseBoundedInt(rawMap.goal_kcal, 500, 12000);
+  var maintenanceKcal = parseBoundedInt(rawMap.maintenance_kcal, 500, 12000);
+  var proteinMinG = parseBoundedInt(rawMap.protein_min_g, 20, 500);
+  var proteinMaxG = parseBoundedInt(rawMap.protein_max_g, 20, 500);
   var goalProteinG = parseBoundedInt(rawMap.goal_protein_g, 20, 500);
   var plannedWorkouts = parseBoundedInt(rawMap.planned_workouts_per_week, 0, 14);
+  var restaurantLunchPerWeek = parseBoundedInt(rawMap.restaurant_lunch_per_week, 0, 14);
+  var adherenceMinDays14 = parseBoundedInt(rawMap.adherence_min_days_14, 1, 14);
 
   var resolvedMaxSteps = maxSteps !== null ? maxSteps : DEFAULT_MAX_STEPS;
   var resolvedGoalSteps = goalSteps !== null ? Math.min(goalSteps, resolvedMaxSteps) : DEFAULT_GOAL_STEPS;
@@ -1843,8 +2387,15 @@ function loadAppConfig() {
     clientLabelRaw = clientLabelRaw.slice(1);
   }
 
-  var coachTone = _sanitizeDisplayString(rawMap.coach_tone, 40, DEFAULT_COACH_TONE);
+  var coachTone = _normalizeEnum(rawMap.coach_tone, ALLOWED_COACH_TONES, DEFAULT_COACH_TONE);
   var goalType = _sanitizeDisplayString(rawMap.goal_type, 40, DEFAULT_GOAL_TYPE);
+  var activityProfile = _normalizeEnum(rawMap.activity_profile, ALLOWED_ACTIVITY_PROFILES, DEFAULT_ACTIVITY_PROFILE);
+  var dietMode = _normalizeEnum(rawMap.diet_mode, ALLOWED_DIET_MODES, DEFAULT_DIET_MODE);
+  var mealStructure = _normalizeEnum(rawMap.meal_structure, ALLOWED_MEAL_STRUCTURES, DEFAULT_MEAL_STRUCTURE);
+  var restaurantLunchMode = _normalizeEnum(rawMap.restaurant_lunch_mode, ALLOWED_RESTAURANT_LUNCH_MODES, DEFAULT_RESTAURANT_LUNCH_MODE);
+  var wheyAvailable = rawMap.whey_available === undefined || rawMap.whey_available === null || rawMap.whey_available === ''
+    ? DEFAULT_WHEY_AVAILABLE
+    : parseBooleanValue(rawMap.whey_available);
   var trainingSplit = _sanitizeDisplayString(rawMap.training_split, 60, DEFAULT_TRAINING_SPLIT);
   var workoutLabels = parseWorkoutLabels(rawMap.workout_labels);
 
@@ -1866,8 +2417,18 @@ function loadAppConfig() {
     goalSteps: resolvedGoalSteps,
     maxSteps: resolvedMaxSteps,
     goalKcal: goalKcal !== null ? goalKcal : DEFAULT_GOAL_KCAL,
+    maintenanceKcal: maintenanceKcal,
+    proteinMinG: proteinMinG,
+    proteinMaxG: proteinMaxG,
     goalProteinG: goalProteinG !== null ? goalProteinG : DEFAULT_GOAL_PROTEIN_G,
     enabledModules: validateEnabledModules(rawMap.enabled_modules),
+    activityProfile: activityProfile,
+    dietMode: dietMode,
+    mealStructure: mealStructure,
+    restaurantLunchMode: restaurantLunchMode,
+    restaurantLunchPerWeek: restaurantLunchPerWeek !== null ? restaurantLunchPerWeek : DEFAULT_RESTAURANT_LUNCH_PER_WEEK,
+    adherenceMinDays14: adherenceMinDays14 !== null ? adherenceMinDays14 : DEFAULT_ADHERENCE_MIN_DAYS_14,
+    wheyAvailable: wheyAvailable,
     plannedWorkoutsPerWeek: plannedWorkouts !== null ? plannedWorkouts : DEFAULT_PLANNED_WORKOUTS_PER_WEEK,
     trainingSplit: trainingSplit,
     workoutLabels: workoutLabels,
@@ -2055,13 +2616,33 @@ function writeRowFields(sheet, ctx, dateKey, rowNumber, fieldsToWrite) {
     carbsG: 'carbs_g',
     fatG: 'fat_g',
     mealCodes: 'meal_codes',
-    note: 'note'
+    note: 'note',
+    dayKind: 'day_kind',
+    anchorBreakfast: 'anchor_breakfast',
+    anchorDinner: 'anchor_dinner',
+    lunchSource: 'lunch_source',
+    lunchFlags: 'lunch_flags',
+    lunchMenuNote: 'lunch_menu_note',
+    kcalLow: 'kcal_low',
+    kcalHigh: 'kcal_high',
+    kcalConfidence: 'kcal_confidence',
+    activityDurationMin: 'activity_duration_min',
+    activityEffort: 'activity_effort',
+    activityPainNote: 'activity_pain_note'
   };
 
   var textLimits = {
     workoutLabel: 60,
     mealCodes: 120,
-    note: 200
+    note: 200,
+    dayKind: 30,
+    anchorBreakfast: 30,
+    anchorDinner: 30,
+    lunchSource: 30,
+    lunchFlags: 120,
+    lunchMenuNote: 120,
+    kcalConfidence: 30,
+    activityPainNote: 200
   };
 
   var isNewRow = !rowNumber;
@@ -2085,6 +2666,9 @@ function writeRowFields(sheet, ctx, dateKey, rowNumber, fieldsToWrite) {
     var cell = sheet.getRange(targetRow, colIdx + 1);
     if (value === null || value === undefined) {
       cell.setValue('');
+    } else if (prop === 'lunchFlags' && Array.isArray(value)) {
+      cell.setNumberFormat('@');
+      cell.setValue(value.length > 0 ? sanitizeTextForSheet(value.join(','), textLimits.lunchFlags) : '');
     } else if (textLimits[prop]) {
       cell.setNumberFormat('@');
       cell.setValue(sanitizeTextForSheet(value, textLimits[prop]));
@@ -2144,6 +2728,95 @@ function readSetsInRange(fromKey, toKey, configOverride) {
   return parseSetsRows(data, resolved.map, fromKey, toKey, cfg.timezone);
 }
 
+/**
+ * Shared reader for Settings_History rows. Never creates or mutates the sheet if missing.
+ * @param {Object=} configOverride
+ * @return {Array<{ effectiveFrom: string, key: string, value: *, note: string }>}
+ */
+function readSettingsHistory(configOverride) {
+  var cfg = configOverride || loadAppConfig();
+  var ss = getSpreadsheet();
+  var sheet = ss.getSheetByName(SETTINGS_HISTORY_SHEET_NAME);
+  if (!sheet || sheet.getLastRow() < 2 || sheet.getLastColumn() === 0) {
+    return [];
+  }
+  var lastRow = sheet.getLastRow();
+  var lastCol = sheet.getLastColumn();
+  var headerRow = sheet.getRange(1, 1, 1, lastCol).getValues()[0];
+  var colEff = 0;
+  var colKey = 1;
+  var colVal = 2;
+  var colNote = 3;
+  var hasNamedHeader = false;
+  for (var h = 0; h < headerRow.length; h++) {
+    var hn = normalizeHeaderKey(headerRow[h]);
+    if (hn === 'effective_from' || hn === 'platne_od' || hn === 'date') { colEff = h; hasNamedHeader = true; }
+    else if (hn === 'key' || hn === 'kluc' || hn === 'parameter') { colKey = h; hasNamedHeader = true; }
+    else if (hn === 'value' || hn === 'hodnota') { colVal = h; hasNamedHeader = true; }
+    else if (hn === 'note' || hn === 'poznamka') { colNote = h; hasNamedHeader = true; }
+  }
+  var startRow = hasNamedHeader ? 2 : 1;
+  if (lastRow < startRow) return [];
+  var data = sheet.getRange(startRow, 1, lastRow - startRow + 1, lastCol).getValues();
+  var out = [];
+  for (var i = 0; i < data.length; i++) {
+    var row = data[i];
+    if (!Array.isArray(row)) continue;
+    var effDate = parseDateKey(row[colEff], cfg.timezone);
+    if (!effDate) continue;
+    var kNorm = normalizeHeaderKey(row[colKey]);
+    if (!kNorm) continue;
+    var noteVal = colNote < row.length && row[colNote] !== null && row[colNote] !== undefined
+      ? sanitizeTextForSheet(row[colNote], 200)
+      : '';
+    out.push({
+      effectiveFrom: effDate,
+      key: kNorm,
+      value: colVal < row.length ? row[colVal] : '',
+      note: noteVal
+    });
+  }
+  return out;
+}
+
+/**
+ * Recompute and persist Coach_Summary safely; never throws so day/training writes cannot fail.
+ * @param {Object=} cfg
+ * @param {number=} daysOverride
+ * @return {Object|null}
+ */
+function safeRefreshCoachSummary(cfg, daysOverride) {
+  try {
+    if (typeof computeCoachSummary !== 'function' || typeof writeCoachSummarySheet !== 'function') {
+      return null;
+    }
+    var resolvedCfg = cfg || loadAppConfig();
+    var periodDays = (daysOverride === 14 || daysOverride === 30) ? daysOverride : 14;
+    var todayKey = getTodayKeyForTz(resolvedCfg.timezone);
+    var rows = readRangeDayRows(periodDays, todayKey, resolvedCfg);
+    var fromDate = rows.length > 0 ? rows[0].key : todayKey;
+    var toDate = rows.length > 0 ? rows[rows.length - 1].key : todayKey;
+    var sets = readSetsInRange(fromDate, toDate, resolvedCfg);
+    var settingsHistory = readSettingsHistory(resolvedCfg);
+    var summary = computeCoachSummary({
+      rows: rows,
+      sets: sets,
+      cfg: resolvedCfg,
+      settingsHistory: settingsHistory,
+      todayKey: todayKey,
+      periodDays: periodDays
+    });
+    var writeRes = writeCoachSummarySheet(summary);
+    return {
+      summary: summary,
+      rowsWritten: writeRes && typeof writeRes.rowsWritten === 'number' ? writeRes.rowsWritten : 0
+    };
+  } catch (err) {
+    console.error('safeRefreshCoachSummary failed:', err && err.message ? err.message : 'Error');
+    return null;
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Action handlers
 // ---------------------------------------------------------------------------
@@ -2178,6 +2851,16 @@ function handleGet(cfg) {
       proteinG: cfg.goalProteinG
     },
     enabledModules: cfg.enabledModules,
+    activityProfile: cfg.activityProfile,
+    dietMode: cfg.dietMode,
+    mealStructure: cfg.mealStructure,
+    maintenanceKcal: cfg.maintenanceKcal,
+    proteinMinG: cfg.proteinMinG,
+    proteinMaxG: cfg.proteinMaxG,
+    restaurantLunchMode: cfg.restaurantLunchMode,
+    restaurantLunchPerWeek: cfg.restaurantLunchPerWeek,
+    adherenceMinDays14: cfg.adherenceMinDays14,
+    wheyAvailable: cfg.wheyAvailable,
     plannedWorkoutsPerWeek: cfg.plannedWorkoutsPerWeek,
     trainingSplit: cfg.trainingSplit,
     workoutLabels: cfg.workoutLabels,
@@ -2375,6 +3058,8 @@ function handleSaveTraining(payload, cfg) {
       saveOpIdHistory(props, opHistory);
     }
 
+    safeRefreshCoachSummary(cfg, 14);
+
     return okResponse({
       sessionId: cleanSession.sessionId,
       dateKey: dateKey,
@@ -2388,6 +3073,135 @@ function handleSaveTraining(payload, cfg) {
   } finally {
     lock.releaseLock();
   }
+}
+
+function handleSaveActivity(payload, cfg) {
+  var todayKey = getTodayKeyForTz(cfg.timezone);
+  var dateKey = typeof payload.dateKey === 'string' ? payload.dateKey.trim() : '';
+  if (!isDateInAllowedWindow(dateKey, todayKey)) {
+    return errResponse('DATE_NOT_ALLOWED', 'Dátum je mimo povoleného 7-dňového okna.');
+  }
+
+  var actObj = payload && payload.activity;
+  if (!actObj || typeof actObj !== 'object' || Array.isArray(actObj)) {
+    return errResponse('INVALID_ACTIVITY', 'Chýba objekt aktivity.');
+  }
+
+  var hasOwn = Object.prototype.hasOwnProperty;
+  var actTypeRaw = hasOwn.call(actObj, 'activityType')
+    ? actObj.activityType
+    : (hasOwn.call(actObj, 'activity_type') ? actObj.activity_type : null);
+  var activityType = normalizeActivity(actTypeRaw);
+  if (!activityType) {
+    return errResponse('INVALID_ACTIVITY', 'Neplatný typ aktivity.');
+  }
+
+  var durRaw = hasOwn.call(actObj, 'durationMin')
+    ? actObj.durationMin
+    : (hasOwn.call(actObj, 'duration_min') ? actObj.duration_min : null);
+  var durationMin = parseBoundedInt(durRaw, 1, 600);
+  if (durationMin === null) {
+    return errResponse('INVALID_ACTIVITY', 'Trvanie aktivity musí byť celé číslo 1–600 min.');
+  }
+
+  var effort = parseBoundedInt(actObj.effort, 1, 5);
+  if (effort === null) {
+    return errResponse('INVALID_ACTIVITY', 'Námaha musí byť celé číslo 1–5.');
+  }
+
+  var painRaw = hasOwn.call(actObj, 'painNote')
+    ? actObj.painNote
+    : (hasOwn.call(actObj, 'pain_note') ? actObj.pain_note : null);
+  var painNote = (painRaw === null || painRaw === undefined || painRaw === '')
+    ? null
+    : (sanitizeTextForSheet(painRaw, 200) || null);
+
+  var opId = normalizeOpId(payload.opId);
+  var lock = LockService.getScriptLock();
+  if (!lock.tryLock(LOCK_TIMEOUT_MS)) {
+    return errResponse('LOCK_TIMEOUT', 'Server je zaneprázdnený, skúste znova.');
+  }
+
+  try {
+    var props = getScriptProps();
+    var opHistory = loadOpIdHistory(props);
+    var ss = getSpreadsheet();
+    var sheet = ensureDataSheet(ss);
+    var ctx = readSheetContext(sheet, cfg.timezone);
+    var existing = ctx.rowsByDate[dateKey] || null;
+
+    if (opId && opHistory.indexOf(opId) !== -1) {
+      return okResponse({
+        day: buildDayObject(dateKey, todayKey, existing ? existing.fields : null, existing ? existing.rowNumber : null, Boolean(existing)),
+        deduplicated: true
+      });
+    }
+
+    var syncPatch = {
+      activity: activityType,
+      training: activityType !== 'Relax',
+      activityDurationMin: durationMin,
+      activityEffort: effort,
+      activityPainNote: painNote
+    };
+    var currentFields = existing ? Object.assign({}, existing.fields, syncPatch) : buildDayObject(dateKey, todayKey, syncPatch, null, false);
+    var writtenRow = writeRowFields(sheet, ctx, dateKey, existing ? existing.rowNumber : null, syncPatch);
+    SpreadsheetApp.flush();
+
+    if (opId) {
+      opHistory.push(opId);
+      saveOpIdHistory(props, opHistory);
+    }
+
+    safeRefreshCoachSummary(cfg, 14);
+
+    return okResponse({
+      day: buildDayObject(dateKey, todayKey, currentFields, writtenRow, true),
+      deduplicated: false
+    });
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function handleRefreshCoachSummary(payload, cfg) {
+  var rawDays = payload && payload.days;
+  var periodDays = 14;
+  if (rawDays !== undefined && rawDays !== null && rawDays !== '') {
+    var check = validateReportDays(rawDays);
+    if (!check.ok) {
+      return errResponse(check.code, check.error);
+    }
+    periodDays = check.days;
+  }
+  if (typeof computeCoachSummary !== 'function' || typeof writeCoachSummarySheet !== 'function') {
+    return errResponse('INTERNAL_ERROR', 'Modul Report.gs nie je nahraný.');
+  }
+
+  var todayKey = getTodayKeyForTz(cfg.timezone);
+  var rows = readRangeDayRows(periodDays, todayKey, cfg);
+  var fromDate = rows.length > 0 ? rows[0].key : todayKey;
+  var toDate = rows.length > 0 ? rows[rows.length - 1].key : todayKey;
+  var sets = readSetsInRange(fromDate, toDate, cfg);
+  var settingsHistory = readSettingsHistory(cfg);
+  var summary = computeCoachSummary({
+    rows: rows,
+    sets: sets,
+    cfg: cfg,
+    settingsHistory: settingsHistory,
+    todayKey: todayKey,
+    periodDays: periodDays
+  });
+  var writeRes = writeCoachSummarySheet(summary);
+  var updatedAt = typeof Utilities !== 'undefined' && Utilities && typeof Utilities.formatDate === 'function'
+    ? Utilities.formatDate(new Date(), cfg.timezone, 'yyyy-MM-dd HH:mm')
+    : new Date().toISOString().slice(0, 16).replace('T', ' ');
+
+  return okResponse({
+    summary: summary,
+    rowsWritten: writeRes && typeof writeRes.rowsWritten === 'number' ? writeRes.rowsWritten : 0,
+    updatedAt: updatedAt
+  });
 }
 
 function handleWriteAction(action, payload, cfg) {
@@ -2441,10 +3255,35 @@ function handleWriteAction(action, payload, cfg) {
       if (!validated.ok) {
         return errResponse(validated.code, validated.error);
       }
+      var existingKcal = existing ? existing.fields.kcal : null;
       fieldsToWrite = validated.patch;
       var pKeys = Object.keys(fieldsToWrite);
       for (var i = 0; i < pKeys.length; i++) {
         currentFields[pKeys[i]] = fieldsToWrite[pKeys[i]];
+      }
+
+      if (currentFields.lunchSource === 'restaurant') {
+        var est = estimateRestaurantLunchRange(currentFields.lunchFlags, Boolean(currentFields.lunchMenuNote));
+        var hasOwnPatch = Object.prototype.hasOwnProperty;
+        if (!hasOwnPatch.call(fieldsToWrite, 'kcalLow')) {
+          fieldsToWrite.kcalLow = est.low;
+          currentFields.kcalLow = est.low;
+        }
+        if (!hasOwnPatch.call(fieldsToWrite, 'kcalHigh')) {
+          fieldsToWrite.kcalHigh = est.high;
+          currentFields.kcalHigh = est.high;
+        }
+        if (!hasOwnPatch.call(fieldsToWrite, 'kcalConfidence')) {
+          var autoConf = (currentFields.anchorBreakfast === 'anchor' && currentFields.anchorDinner === 'anchor')
+            ? 'mixed'
+            : 'low';
+          fieldsToWrite.kcalConfidence = autoConf;
+          currentFields.kcalConfidence = autoConf;
+        }
+        if (!hasOwnPatch.call(fieldsToWrite, 'kcal') && (existingKcal === null || payload.applyLunchEstimate === true)) {
+          fieldsToWrite.kcal = est.conservativeKcal;
+          currentFields.kcal = est.conservativeKcal;
+        }
       }
     }
 
@@ -2457,6 +3296,10 @@ function handleWriteAction(action, payload, cfg) {
     if (opId) {
       opHistory.push(opId);
       saveOpIdHistory(props, opHistory);
+    }
+
+    if (action === 'setDay') {
+      safeRefreshCoachSummary(cfg, 14);
     }
 
     return okResponse({
@@ -2516,7 +3359,9 @@ function setupTemplate() {
     { name: DATA_SHEET_NAME, headers: DATA_HEADERS },
     { name: SETS_SHEET_NAME, headers: SETS_HEADERS },
     { name: PROGRAM_SHEET_NAME, headers: PROGRAM_HEADERS },
-    { name: BODY_MEASURES_SHEET_NAME, headers: BODY_MEASURES_HEADERS }
+    { name: BODY_MEASURES_SHEET_NAME, headers: BODY_MEASURES_HEADERS },
+    { name: SETTINGS_HISTORY_SHEET_NAME, headers: SETTINGS_HISTORY_HEADERS },
+    { name: COACH_SUMMARY_SHEET_NAME, headers: COACH_SUMMARY_HEADERS }
   ];
 
   for (var i = 0; i < sheetSpecs.length; i++) {
@@ -2587,6 +3432,21 @@ function menuGenerateReport30() {
   return _runMenuReport(30);
 }
 
+function menuRefreshCoachSummary() {
+  var cfg = loadAppConfig();
+  var res = safeRefreshCoachSummary(cfg, 14);
+  if (typeof SpreadsheetApp !== 'undefined' && typeof SpreadsheetApp.getUi === 'function') {
+    try {
+      var ui = SpreadsheetApp.getUi();
+      var msg = res
+        ? 'Coach Summary obnovený (' + res.rowsWritten + ' riadkov).'
+        : 'Nepodarilo sa obnoviť Coach Summary.';
+      ui.alert('Kroky & Deň', msg, ui.ButtonSet.OK);
+    } catch (_) {}
+  }
+  return res;
+}
+
 function _runMenuReport(days) {
   if (typeof generateReportData !== 'function') {
     throw new Error('Modul Report.gs nie je nahraný.');
@@ -2619,6 +3479,7 @@ function onOpen() {
     .addItem('Pripraviť šablónu hárkov', 'setupTemplate')
     .addItem('Vygenerovať 14-dňový report', 'menuGenerateReport14')
     .addItem('Vygenerovať 30-dňový report', 'menuGenerateReport30')
+    .addItem('Obnoviť Coach Summary', 'menuRefreshCoachSummary')
     .addToUi();
 }
 
@@ -2688,6 +3549,12 @@ function doPost(e) {
     }
     if (action === 'saveTraining') {
       return handleSaveTraining(payload, cfg);
+    }
+    if (action === 'saveActivity') {
+      return handleSaveActivity(payload, cfg);
+    }
+    if (action === 'refreshCoachSummary') {
+      return handleRefreshCoachSummary(payload, cfg);
     }
     if (action === 'report') {
       return handleReportAction(payload, cfg);
