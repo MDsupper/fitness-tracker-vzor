@@ -548,6 +548,7 @@
                   <h2 class="section-title no-margin">Kódy jedál a makrá</h2>
                   <span class="value-subtle" id="batchExactHint">voliteľné</span>
                 </div>
+                <div class="batch-goal-summary" id="batchGoalSummary" hidden></div>
                 <div class="meal-slots-grid" role="group" aria-label="Sloty kódov jedál">
                   <label class="meal-slot-field">
                     <span class="meal-slot-label">R · Raňajky</span>
@@ -611,8 +612,8 @@
                     >
                   </label>
                 </div>
-                <div class="macro-inputs-grid" role="group" aria-label="Voliteľné makrá dňa">
-                  <label class="macro-field">
+                <div class="macro-inputs-grid" id="batchPrimaryMacrosGrid" role="group" aria-label="Hlavné makrá dňa">
+                  <label class="macro-field" id="batchKcalField">
                     <span class="macro-field-label">Kcal</span>
                     <input
                       class="manual-input macro-input"
@@ -625,7 +626,7 @@
                       aria-label="Kalórie v kcal (voliteľné)"
                     >
                   </label>
-                  <label class="macro-field">
+                  <label class="macro-field" id="batchProteinField">
                     <span class="macro-field-label">Bielkoviny (g)</span>
                     <input
                       class="manual-input macro-input"
@@ -638,33 +639,38 @@
                       aria-label="Bielkoviny v gramoch (voliteľné)"
                     >
                   </label>
-                  <label class="macro-field">
-                    <span class="macro-field-label">Sacharidy (g)</span>
-                    <input
-                      class="manual-input macro-input"
-                      id="batchCarbsInput"
-                      type="text"
-                      inputmode="numeric"
-                      maxlength="4"
-                      placeholder="—"
-                      autocomplete="off"
-                      aria-label="Sacharidy v gramoch (voliteľné)"
-                    >
-                  </label>
-                  <label class="macro-field">
-                    <span class="macro-field-label">Tuky (g)</span>
-                    <input
-                      class="manual-input macro-input"
-                      id="batchFatInput"
-                      type="text"
-                      inputmode="numeric"
-                      maxlength="3"
-                      placeholder="—"
-                      autocomplete="off"
-                      aria-label="Tuky v gramoch (voliteľné)"
-                    >
-                  </label>
                 </div>
+                <details class="batch-extra-macros" id="batchExtraMacrosDetails">
+                  <summary class="batch-extra-macros-summary">Sacharidy a tuky (voliteľné)</summary>
+                  <div class="macro-inputs-grid is-cols-2" id="batchExtraMacrosGrid" role="group" aria-label="Doplnkové makrá dňa">
+                    <label class="macro-field" id="batchCarbsField">
+                      <span class="macro-field-label">Sacharidy (g)</span>
+                      <input
+                        class="manual-input macro-input"
+                        id="batchCarbsInput"
+                        type="text"
+                        inputmode="numeric"
+                        maxlength="4"
+                        placeholder="—"
+                        autocomplete="off"
+                        aria-label="Sacharidy v gramoch (voliteľné)"
+                      >
+                    </label>
+                    <label class="macro-field" id="batchFatField">
+                      <span class="macro-field-label">Tuky (g)</span>
+                      <input
+                        class="manual-input macro-input"
+                        id="batchFatInput"
+                        type="text"
+                        inputmode="numeric"
+                        maxlength="3"
+                        placeholder="—"
+                        autocomplete="off"
+                        aria-label="Tuky v gramoch (voliteľné)"
+                      >
+                    </label>
+                  </div>
+                </details>
                 <div class="batch-exact-note">Každé pole je voliteľné — prázdne sa vymaže a neblokuje uloženie.</div>
               </section>
 

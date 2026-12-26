@@ -271,6 +271,7 @@ const el = {
 
   batchExactCard: document.getElementById('batchExactCard'),
   batchExactHint: document.getElementById('batchExactHint'),
+  batchGoalSummary: document.getElementById('batchGoalSummary'),
   mealSlotInputs: Array.from(document.querySelectorAll('[data-meal-slot]')),
   mealSlotR: document.getElementById('mealSlotR'),
   mealSlotO: document.getElementById('mealSlotO'),
@@ -278,6 +279,10 @@ const el = {
   mealSlotV: document.getElementById('mealSlotV'),
   mealCodesFallbackWrap: document.getElementById('mealCodesFallbackWrap'),
   mealCodesRawInput: document.getElementById('mealCodesRawInput'),
+  batchPrimaryMacrosGrid: document.getElementById('batchPrimaryMacrosGrid'),
+  batchKcalField: document.getElementById('batchKcalField'),
+  batchProteinField: document.getElementById('batchProteinField'),
+  batchExtraMacrosDetails: document.getElementById('batchExtraMacrosDetails'),
   batchKcalInput: document.getElementById('batchKcalInput'),
   batchProteinInput: document.getElementById('batchProteinInput'),
   batchCarbsInput: document.getElementById('batchCarbsInput'),
@@ -1419,18 +1424,58 @@ function applyModuleOrderToDom() {
     syncChildOrder(el.retentionRow, flagNodes, null);
   }
 
-  if (el.panelDay && el.dayModulesBar) {
-    const bottomCards = [];
-    let retentionPlaced = false;
+  if (el.batchPrimaryMacrosGrid) {
+    const primaryNodes = [];
     order.forEach(modId => {
-      if ((modId === 'retention_flags' || modId === 'menstruation') && !retentionPlaced && el.retentionCard) {
-        bottomCards.push(el.retentionCard);
+      if (modId === 'kcal' && el.batchKcalField) primaryNodes.push(el.batchKcalField);
+      else if (modId === 'protein_g' && el.batchProteinField) primaryNodes.push(el.batchProteinField);
+    });
+    syncChildOrder(el.batchPrimaryMacrosGrid, primaryNodes, null);
+  }
+
+  if (el.panelDay && el.dayModulesBar) {
+    const isBatchExact = isBatchExactMealStructure();
+    const sectionNodes = [];
+    let metricGridPlaced = false;
+    let batchPlaced = false;
+    let retentionPlaced = false;
+
+    order.forEach(modId => {
+      if (isBatchExact && ((modId === 'kcal' && isModuleEnabled('kcal')) || (modId === 'protein_g' && isModuleEnabled('protein_g')))) {
+        if (!batchPlaced && el.batchExactCard) {
+          sectionNodes.push(el.batchExactCard);
+          batchPlaced = true;
+        }
+        return;
+      }
+      if (
+        isModuleEnabled(modId) &&
+        (modId === 'weight' || modId === 'sleep' || modId === 'resting_hr' || modId === 'navel_cm' || (!isBatchExact && (modId === 'kcal' || modId === 'protein_g'))) &&
+        !metricGridPlaced
+      ) {
+        if (el.daySimpleView) sectionNodes.push(el.daySimpleView);
+        if (el.dayDetailedView) sectionNodes.push(el.dayDetailedView);
+        metricGridPlaced = true;
+      } else if ((modId === 'retention_flags' || modId === 'menstruation') && isModuleEnabled(modId) && !retentionPlaced && el.retentionCard) {
+        sectionNodes.push(el.retentionCard);
         retentionPlaced = true;
-      } else if (modId === 'training' && el.activityCard) {
-        bottomCards.push(el.activityCard);
+      } else if (modId === 'training' && isModuleEnabled('training') && el.activityCard) {
+        sectionNodes.push(el.activityCard);
       }
     });
-    syncChildOrder(el.panelDay, bottomCards, el.dayModulesBar);
+
+    if (!metricGridPlaced) {
+      if (el.daySimpleView) sectionNodes.push(el.daySimpleView);
+      if (el.dayDetailedView) sectionNodes.push(el.dayDetailedView);
+    }
+    if (el.dayKindCard) sectionNodes.push(el.dayKindCard);
+    if (el.mealAnchorsCard) sectionNodes.push(el.mealAnchorsCard);
+    if (el.optionalMacrosCard) sectionNodes.push(el.optionalMacrosCard);
+    if (!batchPlaced && el.batchExactCard) sectionNodes.push(el.batchExactCard);
+    if (!retentionPlaced && el.retentionCard) sectionNodes.push(el.retentionCard);
+    if (el.activityCard && sectionNodes.indexOf(el.activityCard) === -1) sectionNodes.push(el.activityCard);
+
+    syncChildOrder(el.panelDay, sectionNodes, el.dayModulesBar);
   }
 
   if (el.modulesList) {
@@ -1465,8 +1510,21 @@ function applyModuleVisibility() {
   if (el.batchExactCard) {
     el.batchExactCard.hidden = !isBatchExact;
   }
+  const kcalEnabled = isModuleEnabled('kcal');
+  const proteinEnabled = isModuleEnabled('protein_g');
+  if (el.batchKcalField) {
+    el.batchKcalField.hidden = !kcalEnabled;
+  }
+  if (el.batchProteinField) {
+    el.batchProteinField.hidden = !proteinEnabled;
+  }
+  if (el.batchPrimaryMacrosGrid) {
+    const visiblePrimary = (kcalEnabled ? 1 : 0) + (proteinEnabled ? 1 : 0);
+    el.batchPrimaryMacrosGrid.hidden = visiblePrimary === 0;
+    el.batchPrimaryMacrosGrid.classList.toggle('is-cols-1', visiblePrimary === 1);
+  }
   if (el.optionalMacrosCard) {
-    el.optionalMacrosCard.hidden = isBatchExact || !isModuleEnabled('protein_g');
+    el.optionalMacrosCard.hidden = isBatchExact || !proteinEnabled;
   }
 
   // Deduplikácia kcal a protein_g vs batch_exact blok makier (Kcal / B)
@@ -2136,23 +2194,76 @@ function renderDayPanel(activeDay) {
       }
     }
 
+    if (el.batchGoalSummary) {
+      el.batchGoalSummary.textContent = '';
+      const goalItems = [];
+      const order = normalizeModuleOrder(state.moduleOrder);
+      order.forEach(modId => {
+        if (modId === 'kcal' && isModuleEnabled('kcal')) {
+          goalItems.push({
+            label: 'Kalórie',
+            value: kSaved ? formatNum(day.kcal) + ' kcal' : '—',
+            sub: kGoal ? 'Cieľ ' + formatNum(kGoal) + ' kcal' : 'Denný príjem'
+          });
+        } else if (modId === 'protein_g' && isModuleEnabled('protein_g')) {
+          goalItems.push({
+            label: 'Bielkoviny',
+            value: pSaved ? formatNum(day.proteinG) + ' g' : '—',
+            sub: pGoalText ? 'Cieľ ' + pGoalText : 'Denný príjem'
+          });
+        }
+      });
+      if (goalItems.length > 0) {
+        goalItems.forEach(item => {
+          const pill = document.createElement('div');
+          pill.className = 'batch-goal-pill';
+          const lblEl = document.createElement('span');
+          lblEl.className = 'batch-goal-pill-label';
+          lblEl.textContent = item.label;
+          const valEl = document.createElement('span');
+          valEl.className = 'batch-goal-pill-val';
+          valEl.textContent = item.value;
+          const subEl = document.createElement('span');
+          subEl.className = 'batch-goal-pill-sub';
+          subEl.textContent = item.sub;
+          pill.appendChild(lblEl);
+          pill.appendChild(valEl);
+          pill.appendChild(subEl);
+          el.batchGoalSummary.appendChild(pill);
+        });
+        el.batchGoalSummary.classList.toggle('is-cols-1', goalItems.length === 1);
+        el.batchGoalSummary.hidden = false;
+      } else {
+        el.batchGoalSummary.hidden = true;
+      }
+    }
+
     const batchInputs = [
-      [el.batchKcalInput, day.kcal],
-      [el.batchProteinInput, day.proteinG],
-      [el.batchCarbsInput, day.carbsG],
-      [el.batchFatInput, day.fatG]
+      [el.batchKcalInput, day.kcal, isModuleEnabled('kcal')],
+      [el.batchProteinInput, day.proteinG, isModuleEnabled('protein_g')],
+      [el.batchCarbsInput, day.carbsG, true],
+      [el.batchFatInput, day.fatG, true]
     ];
     let filledCount = 0;
-    batchInputs.forEach(pair => {
-      const input = pair[0];
-      const val = pair[1];
-      if (val !== null && val !== undefined && isFinite(val)) filledCount += 1;
+    batchInputs.forEach(item => {
+      const input = item[0];
+      const val = item[1];
+      const active = item[2];
+      if (active && val !== null && val !== undefined && isFinite(val)) filledCount += 1;
       if (!input) return;
       if (document.activeElement !== input) {
         input.value = val !== null && val !== undefined && isFinite(val) ? String(Math.round(val)) : '';
       }
       input.disabled = !state.hasSnapshot;
     });
+    if (el.batchExtraMacrosDetails) {
+      const hasExtraVal =
+        (day.carbsG !== null && day.carbsG !== undefined && isFinite(day.carbsG)) ||
+        (day.fatG !== null && day.fatG !== undefined && isFinite(day.fatG));
+      if (hasExtraVal) {
+        el.batchExtraMacrosDetails.open = true;
+      }
+    }
     if (day.mealCodes) filledCount += 1;
     if (el.batchExactHint) {
       el.batchExactHint.textContent = filledCount > 0 ? filledCount + ' vyplnené' : 'voliteľné';
