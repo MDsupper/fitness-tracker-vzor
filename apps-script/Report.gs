@@ -1,10 +1,13 @@
 /**
- * Kroky & Deň v9.0.0 — Standalone Offline HTML Report Generator
+ * Kroky & Deň v10.0.0 — Standalone Offline HTML Report Generator (Variant C)
  *
  * Pure helper functions are safe to evaluate in Node.js vm tests without Apps Script globals.
  * Generated HTML contains ZERO external dependencies, strict XSS escaping, inline SVGs,
  * print-friendly CSS (@media print), and zero secrets/tokens/URLs/IDs.
  */
+
+// Hard safety switch: while false, NO email may be sent by generateReportData() or generateWeeklyReport().
+var ENABLE_EMAIL_REPORT = false;
 
 var RETENTION_CODE_LABELS = {
   S: 'Silový tréning (akútny zápal a retencia svalového glykogénu/vody)',
@@ -77,6 +80,315 @@ function _fmtShortDateSk(dateKey) {
   var m = dateKey.match(/^(\d{4})-(\d{2})-(\d{2})$/);
   if (!m) return dateKey;
   return parseInt(m[3], 10) + '. ' + parseInt(m[2], 10) + '.';
+}
+
+function _fmtFullDateSk(dateKey) {
+  if (typeof dateKey !== 'string') return '';
+  var m = dateKey.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!m) return dateKey;
+  return parseInt(m[3], 10) + '. ' + parseInt(m[2], 10) + '. ' + m[1];
+}
+
+function _fmtDateRangeSk(fromDate, toDate) {
+  var mf = String(fromDate || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  var mt = String(toDate || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!mf && !mt) return '';
+  if (!mf) return _fmtShortDateSk(toDate);
+  if (!mt || fromDate === toDate) return _fmtShortDateSk(fromDate);
+  var fd = parseInt(mf[3], 10);
+  var fm = parseInt(mf[2], 10);
+  var td = parseInt(mt[3], 10);
+  var tm = parseInt(mt[2], 10);
+  if (mf[1] === mt[1] && fm === tm) {
+    return fd + '. – ' + td + '. ' + tm + '.';
+  }
+  return fd + '. ' + fm + '. – ' + td + '. ' + tm + '.';
+}
+
+/**
+ * Compute uniform, human-readable Y-axis ticks using nice step sizes (0.5, 1.0, 2.0, 5.0).
+ * @param {number} minV
+ * @param {number} maxV
+ * @return {{ min: number, max: number, step: number, ticks: Array<number> }}
+ */
+function _computeNiceAxisTicks(minV, maxV) {
+  var lo = typeof minV === 'number' && isFinite(minV) ? minV : 0;
+  var hi = typeof maxV === 'number' && isFinite(maxV) ? maxV : lo + 1;
+  if (hi < lo) {
+    var tmp = lo;
+    lo = hi;
+    hi = tmp;
+  }
+  var rawRange = hi - lo;
+  if (rawRange < 0.5) {
+    lo -= 0.5;
+    hi += 0.5;
+    rawRange = hi - lo;
+  } else {
+    var pad = rawRange * 0.1;
+    lo -= pad;
+    hi += pad;
+    rawRange = hi - lo;
+  }
+
+  var niceSteps = [0.5, 1.0, 2.0, 5.0, 10.0];
+  var chosenStep = niceSteps[niceSteps.length - 1];
+  var tickMin = Math.floor(lo / chosenStep) * chosenStep;
+  var tickMax = Math.ceil(hi / chosenStep) * chosenStep;
+
+  for (var i = 0; i < niceSteps.length; i++) {
+    var s = niceSteps[i];
+    var cMin = Math.floor(lo / s) * s;
+    var cMax = Math.ceil(hi / s) * s;
+    var intervals = Math.round((cMax - cMin) / s);
+    if (intervals >= 3 && intervals <= 6) {
+      chosenStep = s;
+      tickMin = cMin;
+      tickMax = cMax;
+      break;
+    }
+    if (i === 0 && intervals < 3) {
+      chosenStep = s;
+      tickMin = cMin;
+      tickMax = cMax;
+      var needed = 3 - intervals;
+      tickMin = _roundTo(tickMin - Math.floor(needed / 2) * s, 2);
+      tickMax = _roundTo(tickMax + Math.ceil(needed / 2) * s, 2);
+      break;
+    }
+  }
+
+  var ticks = [];
+  var count = Math.round((tickMax - tickMin) / chosenStep);
+  for (var k = 0; k <= count; k++) {
+    ticks.push(_roundTo(tickMin + k * chosenStep, 2));
+  }
+  return {
+    min: _roundTo(tickMin, 2),
+    max: _roundTo(tickMax, 2),
+    step: chosenStep,
+    ticks: ticks
+  };
+}
+
+/**
+ * Select X-axis label indices preventing overlap of the final two labels (< minGapPx apart).
+ * @param {number} count
+ * @param {function(number): number} xAtFn
+ * @param {number=} minGapPx
+ * @return {Array<number>}
+ */
+function _selectXAxisLabelIndices(count, xAtFn, minGapPx) {
+  if (count <= 0) return [];
+  if (count === 1) return [0];
+  var gap = typeof minGapPx === 'number' && minGapPx > 0 ? minGapPx : 42;
+  var step = count > 18 ? 4 : (count > 10 ? 2 : 1);
+  var indices = [];
+  for (var i = 0; i < count; i += step) {
+    indices.push(i);
+  }
+  var lastIdx = count - 1;
+  if (indices[indices.length - 1] !== lastIdx) {
+    indices.push(lastIdx);
+  }
+  // Guard against collision between the last label and the preceding label.
+  while (indices.length >= 3) {
+    var lastX = xAtFn(indices[indices.length - 1]);
+    var prevX = xAtFn(indices[indices.length - 2]);
+    if (lastX - prevX < gap) {
+      indices.splice(indices.length - 2, 1);
+    } else {
+      break;
+    }
+  }
+  return indices;
+}
+
+/**
+ * Build one concise, data-backed Slovak verdict sentence for the report period.
+ * @param {Object} summary
+ * @param {Object} tdee
+ * @param {Array<Object>} jumps
+ * @return {string}
+ */
+function buildVerdictSentence(summary, tdee, jumps) {
+  var t = tdee || {};
+  var s = summary || {};
+  var jumpCount = Array.isArray(jumps) ? jumps.length : 0;
+  var delta = typeof s.weightChangeKg === 'number' && isFinite(s.weightChangeKg)
+    ? s.weightChangeKg
+    : (typeof t.weightChangeKg === 'number' && isFinite(t.weightChangeKg) ? t.weightChangeKg : null);
+
+  var trendPart;
+  if (delta === null) {
+    trendPart = 'V tomto období nie je dosť vážení na vyhodnotenie 7-dňového trendu hmotnosti';
+  } else if (delta <= -0.15) {
+    trendPart = '7-dňový priemer hmotnosti klesá (' + _fmtSignedDecSk(delta, 2) + ' kg)';
+  } else if (delta >= 0.15) {
+    trendPart = '7-dňový priemer hmotnosti rastie (' + _fmtSignedDecSk(delta, 2) + ' kg)';
+  } else {
+    trendPart = '7-dňový priemer hmotnosti sa drží stabilne (' + _fmtSignedDecSk(delta, 2) + ' kg)';
+  }
+
+  var jumpPart;
+  if (jumpCount === 0) {
+    jumpPart = 'bez výrazných retenčných skokov nad +0,4 kg';
+  } else if (jumpCount === 1) {
+    jumpPart = 'pri 1 dočasnom retenčnom skoku nad +0,4 kg';
+  } else if (jumpCount >= 2 && jumpCount <= 4) {
+    jumpPart = 'pri ' + jumpCount + ' dočasných retenčných skokoch nad +0,4 kg';
+  } else {
+    jumpPart = 'pri ' + jumpCount + ' dočasných retenčných skokoch nad +0,4 kg';
+  }
+
+  var confText;
+  if (t.tdeeConfidence === 'high') {
+    confText = 'odhad TDEE má vysokú spoľahlivosť';
+  } else if (t.tdeeConfidence === 'medium') {
+    confText = 'odhad TDEE má strednú spoľahlivosť';
+  } else if (t.tdeeConfidence === 'low') {
+    confText = 'odhad TDEE má zatiaľ nízku spoľahlivosť';
+  } else {
+    confText = 'na spoľahlivý odhad TDEE zatiaľ chýba dostatok párových dní váhy a kalórií';
+  }
+
+  return trendPart + ', ' + jumpPart + '; ' + confText + '.';
+}
+
+/**
+ * Summarize strength sets strictly using Working Sets Only for working volume load.
+ * Warmup, backoff, and drop sets are excluded from workingSetsCount and workingVolumeLoadKg.
+ * @param {Array<Object>} sets
+ * @return {Object}
+ */
+function summarizeSets(sets) {
+  var list = Array.isArray(sets) ? sets : [];
+  var sessionMap = {};
+  var sessionKeys = [];
+  var exMap = {};
+  var exKeys = [];
+  var workingSetsCount = 0;
+  var totalSetsCount = 0;
+  var workingVolumeLoadKg = 0;
+
+  for (var i = 0; i < list.length; i++) {
+    var st = list[i];
+    if (!st || typeof st !== 'object') continue;
+    var dateKey = st.dateKey || st.date || '';
+    var workoutLabel = st.workoutLabel || st.workout_label || '';
+    var sessionId = st.sessionId || st.session_id || (dateKey ? dateKey + '|' + workoutLabel : 'session_' + i);
+    var exerciseName = st.exerciseName || st.exercise_name || '';
+    if (!exerciseName) continue;
+
+    var rawType = String(st.setType || st.set_type || 'working').trim().toLowerCase();
+    var isWorking = rawType === 'working';
+    var loadKg = typeof st.loadKg === 'number' && isFinite(st.loadKg)
+      ? st.loadKg
+      : (typeof st.load_kg === 'number' && isFinite(st.load_kg) ? st.load_kg : 0);
+    var reps = typeof st.reps === 'number' && isFinite(st.reps) ? st.reps : 0;
+    var setVol = isWorking ? loadKg * reps : 0;
+
+    totalSetsCount += 1;
+    if (isWorking) {
+      workingSetsCount += 1;
+      workingVolumeLoadKg += setVol;
+    }
+
+    var sKey = dateKey + '|' + sessionId;
+    if (!sessionMap[sKey]) {
+      sessionMap[sKey] = {
+        sessionId: sessionId,
+        dateKey: dateKey,
+        workoutLabel: workoutLabel,
+        workingSetsCount: 0,
+        totalSetsCount: 0,
+        workingVolumeLoadKg: 0
+      };
+      sessionKeys.push(sKey);
+    }
+    sessionMap[sKey].totalSetsCount += 1;
+    if (isWorking) {
+      sessionMap[sKey].workingSetsCount += 1;
+      sessionMap[sKey].workingVolumeLoadKg += setVol;
+    }
+
+    var exKey = exerciseName.toLowerCase();
+    if (!exMap[exKey]) {
+      exMap[exKey] = {
+        exerciseName: exerciseName,
+        equipment: st.equipment || '',
+        workingSetsCount: 0,
+        totalSetsCount: 0,
+        workingVolumeLoadKg: 0,
+        topLoadKg: 0,
+        topReps: 0,
+        lastDateKey: dateKey,
+        notes: []
+      };
+      exKeys.push(exKey);
+    }
+    var ex = exMap[exKey];
+    if (!ex.equipment && st.equipment) ex.equipment = st.equipment;
+    if (dateKey && (!ex.lastDateKey || dateKey > ex.lastDateKey)) ex.lastDateKey = dateKey;
+    ex.totalSetsCount += 1;
+    if (isWorking) {
+      ex.workingSetsCount += 1;
+      ex.workingVolumeLoadKg += setVol;
+      if (loadKg > ex.topLoadKg || (loadKg === ex.topLoadKg && reps > ex.topReps)) {
+        ex.topLoadKg = _roundTo(loadKg, 1);
+        ex.topReps = Math.round(reps);
+      }
+    }
+    if (st.note && ex.notes.length < 3 && ex.notes.indexOf(String(st.note)) === -1) {
+      ex.notes.push(String(st.note));
+    }
+  }
+
+  var sessions = [];
+  for (var s = 0; s < sessionKeys.length; s++) {
+    var ses = sessionMap[sessionKeys[s]];
+    sessions.push({
+      sessionId: ses.sessionId,
+      dateKey: ses.dateKey,
+      workoutLabel: ses.workoutLabel,
+      workingSetsCount: ses.workingSetsCount,
+      totalSetsCount: ses.totalSetsCount,
+      workingVolumeLoadKg: _roundTo(ses.workingVolumeLoadKg, 1)
+    });
+  }
+  sessions.sort(function(a, b) {
+    if (a.dateKey !== b.dateKey) return a.dateKey > b.dateKey ? -1 : 1;
+    return a.sessionId > b.sessionId ? -1 : (a.sessionId < b.sessionId ? 1 : 0);
+  });
+
+  var exercises = [];
+  for (var e = 0; e < exKeys.length; e++) {
+    var item = exMap[exKeys[e]];
+    exercises.push({
+      exerciseName: item.exerciseName,
+      equipment: item.equipment,
+      workingSetsCount: item.workingSetsCount,
+      totalSetsCount: item.totalSetsCount,
+      workingVolumeLoadKg: _roundTo(item.workingVolumeLoadKg, 1),
+      topLoadKg: item.workingSetsCount > 0 ? item.topLoadKg : null,
+      topReps: item.workingSetsCount > 0 ? item.topReps : null,
+      lastDateKey: item.lastDateKey,
+      notes: item.notes
+    });
+  }
+  exercises.sort(function(a, b) {
+    if (b.workingVolumeLoadKg !== a.workingVolumeLoadKg) return b.workingVolumeLoadKg - a.workingVolumeLoadKg;
+    return b.workingSetsCount - a.workingSetsCount;
+  });
+
+  return {
+    strengthSessionsCount: sessions.length,
+    workingSetsCount: workingSetsCount,
+    totalSetsCount: totalSetsCount,
+    workingVolumeLoadKg: _roundTo(workingVolumeLoadKg, 1),
+    sessions: sessions,
+    exercises: exercises
+  };
 }
 
 function _getRowDate(row) {
@@ -304,11 +616,15 @@ function estimateTdee(rows) {
 
 /**
  * Aggregate daily rows into clean ISO weeks for report tables and Gemini Notebook ingestion.
+ * Backward compatible when `sets` argument is omitted.
+ * Working volume counts strictly setType === 'working'.
  * @param {Array<Object>} rows
+ * @param {Array<Object>=} sets
  * @return {Array<Object>}
  */
-function buildWeeklyTable(rows) {
+function buildWeeklyTable(rows, sets) {
   var list = Array.isArray(rows) ? rows : [];
+  var setsList = Array.isArray(sets) ? sets : [];
   var buckets = {};
   var weekOrder = [];
 
@@ -332,6 +648,8 @@ function buildWeeklyTable(rows) {
         proteinSum: 0,
         proteinCount: 0,
         trainingCount: 0,
+        workingSetsCount: 0,
+        workingVolumeLoadKg: 0,
         flagCounts: { S: 0, C: 0, Z: 0, A: 0, M: 0 },
         latestNavelCm: null
       };
@@ -372,6 +690,23 @@ function buildWeeklyTable(rows) {
     }
   }
 
+  for (var si = 0; si < setsList.length; si++) {
+    var st = setsList[si];
+    if (!st) continue;
+    var sType = String(st.setType || st.set_type || 'working').trim().toLowerCase();
+    if (sType !== 'working') continue;
+    var sDate = st.dateKey || st.date || '';
+    if (!sDate) continue;
+    var sWk = _getIsoWeekKey(sDate);
+    if (!buckets[sWk]) continue;
+    var loadVal = typeof st.loadKg === 'number' && isFinite(st.loadKg)
+      ? st.loadKg
+      : (typeof st.load_kg === 'number' && isFinite(st.load_kg) ? st.load_kg : 0);
+    var repsVal = typeof st.reps === 'number' && isFinite(st.reps) ? st.reps : 0;
+    buckets[sWk].workingSetsCount += 1;
+    buckets[sWk].workingVolumeLoadKg += loadVal * repsVal;
+  }
+
   var result = [];
   var prevAvgWeight = null;
   for (var w = 0; w < weekOrder.length; w++) {
@@ -392,6 +727,8 @@ function buildWeeklyTable(rows) {
       avgKcal: item.kcalCount > 0 ? Math.round(item.kcalSum / item.kcalCount) : null,
       avgProteinG: item.proteinCount > 0 ? Math.round(item.proteinSum / item.proteinCount) : null,
       trainingCount: item.trainingCount,
+      workingSetsCount: item.workingSetsCount,
+      workingVolumeLoadKg: _roundTo(item.workingVolumeLoadKg, 1),
       flagCounts: item.flagCounts,
       latestNavelCm: item.latestNavelCm
     });
@@ -410,18 +747,27 @@ function buildWeeklyTable(rows) {
 
 function _buildWeightSvg(rows, rollingAvg, jumps) {
   var width = 760;
-  var height = 270;
   var padL = 48;
   var padR = 18;
-  var padT = 28;
-  var padB = 34;
+  var padT = 22;
+  var plotH = 212;
   var plotW = width - padL - padR;
-  var plotH = height - padT - padB;
 
   var jumpByDate = {};
+  var maxCodes = 0;
   for (var j = 0; j < jumps.length; j++) {
     jumpByDate[jumps[j].date] = jumps[j];
+    if (jumps[j].codes && jumps[j].codes.length > maxCodes) {
+      maxCodes = jumps[j].codes.length;
+    }
   }
+
+  // Reserve clean horizontal badge strip strictly BELOW the X-axis date labels.
+  var badgeStripOffset = maxCodes > 0 ? 10 : 0;
+  var badgeStripH = maxCodes > 0 ? maxCodes * 15 + 8 : 0;
+  var padB = 34 + badgeStripOffset + badgeStripH;
+  var height = padT + plotH + padB;
+  var axisY = padT + plotH;
 
   var vals = [];
   for (var i = 0; i < rows.length; i++) {
@@ -433,18 +779,11 @@ function _buildWeightSvg(rows, rollingAvg, jumps) {
     return '<div class="empty-chart">V tomto období nie sú zaznamenané žiadne hodnoty hmotnosti.</div>';
   }
 
-  var minV = Math.min.apply(null, vals);
-  var maxV = Math.max.apply(null, vals);
-  if (maxV - minV < 1.0) {
-    minV -= 0.6;
-    maxV += 0.6;
-  } else {
-    var margin = (maxV - minV) * 0.14;
-    minV -= margin;
-    maxV += margin;
-  }
-  minV = Math.floor(minV * 2) / 2;
-  maxV = Math.ceil(maxV * 2) / 2;
+  var rawMin = Math.min.apply(null, vals);
+  var rawMax = Math.max.apply(null, vals);
+  var axis = _computeNiceAxisTicks(rawMin, rawMax);
+  var minV = axis.min;
+  var maxV = axis.max;
   var spanV = Math.max(0.5, maxV - minV);
 
   function xAt(idx) {
@@ -458,9 +797,9 @@ function _buildWeightSvg(rows, rollingAvg, jumps) {
   var parts = [];
   parts.push('<svg viewBox="0 0 ' + width + ' ' + height + '" role="img" aria-label="Graf dennej hmotnosti a 7-dňového priemeru">');
 
-  // Horizontal grid lines (4 intervals)
-  for (var g = 0; g <= 4; g++) {
-    var gv = minV + (spanV * g) / 4;
+  // Uniform nice horizontal grid lines
+  for (var g = 0; g < axis.ticks.length; g++) {
+    var gv = axis.ticks[g];
     var gy = yAt(gv).toFixed(1);
     parts.push('<line x1="' + padL + '" y1="' + gy + '" x2="' + (width - padR) + '" y2="' + gy + '" stroke="#E4E4DF" stroke-width="1" />');
     parts.push('<text x="' + (padL - 8) + '" y="' + (parseFloat(gy) + 4).toFixed(1) + '" text-anchor="end" font-size="11" fill="#63635E">' + escapeHtml(_fmtDecSk(gv, 1)) + '</text>');
@@ -496,16 +835,26 @@ function _buildWeightSvg(rows, rollingAvg, jumps) {
     }
   }
 
-  // Dots + retention jump markers
-  var labelStep = rows.length > 18 ? 4 : (rows.length > 10 ? 2 : 1);
+  // X-axis date labels with overlap guard (< 42 px)
+  var labelIndices = _selectXAxisLabelIndices(rows.length, xAt, 42);
+  var dateLabelY = axisY + 18;
+  for (var li = 0; li < labelIndices.length; li++) {
+    var lIdx = labelIndices[li];
+    var lDk = _getRowDate(rows[lIdx]);
+    parts.push('<text x="' + xAt(lIdx).toFixed(1) + '" y="' + dateLabelY.toFixed(1) + '" text-anchor="middle" font-size="10.5" fill="#63635E">' + escapeHtml(_fmtShortDateSk(lDk)) + '</text>');
+  }
+
+  // Subtle horizontal divider above the retention marker strip
+  if (maxCodes > 0) {
+    var stripTopY = axisY + 26;
+    parts.push('<line x1="' + padL + '" y1="' + stripTopY.toFixed(1) + '" x2="' + (width - padR) + '" y2="' + stripTopY.toFixed(1) + '" stroke="#EAEAE5" stroke-width="1" />');
+  }
+
+  // Weight dots inside plot area + ALL retention badges stacked below X-axis dates
   for (var d = 0; d < rows.length; d++) {
     var row = rows[d];
     var dk = _getRowDate(row);
     var cx = xAt(d);
-
-    if (d % labelStep === 0 || d === rows.length - 1) {
-      parts.push('<text x="' + cx.toFixed(1) + '" y="' + (height - 10) + '" text-anchor="middle" font-size="10.5" fill="#63635E">' + escapeHtml(_fmtShortDateSk(dk)) + '</text>');
-    }
 
     if (!row || typeof row.weight !== 'number' || !isFinite(row.weight)) continue;
     var cy = yAt(row.weight);
@@ -515,13 +864,12 @@ function _buildWeightSvg(rows, rollingAvg, jumps) {
     parts.push('<circle cx="' + cx.toFixed(1) + '" cy="' + cy.toFixed(1) + '" r="' + dotR + '" fill="' + dotColor + '" stroke="#FFFFFF" stroke-width="1.2" />');
 
     if (jump && jump.codes && jump.codes.length > 0) {
-      var badgeCodes = jump.codes.slice(0, 3);
-      for (var bc = 0; bc < badgeCodes.length; bc++) {
-        var code = badgeCodes[bc];
-        var by = Math.max(10, cy - 14 - bc * 14);
+      for (var bc = 0; bc < jump.codes.length; bc++) {
+        var code = jump.codes[bc];
+        var by = axisY + 38 + bc * 15;
         var bColor = RETENTION_CODE_COLORS[code] || '#B47812';
         parts.push('<circle cx="' + cx.toFixed(1) + '" cy="' + by.toFixed(1) + '" r="6.2" fill="' + bColor + '" />');
-        parts.push('<text x="' + cx.toFixed(1) + '" y="' + (by + 3.4).toFixed(1) + '" text-anchor="middle" font-size="8.5" font-weight="700" fill="#FFFFFF">' + escapeHtml(code) + '</text>');
+        parts.push('<text x="' + cx.toFixed(1) + '" y="' + (by + 3.2).toFixed(1) + '" text-anchor="middle" font-size="8.5" font-weight="700" fill="#FFFFFF">' + escapeHtml(code) + '</text>');
       }
     }
   }
@@ -532,21 +880,25 @@ function _buildWeightSvg(rows, rollingAvg, jumps) {
 
 function _buildBarSvg(rows, field, goal, barColor, ariaLabel, formatter) {
   var width = 760;
-  var height = 210;
+  var height = 216;
   var padL = 52;
   var padR = 16;
-  var padT = 18;
+  var padT = 22;
   var padB = 34;
   var plotW = width - padL - padR;
   var plotH = height - padT - padB;
 
   var maxVal = typeof goal === 'number' && goal > 0 ? goal * 1.15 : 100;
+  var sumPos = 0;
+  var countPos = 0;
   var hasAny = false;
   for (var i = 0; i < rows.length; i++) {
     var v = rows[i] && rows[i][field];
     if (typeof v === 'number' && isFinite(v) && v > 0) {
       hasAny = true;
-      if (v > maxVal) maxVal = v * 1.08;
+      sumPos += v;
+      countPos += 1;
+      if (v > maxVal) maxVal = v * 1.1;
     }
   }
 
@@ -554,9 +906,13 @@ function _buildBarSvg(rows, field, goal, barColor, ariaLabel, formatter) {
     return '<div class="empty-chart">V tomto období nie sú zaznamenané žiadne dáta.</div>';
   }
 
+  var periodAvg = countPos > 0 ? sumPos / countPos : null;
   var stepW = plotW / Math.max(1, rows.length);
   var barW = Math.max(4, Math.min(28, stepW * 0.66));
 
+  function xCenterAt(idx) {
+    return padL + stepW * idx + stepW / 2;
+  }
   function yAt(val) {
     return padT + plotH - (val / maxVal) * plotH;
   }
@@ -571,10 +927,10 @@ function _buildBarSvg(rows, field, goal, barColor, ariaLabel, formatter) {
     parts.push('<text x="' + (padL - 8) + '" y="' + (parseFloat(gy) + 4).toFixed(1) + '" text-anchor="end" font-size="10.5" fill="#63635E">' + escapeHtml(formatter(gv)) + '</text>');
   }
 
-  var labelStep = rows.length > 18 ? 4 : (rows.length > 10 ? 2 : 1);
+  // Bars
   for (var d = 0; d < rows.length; d++) {
     var row = rows[d];
-    var xCenter = padL + stepW * d + stepW / 2;
+    var xCenter = xCenterAt(d);
     var val = row && typeof row[field] === 'number' && isFinite(row[field]) ? row[field] : 0;
     if (val > 0) {
       var bh = Math.max(1, (val / maxVal) * plotH);
@@ -582,15 +938,40 @@ function _buildBarSvg(rows, field, goal, barColor, ariaLabel, formatter) {
       var fill = (typeof goal === 'number' && goal > 0 && field === 'steps' && val >= goal) ? '#186A4B' : barColor;
       parts.push('<rect x="' + (xCenter - barW / 2).toFixed(1) + '" y="' + by.toFixed(1) + '" width="' + barW.toFixed(1) + '" height="' + bh.toFixed(1) + '" rx="3" fill="' + fill + '" />');
     }
-    if (d % labelStep === 0 || d === rows.length - 1) {
-      parts.push('<text x="' + xCenter.toFixed(1) + '" y="' + (height - 10) + '" text-anchor="middle" font-size="10.5" fill="#63635E">' + escapeHtml(_fmtShortDateSk(_getRowDate(row))) + '</text>');
-    }
   }
 
+  // X-axis date labels with overlap guard (< 42 px)
+  var labelIndices = _selectXAxisLabelIndices(rows.length, xCenterAt, 42);
+  for (var li = 0; li < labelIndices.length; li++) {
+    var lIdx = labelIndices[li];
+    parts.push('<text x="' + xCenterAt(lIdx).toFixed(1) + '" y="' + (height - 10) + '" text-anchor="middle" font-size="10.5" fill="#63635E">' + escapeHtml(_fmtShortDateSk(_getRowDate(rows[lIdx]))) + '</text>');
+  }
+
+  // Subtle horizontal period average line + left-aligned label with white backing rect (drawn AFTER bars)
+  var avgYNum = null;
+  if (periodAvg !== null && periodAvg > 0 && periodAvg <= maxVal) {
+    avgYNum = yAt(periodAvg);
+    var avgLabelText = 'Priemer ' + formatter(periodAvg);
+    var avgBoxW = Math.max(76, avgLabelText.length * 6.2 + 10);
+    var avgBoxY = Math.max(2, avgYNum - 16);
+    parts.push('<line x1="' + padL + '" y1="' + avgYNum.toFixed(1) + '" x2="' + (width - padR) + '" y2="' + avgYNum.toFixed(1) + '" stroke="#4F6D61" stroke-width="1.4" stroke-dasharray="3,4" />');
+    parts.push('<rect x="' + (padL + 2) + '" y="' + avgBoxY.toFixed(1) + '" width="' + avgBoxW.toFixed(1) + '" height="14" rx="3" fill="#FFFFFF" fill-opacity="0.92" />');
+    parts.push('<text x="' + (padL + 7) + '" y="' + (avgBoxY + 10.5).toFixed(1) + '" text-anchor="start" font-size="10" font-weight="600" fill="#4F6D61">' + escapeHtml(avgLabelText) + '</text>');
+  }
+
+  // Goal dashed line + right-aligned label with white backing rect (drawn AFTER bars so tall bars never hide it)
   if (typeof goal === 'number' && goal > 0 && goal <= maxVal) {
-    var goalY = yAt(goal).toFixed(1);
-    parts.push('<line x1="' + padL + '" y1="' + goalY + '" x2="' + (width - padR) + '" y2="' + goalY + '" stroke="#B47812" stroke-width="1.8" stroke-dasharray="6,4" />');
-    parts.push('<text x="' + (width - padR - 2) + '" y="' + (parseFloat(goalY) - 5).toFixed(1) + '" text-anchor="end" font-size="10" font-weight="600" fill="#B47812">Cieľ ' + escapeHtml(formatter(goal)) + '</text>');
+    var goalYNum = yAt(goal);
+    var goalLabelText = 'Cieľ ' + formatter(goal);
+    var goalBoxW = Math.max(60, goalLabelText.length * 6.2 + 10);
+    var goalBoxY = Math.max(2, goalYNum - 16);
+    if (avgYNum !== null && Math.abs(goalYNum - avgYNum) < 16 && goalYNum >= avgYNum) {
+      goalBoxY = Math.min(padT + plotH - 15, goalYNum + 3);
+    }
+    var goalBoxX = width - padR - goalBoxW - 2;
+    parts.push('<line x1="' + padL + '" y1="' + goalYNum.toFixed(1) + '" x2="' + (width - padR) + '" y2="' + goalYNum.toFixed(1) + '" stroke="#B47812" stroke-width="1.8" stroke-dasharray="6,4" />');
+    parts.push('<rect x="' + goalBoxX.toFixed(1) + '" y="' + goalBoxY.toFixed(1) + '" width="' + goalBoxW.toFixed(1) + '" height="14" rx="3" fill="#FFFFFF" fill-opacity="0.92" />');
+    parts.push('<text x="' + (width - padR - 7) + '" y="' + (goalBoxY + 10.5).toFixed(1) + '" text-anchor="end" font-size="10" font-weight="600" fill="#B47812">' + escapeHtml(goalLabelText) + '</text>');
   }
 
   parts.push('</svg>');
@@ -613,10 +994,12 @@ function _confidenceLabelSk(conf) {
 function buildReportHtml(reportInput) {
   var inp = reportInput || {};
   var rows = Array.isArray(inp.rows) ? inp.rows : [];
+  var sets = Array.isArray(inp.sets) ? inp.sets : [];
   var rollingAvg = Array.isArray(inp.rollingAvg) ? inp.rollingAvg : computeRollingWeightAvg(rows, 7);
   var jumps = Array.isArray(inp.jumps) ? inp.jumps : detectRetentionJumps(rows, 0.4);
   var tdee = inp.tdee || estimateTdee(rows);
-  var weeklyTable = Array.isArray(inp.weeklyTable) ? inp.weeklyTable : buildWeeklyTable(rows);
+  var weeklyTable = Array.isArray(inp.weeklyTable) ? inp.weeklyTable : buildWeeklyTable(rows, sets);
+  var setsSummary = inp.setsSummary || summarizeSets(sets);
   var summary = inp.summary || {};
 
   var clientLabel = inp.clientLabel ? String(inp.clientLabel) : (summary.clientLabel ? String(summary.clientLabel) : 'Klient');
@@ -626,6 +1009,9 @@ function buildReportHtml(reportInput) {
   var generatedAt = inp.generatedAt || '';
   var goalSteps = typeof inp.goalSteps === 'number' && inp.goalSteps > 0 ? inp.goalSteps : 10000;
   var goalKcal = typeof inp.goalKcal === 'number' && inp.goalKcal > 0 ? inp.goalKcal : 2200;
+  var plannedWorkouts = typeof inp.plannedWorkoutsPerWeek === 'number'
+    ? inp.plannedWorkoutsPerWeek
+    : (typeof summary.plannedWorkoutsPerWeek === 'number' ? summary.plannedWorkoutsPerWeek : null);
 
   var avgWeightVal = typeof summary.avgWeightKg === 'number' ? summary.avgWeightKg : null;
   var weightChangeVal = typeof summary.weightChangeKg === 'number' ? summary.weightChangeKg : tdee.weightChangeKg;
@@ -633,6 +1019,7 @@ function buildReportHtml(reportInput) {
   var avgStepsVal = typeof summary.avgSteps === 'number' ? summary.avgSteps : null;
   var latestNavel = typeof summary.latestNavelCm === 'number' ? summary.latestNavelCm : null;
   var navelChange = typeof summary.navelChangeCm === 'number' ? summary.navelChangeCm : null;
+  var verdictSentence = buildVerdictSentence(summary, tdee, jumps);
 
   var jumpCardsHtml = '';
   if (jumps.length === 0) {
@@ -654,7 +1041,7 @@ function buildReportHtml(reportInput) {
       jc.push(
         '<article class="jump-card">' +
           '<div class="jump-head">' +
-            '<strong>' + escapeHtml(_fmtShortDateSk(jm.date)) + ' (' + escapeHtml(jm.date) + ')</strong>' +
+            '<strong>' + escapeHtml(_fmtFullDateSk(jm.date)) + '</strong>' +
             '<span class="jump-delta">' + escapeHtml(_fmtSignedDecSk(jm.deltaKg, 1)) + ' kg</span>' +
           '</div>' +
           '<div class="jump-meta">' + escapeHtml(_fmtDecSk(jm.prevWeight, 1)) + ' kg (' + escapeHtml(_fmtShortDateSk(jm.prevDate)) + ') → ' + escapeHtml(_fmtDecSk(jm.weight, 1)) + ' kg</div>' +
@@ -666,28 +1053,107 @@ function buildReportHtml(reportInput) {
     jumpCardsHtml = '<div class="jump-grid">' + jc.join('') + '</div>';
   }
 
+  var flagOrder = ['S', 'C', 'Z', 'A', 'M'];
   var weekRowsHtml = [];
   for (var w = 0; w < weeklyTable.length; w++) {
     var wk = weeklyTable[w];
-    var flagsSummary =
-      'S:' + wk.flagCounts.S +
-      ' C:' + wk.flagCounts.C +
-      ' Z:' + wk.flagCounts.Z +
-      ' A:' + wk.flagCounts.A +
-      (wk.flagCounts.M > 0 ? ' M:' + wk.flagCounts.M : '');
+    var flagChips = [];
+    for (var fi = 0; fi < flagOrder.length; fi++) {
+      var fk = flagOrder[fi];
+      var fv = wk.flagCounts && wk.flagCounts[fk] ? wk.flagCounts[fk] : 0;
+      if (fv > 0) {
+        var fColor = RETENTION_CODE_COLORS[fk] || '#63635E';
+        flagChips.push('<span class="flag-chip" style="background:' + escapeHtml(fColor) + '">' + escapeHtml(fk + ' ' + fv) + '</span>');
+      }
+    }
+    var flagsHtml = flagChips.length > 0 ? '<div class="chip-row">' + flagChips.join('') + '</div>' : '—';
+    var wkSets = typeof wk.workingSetsCount === 'number' && wk.workingSetsCount > 0 ? String(wk.workingSetsCount) : '—';
+    var wkVol = typeof wk.workingVolumeLoadKg === 'number' && wk.workingVolumeLoadKg > 0 ? _fmtNumSk(wk.workingVolumeLoadKg) + ' kg' : '—';
     weekRowsHtml.push(
       '<tr>' +
-        '<td>' + escapeHtml(wk.isoWeek) + '<br><span class="tbl-sub">' + escapeHtml(_fmtShortDateSk(wk.fromDate)) + '–' + escapeHtml(_fmtShortDateSk(wk.toDate)) + '</span></td>' +
+        '<td>' + escapeHtml(wk.isoWeek) + '<br><span class="tbl-sub">' + escapeHtml(_fmtDateRangeSk(wk.fromDate, wk.toDate)) + '</span></td>' +
         '<td class="num">' + escapeHtml(wk.avgWeightKg !== null ? _fmtDecSk(wk.avgWeightKg, 1) + ' kg' : '—') + '</td>' +
         '<td class="num">' + escapeHtml(wk.weightDiffKg !== null ? _fmtSignedDecSk(wk.weightDiffKg, 2) + ' kg' : '—') + '</td>' +
         '<td class="num">' + escapeHtml(wk.avgSteps !== null ? _fmtNumSk(wk.avgSteps) : '—') + '</td>' +
         '<td class="num">' + escapeHtml(wk.avgKcal !== null ? _fmtNumSk(wk.avgKcal) + ' kcal' : '—') + '</td>' +
         '<td class="num">' + escapeHtml(wk.avgProteinG !== null ? _fmtNumSk(wk.avgProteinG) + ' g' : '—') + '</td>' +
         '<td class="num">' + escapeHtml(String(wk.trainingCount)) + '</td>' +
-        '<td>' + escapeHtml(flagsSummary) + '</td>' +
+        '<td class="num">' + escapeHtml(wkSets) + '</td>' +
+        '<td class="num">' + escapeHtml(wkVol) + '</td>' +
+        '<td>' + flagsHtml + '</td>' +
         '<td class="num">' + escapeHtml(wk.latestNavelCm !== null ? _fmtDecSk(wk.latestNavelCm, 1) + ' cm' : '—') + '</td>' +
       '</tr>'
     );
+  }
+
+  var strengthSectionHtml = '';
+  if (setsSummary.totalSetsCount === 0) {
+    strengthSectionHtml =
+      '<div class="empty-card">V tomto období nie sú v hárku Sets zaznamenané žiadne silové série.</div>';
+  } else {
+    var exRowsHtml = [];
+    for (var exi = 0; exi < setsSummary.exercises.length; exi++) {
+      var ex = setsSummary.exercises[exi];
+      var topText = ex.topLoadKg !== null ? _fmtDecSk(ex.topLoadKg, 1) + ' kg × ' + ex.topReps : '—';
+      var notesText = ex.notes && ex.notes.length > 0 ? '<br><span class="tbl-sub">' + escapeHtml(ex.notes.join(' · ')) + '</span>' : '';
+      exRowsHtml.push(
+        '<tr>' +
+          '<td><strong>' + escapeHtml(ex.exerciseName) + '</strong>' + (ex.equipment ? '<br><span class="tbl-sub">' + escapeHtml(ex.equipment) + '</span>' : '') + notesText + '</td>' +
+          '<td class="num">' + escapeHtml(String(ex.workingSetsCount)) + '</td>' +
+          '<td class="num">' + escapeHtml(String(ex.totalSetsCount)) + '</td>' +
+          '<td class="num">' + escapeHtml(_fmtNumSk(ex.workingVolumeLoadKg) + ' kg') + '</td>' +
+          '<td class="num">' + escapeHtml(topText) + '</td>' +
+        '</tr>'
+      );
+    }
+
+    var sesItemsHtml = [];
+    var sesLimit = Math.min(8, setsSummary.sessions.length);
+    for (var sei = 0; sei < sesLimit; sei++) {
+      var ses = setsSummary.sessions[sei];
+      sesItemsHtml.push(
+        '<li><strong>' + escapeHtml(_fmtFullDateSk(ses.dateKey)) + '</strong> · ' +
+          escapeHtml(ses.workoutLabel || 'Silový tréning') + ' — ' +
+          escapeHtml(String(ses.workingSetsCount)) + ' prac. sérií, ' +
+          escapeHtml(_fmtNumSk(ses.workingVolumeLoadKg)) + ' kg objem' +
+        '</li>'
+      );
+    }
+
+    strengthSectionHtml =
+      '<p class="section-note">Pracovný objem zahŕňa <strong>výhradne pracovné série (working)</strong> zo stĺpca <code>Sets.load_kg</code>; rozcvičky (warmup), backoff ani drop série sa do neho nezapočítavajú. <strong>Telesná váha (kg)</strong> pochádza oddelene z <code>Data.weight_kg</code>.</p>' +
+      '<div class="verdict-grid strength-grid">' +
+        '<div class="kpi">' +
+          '<div class="kpi-label">Silové sedenia</div>' +
+          '<div class="kpi-val">' + escapeHtml(String(setsSummary.strengthSessionsCount)) + '</div>' +
+          '<div class="kpi-sub">' + escapeHtml(plannedWorkouts !== null ? 'Plán: ' + plannedWorkouts + ' / týždeň' : 'Zaznamenané v Sets') + '</div>' +
+        '</div>' +
+        '<div class="kpi">' +
+          '<div class="kpi-label">Pracovné série (working)</div>' +
+          '<div class="kpi-val kpi-green">' + escapeHtml(String(setsSummary.workingSetsCount)) + '</div>' +
+          '<div class="kpi-sub">Celkom sérií vrátane warmup: ' + escapeHtml(String(setsSummary.totalSetsCount)) + '</div>' +
+        '</div>' +
+        '<div class="kpi">' +
+          '<div class="kpi-label">Záťaž / objem (kg)</div>' +
+          '<div class="kpi-val">' + escapeHtml(_fmtNumSk(setsSummary.workingVolumeLoadKg) + ' kg') + '</div>' +
+          '<div class="kpi-sub">Σ(load_kg × reps), len working</div>' +
+        '</div>' +
+      '</div>' +
+      '<div class="table-wrap" style="margin-top:12px">' +
+        '<table>' +
+          '<thead>' +
+            '<tr>' +
+              '<th>Cvik / vybavenie</th>' +
+              '<th class="num">Prac. série</th>' +
+              '<th class="num">Celkom</th>' +
+              '<th class="num">Objem (kg)</th>' +
+              '<th class="num">Max. záťaž (working)</th>' +
+            '</tr>' +
+          '</thead>' +
+          '<tbody>' + exRowsHtml.join('') + '</tbody>' +
+        '</table>' +
+      '</div>' +
+      (sesItemsHtml.length > 0 ? '<h3 class="sub-h">Posledné silové sedenia</h3><ul class="notes-list">' + sesItemsHtml.join('') + '</ul>' : '');
   }
 
   var workoutNotes = [];
@@ -711,14 +1177,18 @@ function buildReportHtml(reportInput) {
     '<style>' +
     '*,*::before,*::after{box-sizing:border-box}' +
     'body{margin:0;background:#F5F5F2;color:#141413;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;line-height:1.45;-webkit-font-smoothing:antialiased}' +
-    '.page{max-width:860px;margin:0 auto;padding:24px 16px 40px}' +
+    '.page{max-width:880px;margin:0 auto;padding:24px 16px 40px}' +
     '.header{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:flex-end;gap:12px;margin-bottom:18px;border-bottom:1px solid #DCDCD6;padding-bottom:14px}' +
     '.brand{font-size:12px;font-weight:700;letter-spacing:0.06em;text-transform:uppercase;color:#186A4B}' +
     'h1{margin:4px 0 0;font-size:24px;line-height:1.2;letter-spacing:-0.02em}' +
     '.meta{font-size:13px;color:#575752;text-align:right}' +
     'h2{margin:0 0 10px;font-size:16px;letter-spacing:-0.01em}' +
+    '.sub-h{font-size:13px;margin:14px 0 4px}' +
     '.card{background:#FFFFFF;border:1px solid #E4E4DF;border-radius:14px;padding:16px;margin-bottom:16px;page-break-inside:avoid}' +
     '.verdict-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}' +
+    '.verdict-note{margin:12px 0 0;padding:10px 12px;background:#F8FAF8;border-left:3px solid #186A4B;border-radius:8px;font-size:13px;color:#232320}' +
+    '.section-note{margin:0 0 10px;font-size:12.5px;color:#575752}' +
+    '.section-note code{background:#F1F1EC;padding:1px 4px;border-radius:4px;font-size:11.5px}' +
     '.kpi{background:#F5F5F2;border:1px solid #E4E4DF;border-radius:10px;padding:12px}' +
     '.kpi-label{font-size:11.5px;color:#575752;font-weight:600}' +
     '.kpi-val{font-size:20px;font-weight:700;margin-top:4px;font-variant-numeric:tabular-nums}' +
@@ -733,14 +1203,16 @@ function buildReportHtml(reportInput) {
     '.jump-head{display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:13.5px}' +
     '.jump-delta{font-weight:700;color:#B42318;font-variant-numeric:tabular-nums}' +
     '.jump-meta{font-size:12px;color:#575752;margin-top:3px}' +
-    '.pill-row{display:flex;flex-wrap:wrap;gap:5px;margin-top:8px}' +
+    '.pill-row,.chip-row{display:flex;flex-wrap:wrap;gap:4px}' +
+    '.pill-row{margin-top:8px}' +
     '.code-pill{color:#FFFFFF;font-size:11px;font-weight:700;padding:2px 7px;border-radius:999px}' +
+    '.flag-chip{color:#FFFFFF;font-size:10.5px;font-weight:700;padding:2px 6px;border-radius:999px;white-space:nowrap}' +
     '.jump-expl{margin:8px 0 0;padding-left:18px;font-size:12px;color:#2E2E2B}' +
     '.jump-expl li+li{margin-top:2px}' +
     '.empty-chart,.empty-card{background:#F5F5F2;border:1px dashed #D0D0CA;border-radius:10px;padding:16px;font-size:13px;color:#575752;text-align:center}' +
     '.table-wrap{overflow-x:auto}' +
-    'table{width:100%;border-collapse:collapse;font-size:12.5px;font-variant-numeric:tabular-nums}' +
-    'th,td{padding:8px 7px;border-bottom:1px solid #E4E4DF;text-align:left;vertical-align:top}' +
+    'table{width:100%;border-collapse:collapse;font-size:12px;font-variant-numeric:tabular-nums}' +
+    'th,td{padding:8px 6px;border-bottom:1px solid #E4E4DF;text-align:left;vertical-align:top}' +
     'th{background:#F5F5F2;font-weight:700;color:#3A3A36;white-space:nowrap}' +
     'td.num,th.num{text-align:right;white-space:nowrap}' +
     '.tbl-sub{font-size:11px;color:#63635E}' +
@@ -755,7 +1227,7 @@ function buildReportHtml(reportInput) {
 
     '<header class="header">' +
       '<div>' +
-        '<div class="brand">Kroky &amp; Deň · Offline Report v9</div>' +
+        '<div class="brand">Kroky &amp; Deň · Osobný prehľad pokroku</div>' +
         '<h1>' + escapeHtml(clientLabel) + ' — Prehľad za ' + escapeHtml(String(periodDays)) + ' dní</h1>' +
       '</div>' +
       '<div class="meta">' +
@@ -768,7 +1240,7 @@ function buildReportHtml(reportInput) {
       '<h2>Rýchly verdikt obdobia</h2>' +
       '<div class="verdict-grid">' +
         '<div class="kpi">' +
-          '<div class="kpi-label">Priemerná hmotnosť</div>' +
+          '<div class="kpi-label">Telesná váha (priemer)</div>' +
           '<div class="kpi-val">' + escapeHtml(avgWeightVal !== null ? _fmtDecSk(avgWeightVal, 1) + ' kg' : '—') + '</div>' +
           '<div class="kpi-sub ' + (weightChangeVal !== null && weightChangeVal < 0 ? 'kpi-green' : (weightChangeVal !== null && weightChangeVal > 0.4 ? 'kpi-amber' : '')) + '">Zmena (7d vs 7d): ' + escapeHtml(weightChangeVal !== null ? _fmtSignedDecSk(weightChangeVal, 2) + ' kg' : '—') + '</div>' +
         '</div>' +
@@ -798,10 +1270,11 @@ function buildReportHtml(reportInput) {
           '<div class="kpi-sub">Zaznamenané váženia: ' + escapeHtml(String(tdee.loggedWeightDays)) + '</div>' +
         '</div>' +
       '</div>' +
+      '<p class="verdict-note">' + escapeHtml(verdictSentence) + '</p>' +
     '</section>' +
 
     '<section class="card">' +
-      '<h2>Hmotnosť vs. 7-dňový kĺzavý priemer</h2>' +
+      '<h2>Telesná váha (kg) vs. 7-dňový kĺzavý priemer</h2>' +
       '<div class="chart-wrap">' + weightChartSvg + '</div>' +
       '<div class="legend">' +
         '<span class="legend-item"><span class="swatch" style="background:#141413"></span>Denná váha</span>' +
@@ -821,6 +1294,11 @@ function buildReportHtml(reportInput) {
     '</section>' +
 
     '<section class="card">' +
+      '<h2>Silový tréning</h2>' +
+      strengthSectionHtml +
+    '</section>' +
+
+    '<section class="card">' +
       '<h2>Denné kroky</h2>' +
       '<div class="chart-wrap">' + stepsChartSvg + '</div>' +
     '</section>' +
@@ -837,12 +1315,14 @@ function buildReportHtml(reportInput) {
           '<thead>' +
             '<tr>' +
               '<th>ISO týždeň</th>' +
-              '<th class="num">Priem. váha</th>' +
+              '<th class="num">Telesná váha</th>' +
               '<th class="num">Δ vs. predch.</th>' +
               '<th class="num">Priem. kroky</th>' +
               '<th class="num">Priem. kcal</th>' +
               '<th class="num">Bielkoviny</th>' +
               '<th class="num">Tréningy</th>' +
+              '<th class="num">Prac. série</th>' +
+              '<th class="num">Objem (kg)</th>' +
               '<th>Príznaky</th>' +
               '<th class="num">Pupok</th>' +
             '</tr>' +
@@ -850,11 +1330,11 @@ function buildReportHtml(reportInput) {
           '<tbody>' + weekRowsHtml.join('') + '</tbody>' +
         '</table>' +
       '</div>' +
-      (workoutNotes.length > 0 ? '<h3 style="font-size:13px;margin:14px 0 4px">Poznámky z tréningov</h3><ul class="notes-list">' + workoutNotes.join('') + '</ul>' : '') +
+      (workoutNotes.length > 0 ? '<h3 class="sub-h">Poznámky z tréningov</h3><ul class="notes-list">' + workoutNotes.join('') + '</ul>' : '') +
     '</section>' +
 
     '<footer class="footer">' +
-      'Samostatný offline HTML report vygenerovaný šablónou Kroky &amp; Deň v9.0.0. Neobsahuje žiadne tokeny ani prístupové kľúče.' +
+      'Samostatný offline HTML report vygenerovaný šablónou Kroky &amp; Deň v10.0.0. Neobsahuje žiadne tokeny ani prístupové kľúče.' +
     '</footer>' +
 
     '</main>' +
@@ -870,7 +1350,7 @@ function buildReportHtml(reportInput) {
 
 /**
  * Generate a 14- or 30-day report with lookback window for accurate 7-day rolling averages.
- * Optionally saves to Google Drive and/or sends email using Config sheet settings.
+ * Optionally saves to Google Drive; email sending is hard-disabled unless ENABLE_EMAIL_REPORT === true.
  * @param {{ days: number, saveToDrive?: boolean, sendEmail?: boolean, config?: Object }} options
  * @return {Object}
  */
@@ -899,9 +1379,11 @@ function generateReportData(options) {
     ? Utilities.formatDate(new Date(), cfg.timezone, 'yyyy-MM-dd HH:mm')
     : new Date().toISOString().slice(0, 16).replace('T', ' ');
 
+  var sets = typeof readSetsInRange === 'function' ? readSetsInRange(fromDate, toDate, cfg) : [];
+  var setsSummary = summarizeSets(sets);
   var jumps = detectRetentionJumps(rows, 0.4);
   var tdee = estimateTdee(rows);
-  var weeklyTable = buildWeeklyTable(rows);
+  var weeklyTable = buildWeeklyTable(rows, sets);
 
   var weightSum = 0;
   var weightCount = 0;
@@ -926,6 +1408,10 @@ function generateReportData(options) {
     }
   }
 
+  var plannedWorkoutsPerWeek = typeof cfg.plannedWorkoutsPerWeek === 'number' && isFinite(cfg.plannedWorkoutsPerWeek)
+    ? cfg.plannedWorkoutsPerWeek
+    : 3;
+
   var summary = {
     clientLabel: cfg.clientLabel || '',
     avgWeightKg: weightCount > 0 ? _roundTo(weightSum / weightCount, 2) : null,
@@ -942,7 +1428,11 @@ function generateReportData(options) {
     latestNavelCm: latestNavel,
     navelChangeCm: (firstNavel !== null && latestNavel !== null && firstNavel !== latestNavel)
       ? _roundTo(latestNavel - firstNavel, 1)
-      : (latestNavel !== null ? 0 : null)
+      : (latestNavel !== null ? 0 : null),
+    strengthSessionsCount: setsSummary.strengthSessionsCount,
+    workingSetsCount: setsSummary.workingSetsCount,
+    workingVolumeLoadKg: setsSummary.workingVolumeLoadKg,
+    plannedWorkoutsPerWeek: plannedWorkoutsPerWeek
   };
 
   var html = buildReportHtml({
@@ -953,7 +1443,10 @@ function generateReportData(options) {
     generatedAt: generatedAt,
     goalSteps: cfg.goalSteps,
     goalKcal: cfg.goalKcal,
+    plannedWorkoutsPerWeek: plannedWorkoutsPerWeek,
     rows: rows,
+    sets: sets,
+    setsSummary: setsSummary,
     rollingAvg: rollingAvg,
     jumps: jumps,
     tdee: tdee,
@@ -971,13 +1464,14 @@ function generateReportData(options) {
       var blob = Utilities.newBlob(html, 'text/html', filename);
       var file = folder.createFile(blob);
       driveFileUrl = file.getUrl();
-    } catch (_) {
+    } catch (driveErr) {
+      console.error('Report Drive save failed:', driveErr && driveErr.name ? driveErr.name : 'Error');
       driveFileUrl = null;
     }
   }
 
   var emailSent = false;
-  if (opts.sendEmail && cfg.reportEmail && typeof MailApp !== 'undefined') {
+  if (ENABLE_EMAIL_REPORT === true && opts.sendEmail && cfg.reportEmail && typeof MailApp !== 'undefined') {
     try {
       var subject = 'Kroky & Deň — Report (' + periodDays + ' dní) ' + toDate;
       var body = 'Priložený je samostatný offline HTML report pre obdobie ' + fromDate + ' – ' + toDate + '.' +
@@ -989,7 +1483,8 @@ function generateReportData(options) {
         attachments: [Utilities.newBlob(html, 'text/html', filename)]
       });
       emailSent = true;
-    } catch (_) {
+    } catch (mailErr) {
+      console.error('Report email send failed:', mailErr && mailErr.name ? mailErr.name : 'Error');
       emailSent = false;
     }
   }
@@ -1009,13 +1504,14 @@ function generateReportData(options) {
 
 /**
  * Time-driven trigger entry point for automated weekly 14-day report generation.
+ * Respects ENABLE_EMAIL_REPORT hard safety switch.
  */
 function generateWeeklyReport() {
   var cfg = loadAppConfig();
   return generateReportData({
     days: 14,
     saveToDrive: Boolean(cfg.reportFolderId),
-    sendEmail: Boolean(cfg.reportEmail),
+    sendEmail: ENABLE_EMAIL_REPORT === true && Boolean(cfg.reportEmail),
     config: cfg
   });
 }

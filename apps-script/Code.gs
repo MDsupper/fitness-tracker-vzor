@@ -1,5 +1,5 @@
 /**
- * Kroky & Deň v9.0.0 — Header-based Google Apps Script API
+ * Kroky & Deň v10.0.0 — Header-based Google Apps Script API (Variant C)
  *
  * Deployment notes:
  * - Set `STEPS_API_TOKEN` (min. 32 chars) ONLY in Project Settings -> Script Properties.
@@ -7,12 +7,15 @@
  * - All requests use POST with `Content-Type: text/plain;charset=utf-8` and JSON body.
  */
 
-var API_VERSION = '9.0.0';
+var API_VERSION = '10.0.0';
 var DATA_SHEET_NAME = 'Data';
 var CONFIG_SHEET_NAME = 'Config';
+var SETS_SHEET_NAME = 'Sets';
+var PROGRAM_SHEET_NAME = 'Program';
+var BODY_MEASURES_SHEET_NAME = 'Body_Measures';
 var TOKEN_PROPERTY_KEY = 'STEPS_API_TOKEN';
 var MIN_TOKEN_LENGTH = 32;
-var MAX_PAYLOAD_BYTES = 16384;
+var MAX_PAYLOAD_BYTES = 65536;
 var LOCK_TIMEOUT_MS = 10000;
 var WRITE_WINDOW_DAYS = 7;
 
@@ -22,11 +25,27 @@ var OP_ID_COUNT_KEY = 'STEPS_OP_IDS_COUNT';
 var OP_ID_CHUNK_MAX_BYTES = 7500;
 
 var DEFAULT_TIMEZONE = 'Europe/Bratislava';
+var DEFAULT_COACH_TONE = 'vecny';
+var DEFAULT_GOAL_TYPE = 'rekompozicia';
 var DEFAULT_GOAL_STEPS = 10000;
 var DEFAULT_MAX_STEPS = 100000;
 var DEFAULT_GOAL_KCAL = 2200;
 var DEFAULT_GOAL_PROTEIN_G = 150;
 var DEFAULT_SLEEP_MIN = 480;
+var DEFAULT_PLANNED_WORKOUTS_PER_WEEK = 3;
+var DEFAULT_TRAINING_SPLIT = 'Full Body';
+var DEFAULT_WORKOUT_LABELS = ['Full Body A', 'Full Body B', 'Full Body C'];
+var DEFAULT_HISTORY_DAYS = 45;
+var MIN_HISTORY_DAYS = 7;
+var MAX_HISTORY_DAYS = 180;
+var MAX_SETS_PER_SESSION = 300;
+
+var ALLOWED_SET_TYPES = [
+  'working',
+  'warmup',
+  'backoff',
+  'drop'
+];
 
 var DEFAULT_ENABLED_MODULES = [
   'steps',
@@ -75,7 +94,64 @@ var CORE_HEADERS = [
 var OPTIONAL_HEADERS = [
   'protein_g',
   'resting_hr_bpm',
-  'menstruation'
+  'menstruation',
+  'carbs_g',
+  'fat_g',
+  'meal_codes',
+  'note'
+];
+
+var DATA_HEADERS = CORE_HEADERS.concat(OPTIONAL_HEADERS);
+
+var SETS_HEADERS = [
+  'date',
+  'session_id',
+  'workout_label',
+  'exercise_order',
+  'exercise_name',
+  'muscle_group',
+  'equipment',
+  'equipment_setting',
+  'set_type',
+  'set_no',
+  'load_kg',
+  'reps',
+  'target_reps',
+  'rir',
+  'rpe',
+  'rest_sec',
+  'note'
+];
+
+var PROGRAM_HEADERS = [
+  'workout_label',
+  'planned_day',
+  'exercise_order',
+  'exercise_name',
+  'muscle_group',
+  'equipment',
+  'equipment_setting',
+  'warmup_rule',
+  'target_sets',
+  'target_reps',
+  'target_rir',
+  'target_rpe',
+  'rest_sec',
+  'tempo',
+  'progression_rule',
+  'alternative_exercise',
+  'note'
+];
+
+var BODY_MEASURES_HEADERS = [
+  'date',
+  'navel_cm',
+  'waist_narrow_cm',
+  'chest_cm',
+  'hips_cm',
+  'arm_r_cm',
+  'thigh_r_cm',
+  'note'
 ];
 
 var HEADER_ALIASES = {
@@ -101,36 +177,117 @@ var HEADER_ALIASES = {
   navel_cm: ['navel_cm', 'waist_cm', 'obvod_pupka', 'pupok_cm'],
   protein_g: ['protein_g', 'protein', 'bielkoviny', 'bielkoviny_g'],
   resting_hr_bpm: ['resting_hr_bpm', 'resting_hr', 'hr', 'tep', 'pokojovy_tep', 'pokojový tep'],
-  menstruation: ['menstruation', 'cycle', 'cyklus', 'menstruacia', 'menštruácia']
+  menstruation: ['menstruation', 'cycle', 'cyklus', 'menstruacia', 'menštruácia'],
+  carbs_g: ['carbs_g', 'carbs', 'sacharidy', 'sacharidy_g'],
+  fat_g: ['fat_g', 'fat', 'tuky', 'tuky_g'],
+  meal_codes: ['meal_codes', 'meals', 'jedla', 'kody_jedal'],
+  note: ['note', 'notes', 'poznamka', 'poznámka']
+};
+
+// Note: load_kg MUST NEVER alias weight_kg (body weight vs. training load separation).
+var SETS_HEADER_ALIASES = {
+  date: ['date', 'datum', 'dátum', 'day', 'date_key'],
+  session_id: ['session_id', 'sessionid', 'id_sedenia'],
+  workout_label: ['workout_label', 'workout', 'jednotka', 'trening_label', 'typ_treningu'],
+  exercise_order: ['exercise_order', 'order', 'poradie', 'poradie_cviku'],
+  exercise_name: ['exercise_name', 'exercise', 'cvik', 'nazov_cviku'],
+  muscle_group: ['muscle_group', 'muscle', 'svalova_partia', 'partia'],
+  equipment: ['equipment', 'zariadenie', 'stroj', 'vybavenie'],
+  equipment_setting: ['equipment_setting', 'setting', 'nastavenie', 'nastavenie_stroja'],
+  set_type: ['set_type', 'type', 'typ_serie', 'typ_série'],
+  set_no: ['set_no', 'set_number', 'seria', 'séria', 'poradie_serie'],
+  load_kg: ['load_kg', 'load', 'zataz_kg', 'záťaž_kg', 'zataz', 'záťaž'],
+  reps: ['reps', 'opakovania', 'opakovani', 'pocet_opakovani'],
+  target_reps: ['target_reps', 'ciel_opakovani', 'cieľ_opakovaní'],
+  rir: ['rir'],
+  rpe: ['rpe'],
+  rest_sec: ['rest_sec', 'rest', 'pauza_sec', 'pauza'],
+  note: ['note', 'notes', 'poznamka', 'poznámka']
+};
+
+var PROGRAM_HEADER_ALIASES = {
+  workout_label: ['workout_label', 'workout', 'jednotka', 'trening_label'],
+  planned_day: ['planned_day', 'planovany_den', 'den', 'deň'],
+  exercise_order: ['exercise_order', 'order', 'poradie', 'poradie_cviku'],
+  exercise_name: ['exercise_name', 'exercise', 'cvik', 'nazov_cviku'],
+  muscle_group: ['muscle_group', 'muscle', 'svalova_partia', 'partia'],
+  equipment: ['equipment', 'zariadenie', 'stroj', 'vybavenie'],
+  equipment_setting: ['equipment_setting', 'setting', 'nastavenie', 'nastavenie_stroja'],
+  warmup_rule: ['warmup_rule', 'rozcvička', 'rozcvicka', 'pravidlo_rozcvicky'],
+  target_sets: ['target_sets', 'cielove_serie', 'serie', 'série'],
+  target_reps: ['target_reps', 'ciel_opakovani', 'opakovania'],
+  target_rir: ['target_rir', 'rir'],
+  target_rpe: ['target_rpe', 'rpe'],
+  rest_sec: ['rest_sec', 'rest', 'pauza_sec', 'pauza'],
+  tempo: ['tempo'],
+  progression_rule: ['progression_rule', 'progresia', 'pravidlo_progresie'],
+  alternative_exercise: ['alternative_exercise', 'alternativa', 'alternatívny_cvik'],
+  note: ['note', 'notes', 'poznamka', 'poznámka']
 };
 
 var CONFIG_KEYS = [
   'client_label',
   'timezone',
+  'coach_tone',
+  'goal_type',
+  'start_weight_kg',
+  'target_weight_kg',
+  'height_cm',
+  'birth_year',
+  'sex',
   'goal_steps',
   'max_steps',
   'goal_kcal',
   'goal_protein_g',
   'enabled_modules',
+  'planned_workouts_per_week',
+  'training_split',
+  'workout_labels',
   'report_folder_id',
   'report_email'
 ];
 
+var CONFIG_TEMPLATE_ROWS = {
+  client_label: { defaultValue: 'Klient', description: 'Meno alebo označenie klienta zobrazené v aplikácii a reportoch' },
+  timezone: { defaultValue: DEFAULT_TIMEZONE, description: 'Časové pásmo klienta (IANA formát)' },
+  coach_tone: { defaultValue: DEFAULT_COACH_TONE, description: 'Tón spätnej väzby kouča (vecny, povzbudivy, priamy)' },
+  goal_type: { defaultValue: DEFAULT_GOAL_TYPE, description: 'Hlavný cieľ klienta (redukcia, rekompozicia, objem, udrzanie)' },
+  start_weight_kg: { defaultValue: '', description: 'Počiatočná hmotnosť v kg (voliteľné)' },
+  target_weight_kg: { defaultValue: '', description: 'Cieľová hmotnosť v kg (voliteľné)' },
+  height_cm: { defaultValue: '', description: 'Výška v cm (voliteľné)' },
+  birth_year: { defaultValue: '', description: 'Rok narodenia (voliteľné)' },
+  sex: { defaultValue: '', description: 'Pohlavie (voliteľné)' },
+  goal_steps: { defaultValue: DEFAULT_GOAL_STEPS, description: 'Denný cieľ krokov' },
+  max_steps: { defaultValue: DEFAULT_MAX_STEPS, description: 'Maximálny povolený denný počet krokov' },
+  goal_kcal: { defaultValue: DEFAULT_GOAL_KCAL, description: 'Denný cieľ príjmu kalórií (kcal)' },
+  goal_protein_g: { defaultValue: DEFAULT_GOAL_PROTEIN_G, description: 'Denný cieľ bielkovín (g)' },
+  enabled_modules: { defaultValue: DEFAULT_ENABLED_MODULES.join(','), description: 'Povolené moduly oddelené čiarkou' },
+  planned_workouts_per_week: { defaultValue: DEFAULT_PLANNED_WORKOUTS_PER_WEEK, description: 'Plánovaný počet silových tréningov za týždeň (0–14)' },
+  training_split: { defaultValue: DEFAULT_TRAINING_SPLIT, description: 'Názov tréningového splitu' },
+  workout_labels: { defaultValue: DEFAULT_WORKOUT_LABELS.join(','), description: 'Zoznam tréningových jednotiek oddelený čiarkou' },
+  report_folder_id: { defaultValue: '', description: 'ID priečinka na Google Drive pre ukladanie reportov (voliteľné)' },
+  report_email: { defaultValue: '', description: 'E-mail na odoslanie reportu (vyžaduje ENABLE_EMAIL_REPORT = true)' }
+};
+
 var DAYS_SK = ['', 'Pondelok', 'Utorok', 'Streda', 'Štvrtok', 'Piatok', 'Sobota', 'Nedeľa'];
 var DAYS_SHORT_SK = ['', 'Po', 'Ut', 'St', 'Št', 'Pi', 'So', 'Ne'];
 
-var _NORMALIZED_ALIAS_LOOKUP = (function buildAliasLookup() {
+function _buildAliasLookupFromMap(aliasesMap) {
   var lookup = {};
-  var canonicalKeys = Object.keys(HEADER_ALIASES);
+  var canonicalKeys = Object.keys(aliasesMap);
   for (var i = 0; i < canonicalKeys.length; i++) {
     var canonical = canonicalKeys[i];
-    var list = HEADER_ALIASES[canonical];
+    var list = aliasesMap[canonical];
     for (var j = 0; j < list.length; j++) {
       lookup[normalizeHeaderKey(list[j])] = canonical;
     }
   }
   return lookup;
-})();
+}
+
+var _NORMALIZED_ALIAS_LOOKUP = _buildAliasLookupFromMap(HEADER_ALIASES);
+var _NORMALIZED_SETS_ALIAS_LOOKUP = _buildAliasLookupFromMap(SETS_HEADER_ALIASES);
+var _NORMALIZED_PROGRAM_ALIAS_LOOKUP = _buildAliasLookupFromMap(PROGRAM_HEADER_ALIASES);
 
 // ---------------------------------------------------------------------------
 // Pure helpers (safe to evaluate in Node.js vm without Apps Script globals)
@@ -154,12 +311,7 @@ function normalizeHeaderKey(raw) {
   return s;
 }
 
-/**
- * Discover canonical column indices from row 1 of the Data sheet.
- * @param {Array<*>} headerRow
- * @return {{ map: Object<string, number>, unknownHeaders: Array<{ index: number, header: string }>, headers: Array<string> }}
- */
-function resolveHeaderMap(headerRow) {
+function _resolveHeaderMapWithLookup(headerRow, lookup) {
   var map = {};
   var unknownHeaders = [];
   var headers = [];
@@ -170,7 +322,7 @@ function resolveHeaderMap(headerRow) {
     headers.push(original);
     if (!original) continue;
     var norm = normalizeHeaderKey(original);
-    var canonical = _NORMALIZED_ALIAS_LOOKUP[norm] || null;
+    var canonical = lookup[norm] || null;
     if (canonical) {
       if (map[canonical] === undefined) {
         map[canonical] = i;
@@ -185,6 +337,33 @@ function resolveHeaderMap(headerRow) {
     unknownHeaders: unknownHeaders,
     headers: headers
   };
+}
+
+/**
+ * Discover canonical column indices from row 1 of the Data sheet.
+ * @param {Array<*>} headerRow
+ * @return {{ map: Object<string, number>, unknownHeaders: Array<{ index: number, header: string }>, headers: Array<string> }}
+ */
+function resolveHeaderMap(headerRow) {
+  return _resolveHeaderMapWithLookup(headerRow, _NORMALIZED_ALIAS_LOOKUP);
+}
+
+/**
+ * Discover canonical column indices from row 1 of the Sets sheet (never aliases weight_kg -> load_kg).
+ * @param {Array<*>} headerRow
+ * @return {{ map: Object<string, number>, unknownHeaders: Array<{ index: number, header: string }>, headers: Array<string> }}
+ */
+function resolveSetsHeaderMap(headerRow) {
+  return _resolveHeaderMapWithLookup(headerRow, _NORMALIZED_SETS_ALIAS_LOOKUP);
+}
+
+/**
+ * Discover canonical column indices from row 1 of the Program sheet.
+ * @param {Array<*>} headerRow
+ * @return {{ map: Object<string, number>, unknownHeaders: Array<{ index: number, header: string }>, headers: Array<string> }}
+ */
+function resolveProgramHeaderMap(headerRow) {
+  return _resolveHeaderMapWithLookup(headerRow, _NORMALIZED_PROGRAM_ALIAS_LOOKUP);
 }
 
 /**
@@ -601,6 +780,60 @@ function getTodayKeyForTz(timezone) {
   }
 }
 
+function parseWorkoutLabels(raw) {
+  if (raw === null || raw === undefined) return DEFAULT_WORKOUT_LABELS.slice();
+  var parts = Array.isArray(raw) ? raw : String(raw).split(',');
+  var seen = {};
+  var out = [];
+  for (var i = 0; i < parts.length; i++) {
+    var clean = sanitizeTextForSheet(parts[i], 60);
+    if (clean.charAt(0) === "'") clean = clean.slice(1).trim();
+    if (!clean) continue;
+    var key = normalizeHeaderKey(clean);
+    if (!seen[key]) {
+      seen[key] = true;
+      out.push(clean);
+    }
+    if (out.length >= 12) break;
+  }
+  return out.length > 0 ? out : DEFAULT_WORKOUT_LABELS.slice();
+}
+
+function normalizeSetType(raw) {
+  if (raw === null || raw === undefined) return null;
+  var s = normalizeHeaderKey(raw);
+  if (!s) return null;
+  for (var i = 0; i < ALLOWED_SET_TYPES.length; i++) {
+    if (ALLOWED_SET_TYPES[i] === s) return s;
+  }
+  return null;
+}
+
+function _parseTargetRepsCell(raw, timezone) {
+  if (raw === null || raw === undefined || raw === '') return '';
+  if (Object.prototype.toString.call(raw) === '[object Date]') {
+    if (isNaN(raw.getTime())) return '';
+    if (typeof Utilities !== 'undefined' && Utilities && typeof Utilities.formatDate === 'function') {
+      try {
+        return sanitizeTextForSheet(Utilities.formatDate(raw, timezone || DEFAULT_TIMEZONE, 'd-M'), 30);
+      } catch (_) {}
+    }
+    return sanitizeTextForSheet(raw.getDate() + '-' + (raw.getMonth() + 1), 30);
+  }
+  var clean = sanitizeTextForSheet(raw, 30);
+  if (clean.charAt(0) === "'" && /^\d/.test(clean.slice(1))) {
+    return clean.slice(1);
+  }
+  return clean;
+}
+
+function _sanitizeDisplayString(raw, maxLen, fallback) {
+  if (raw === null || raw === undefined || raw === '') return fallback;
+  var s = sanitizeTextForSheet(raw, maxLen);
+  if (s.charAt(0) === "'") s = s.slice(1).trim();
+  return s || fallback;
+}
+
 /**
  * Build canonical DayObject returned by API actions.
  * @param {string} dateKey
@@ -642,7 +875,11 @@ function buildDayObject(dateKey, todayKey, fields, rowNumber, exists) {
     navelCm: typeof f.navelCm === 'number' && isFinite(f.navelCm) ? f.navelCm : null,
     highSaltCarbs: Boolean(f.highSaltCarbs),
     alcohol: Boolean(f.alcohol),
-    menstruation: Boolean(f.menstruation)
+    menstruation: Boolean(f.menstruation),
+    carbsG: typeof f.carbsG === 'number' && isFinite(f.carbsG) ? f.carbsG : null,
+    fatG: typeof f.fatG === 'number' && isFinite(f.fatG) ? f.fatG : null,
+    mealCodes: f.mealCodes || null,
+    note: f.note || null
   };
 }
 
@@ -889,6 +1126,55 @@ function validateDayPatch(input, maxSteps) {
     patch.menstruation = mnRes.value;
   }
 
+  var cbKey = hasOwn.call(input, 'carbsG') ? 'carbsG' : (hasOwn.call(input, 'carbs_g') ? 'carbs_g' : null);
+  if (cbKey) {
+    var cbRaw = input[cbKey];
+    if (cbRaw === null || cbRaw === '') {
+      patch.carbsG = null;
+    } else {
+      var cb = parseBoundedInt(cbRaw, 0, 1500);
+      if (cb === null) {
+        return { ok: false, code: 'OUT_OF_RANGE', error: 'Sacharidy musia byť celé číslo 0–1500 g.' };
+      }
+      patch.carbsG = cb;
+    }
+  }
+
+  var ftKey = hasOwn.call(input, 'fatG') ? 'fatG' : (hasOwn.call(input, 'fat_g') ? 'fat_g' : null);
+  if (ftKey) {
+    var ftRaw = input[ftKey];
+    if (ftRaw === null || ftRaw === '') {
+      patch.fatG = null;
+    } else {
+      var ft = parseBoundedInt(ftRaw, 0, 500);
+      if (ft === null) {
+        return { ok: false, code: 'OUT_OF_RANGE', error: 'Tuky musia byť celé číslo 0–500 g.' };
+      }
+      patch.fatG = ft;
+    }
+  }
+
+  var mcKey = hasOwn.call(input, 'mealCodes') ? 'mealCodes' : (hasOwn.call(input, 'meal_codes') ? 'meal_codes' : null);
+  if (mcKey) {
+    var mcRaw = input[mcKey];
+    if (mcRaw === null || mcRaw === '') {
+      patch.mealCodes = null;
+    } else {
+      var mc = sanitizeTextForSheet(mcRaw, 120);
+      patch.mealCodes = mc || null;
+    }
+  }
+
+  if (hasOwn.call(input, 'note')) {
+    var ntRaw = input.note;
+    if (ntRaw === null || ntRaw === '') {
+      patch.note = null;
+    } else {
+      var nt = sanitizeTextForSheet(ntRaw, 200);
+      patch.note = nt || null;
+    }
+  }
+
   return { ok: true, patch: patch };
 }
 
@@ -935,6 +1221,16 @@ function parseSheetRow(rowValues, colMap, timezone) {
     ? null
     : sanitizeTextForSheet(wlRaw, 60) || null;
 
+  var mcRaw = cell('meal_codes');
+  var mealCodes = mcRaw === '' || mcRaw === null || mcRaw === undefined
+    ? null
+    : sanitizeTextForSheet(mcRaw, 120) || null;
+
+  var ntRaw = cell('note');
+  var note = ntRaw === '' || ntRaw === null || ntRaw === undefined
+    ? null
+    : sanitizeTextForSheet(ntRaw, 200) || null;
+
   var stepsVal = parseBoundedInt(cell('steps'), 0, 500000);
   var fields = {
     steps: stepsVal === null ? 0 : stepsVal,
@@ -951,10 +1247,488 @@ function parseSheetRow(rowValues, colMap, timezone) {
     navelCm: parseBoundedFloat1(cell('navel_cm'), 40.0, 200.0),
     highSaltCarbs: parseBooleanValue(cell('high_salt_carbs')),
     alcohol: parseBooleanValue(cell('alcohol')),
-    menstruation: parseBooleanValue(cell('menstruation'))
+    menstruation: parseBooleanValue(cell('menstruation')),
+    carbsG: parseBoundedInt(cell('carbs_g'), 0, 1500),
+    fatG: parseBoundedInt(cell('fat_g'), 0, 500),
+    mealCodes: mealCodes,
+    note: note
   };
 
   return { dateKey: dateKey, fields: fields };
+}
+
+/**
+ * Parse raw rows from the Sets sheet (without header row) into normalized set objects.
+ * Safe to run in Node.js vm without Apps Script globals. Never aliases weight_kg to load_kg.
+ * @param {Array<Array<*>>} rows
+ * @param {Object} headerMap - either canonical->colIndex map or resolveSetsHeaderMap() result
+ * @param {string=} fromKey
+ * @param {string=} toKey
+ * @param {string=} timezone
+ * @return {Array<Object>}
+ */
+function parseSetsRows(rows, headerMap, fromKey, toKey, timezone) {
+  var list = Array.isArray(rows) ? rows : [];
+  var colMap = headerMap && headerMap.map ? headerMap.map : (headerMap || {});
+  var validFrom = typeof fromKey === 'string' && isValidDateKey(fromKey) ? fromKey : null;
+  var validTo = typeof toKey === 'string' && isValidDateKey(toKey) ? toKey : null;
+  var result = [];
+
+  if (colMap.date === undefined) {
+    return result;
+  }
+
+  for (var i = 0; i < list.length; i++) {
+    var row = list[i];
+    if (!Array.isArray(row)) continue;
+
+    function cell(canonical) {
+      var idx = colMap[canonical];
+      if (idx === undefined || idx < 0 || idx >= row.length) return '';
+      return row[idx];
+    }
+
+    var dateKey = parseDateKey(cell('date'), timezone);
+    if (!dateKey) continue;
+    if (validFrom && dateKey < validFrom) continue;
+    if (validTo && dateKey > validTo) continue;
+
+    var exerciseName = sanitizeTextForSheet(cell('exercise_name'), 80);
+    if (!exerciseName) continue;
+
+    var setTypeRaw = cell('set_type');
+    var setType = normalizeSetType(setTypeRaw) || 'working';
+    var loadKg = parseBoundedFloat1(cell('load_kg'), 0, 500);
+    var reps = parseBoundedInt(cell('reps'), 0, 200);
+    var exerciseOrder = parseBoundedInt(cell('exercise_order'), 1, 99);
+    var setNo = parseBoundedInt(cell('set_no'), 1, 99);
+    var rir = parseBoundedFloat1(cell('rir'), 0, 10);
+    var rpe = parseBoundedFloat1(cell('rpe'), 1, 10);
+    var restSec = parseBoundedInt(cell('rest_sec'), 0, 1200);
+
+    var workoutLabel = sanitizeTextForSheet(cell('workout_label'), 60);
+    var sessionId = sanitizeTextForSheet(cell('session_id'), 80);
+    if (!sessionId) {
+      sessionId = dateKey + '_' + (normalizeHeaderKey(workoutLabel) || 'training').slice(0, 40);
+    }
+
+    result.push({
+      dateKey: dateKey,
+      sessionId: sessionId,
+      workoutLabel: workoutLabel,
+      exerciseOrder: exerciseOrder !== null ? exerciseOrder : 1,
+      exerciseName: exerciseName,
+      muscleGroup: sanitizeTextForSheet(cell('muscle_group'), 40),
+      equipment: sanitizeTextForSheet(cell('equipment'), 60),
+      equipmentSetting: sanitizeTextForSheet(cell('equipment_setting'), 60),
+      setType: setType,
+      setNo: setNo !== null ? setNo : 1,
+      loadKg: loadKg !== null ? loadKg : 0,
+      reps: reps !== null ? reps : 0,
+      targetReps: _parseTargetRepsCell(cell('target_reps'), timezone),
+      rir: rir,
+      rpe: rpe,
+      restSec: restSec,
+      note: sanitizeTextForSheet(cell('note'), 200)
+    });
+  }
+
+  return result;
+}
+
+/**
+ * Parse raw rows from the Program sheet (without header row) grouped by workoutLabel
+ * and sorted by exerciseOrder.
+ * @param {Array<Array<*>>} rows
+ * @param {Object} headerMap
+ * @param {string=} timezone
+ * @return {{ byWorkout: Object<string, Array<Object>>, labels: Array<string> }}
+ */
+function parseProgramRows(rows, headerMap, timezone) {
+  var list = Array.isArray(rows) ? rows : [];
+  var colMap = headerMap && headerMap.map ? headerMap.map : (headerMap || {});
+  var byWorkout = {};
+  var labels = [];
+
+  if (colMap.workout_label === undefined || colMap.exercise_name === undefined) {
+    return { byWorkout: byWorkout, labels: labels };
+  }
+
+  for (var i = 0; i < list.length; i++) {
+    var row = list[i];
+    if (!Array.isArray(row)) continue;
+
+    function cell(canonical) {
+      var idx = colMap[canonical];
+      if (idx === undefined || idx < 0 || idx >= row.length) return '';
+      return row[idx];
+    }
+
+    var workoutLabel = _sanitizeDisplayString(cell('workout_label'), 60, '');
+    var exerciseName = _sanitizeDisplayString(cell('exercise_name'), 80, '');
+    if (!workoutLabel || !exerciseName) continue;
+
+    if (!byWorkout[workoutLabel]) {
+      byWorkout[workoutLabel] = [];
+      labels.push(workoutLabel);
+    }
+
+    var order = parseBoundedInt(cell('exercise_order'), 1, 99);
+    byWorkout[workoutLabel].push({
+      workoutLabel: workoutLabel,
+      plannedDay: _sanitizeDisplayString(cell('planned_day'), 40, ''),
+      exerciseOrder: order !== null ? order : (byWorkout[workoutLabel].length + 1),
+      exerciseName: exerciseName,
+      muscleGroup: _sanitizeDisplayString(cell('muscle_group'), 40, ''),
+      equipment: _sanitizeDisplayString(cell('equipment'), 60, ''),
+      equipmentSetting: _sanitizeDisplayString(cell('equipment_setting'), 60, ''),
+      warmupRule: _sanitizeDisplayString(cell('warmup_rule'), 120, ''),
+      targetSets: parseBoundedInt(cell('target_sets'), 1, 30),
+      targetReps: _parseTargetRepsCell(cell('target_reps'), timezone),
+      targetRir: parseBoundedFloat1(cell('target_rir'), 0, 10),
+      targetRpe: parseBoundedFloat1(cell('target_rpe'), 1, 10),
+      restSec: parseBoundedInt(cell('rest_sec'), 0, 1200),
+      tempo: _sanitizeDisplayString(cell('tempo'), 30, ''),
+      progressionRule: _sanitizeDisplayString(cell('progression_rule'), 120, ''),
+      alternativeExercise: _sanitizeDisplayString(cell('alternative_exercise'), 80, ''),
+      note: _sanitizeDisplayString(cell('note'), 200, '')
+    });
+  }
+
+  for (var j = 0; j < labels.length; j++) {
+    byWorkout[labels[j]].sort(function(a, b) {
+      return a.exerciseOrder - b.exerciseOrder;
+    });
+  }
+
+  return { byWorkout: byWorkout, labels: labels };
+}
+
+/**
+ * Group normalized set entries into sessions sorted newest-first.
+ * Working volume counts strictly setType === 'working'.
+ * @param {Array<Object>} sets
+ * @return {Array<Object>}
+ */
+function groupSetsIntoSessions(sets) {
+  var list = Array.isArray(sets) ? sets : [];
+  var sessionMap = {};
+  var sessionKeys = [];
+
+  for (var i = 0; i < list.length; i++) {
+    var s = list[i];
+    if (!s || !s.dateKey) continue;
+    var sid = s.sessionId || (s.dateKey + '_' + (normalizeHeaderKey(s.workoutLabel) || 'training').slice(0, 40));
+    var key = s.dateKey + '|' + sid;
+    if (!sessionMap[key]) {
+      sessionMap[key] = {
+        sessionId: sid,
+        dateKey: s.dateKey,
+        workoutLabel: s.workoutLabel || '',
+        workingSetsCount: 0,
+        totalSetsCount: 0,
+        workingVolumeKg: 0,
+        _exMap: {},
+        _exKeys: []
+      };
+      sessionKeys.push(key);
+    }
+
+    var ses = sessionMap[key];
+    if (!ses.workoutLabel && s.workoutLabel) ses.workoutLabel = s.workoutLabel;
+    ses.totalSetsCount += 1;
+    var load = typeof s.loadKg === 'number' && isFinite(s.loadKg) ? s.loadKg : 0;
+    var reps = typeof s.reps === 'number' && isFinite(s.reps) ? s.reps : 0;
+    if (s.setType === 'working') {
+      ses.workingSetsCount += 1;
+      ses.workingVolumeKg += load * reps;
+    }
+
+    var exOrder = typeof s.exerciseOrder === 'number' && isFinite(s.exerciseOrder) ? s.exerciseOrder : 1;
+    var exKey = exOrder + '|' + s.exerciseName;
+    if (!ses._exMap[exKey]) {
+      ses._exMap[exKey] = {
+        exerciseOrder: exOrder,
+        exerciseName: s.exerciseName,
+        muscleGroup: s.muscleGroup || '',
+        equipment: s.equipment || '',
+        equipmentSetting: s.equipmentSetting || '',
+        targetReps: s.targetReps || '',
+        restSec: typeof s.restSec === 'number' && isFinite(s.restSec) ? s.restSec : null,
+        sets: []
+      };
+      ses._exKeys.push(exKey);
+    }
+    ses._exMap[exKey].sets.push({
+      setType: s.setType,
+      setNo: s.setNo,
+      loadKg: load,
+      reps: reps,
+      targetReps: s.targetReps || '',
+      rir: typeof s.rir === 'number' && isFinite(s.rir) ? s.rir : null,
+      rpe: typeof s.rpe === 'number' && isFinite(s.rpe) ? s.rpe : null,
+      restSec: typeof s.restSec === 'number' && isFinite(s.restSec) ? s.restSec : null,
+      note: s.note || ''
+    });
+  }
+
+  var sessions = [];
+  for (var j = 0; j < sessionKeys.length; j++) {
+    var item = sessionMap[sessionKeys[j]];
+    var exercises = [];
+    for (var e = 0; e < item._exKeys.length; e++) {
+      var ex = item._exMap[item._exKeys[e]];
+      ex.sets.sort(function(a, b) { return a.setNo - b.setNo; });
+      exercises.push(ex);
+    }
+    exercises.sort(function(a, b) { return a.exerciseOrder - b.exerciseOrder; });
+    sessions.push({
+      sessionId: item.sessionId,
+      dateKey: item.dateKey,
+      workoutLabel: item.workoutLabel,
+      workingSetsCount: item.workingSetsCount,
+      totalSetsCount: item.totalSetsCount,
+      workingVolumeKg: Math.round(item.workingVolumeKg * 10) / 10,
+      exercises: exercises
+    });
+  }
+
+  sessions.sort(function(a, b) {
+    if (a.dateKey !== b.dateKey) return a.dateKey > b.dateKey ? -1 : 1;
+    return a.sessionId > b.sessionId ? -1 : (a.sessionId < b.sessionId ? 1 : 0);
+  });
+
+  return sessions;
+}
+
+/**
+ * Validate and normalize a saveTraining session payload (accepts camelCase and snake_case).
+ * Never aliases weight_kg to load_kg.
+ * @param {*} session
+ * @param {string} dateKey
+ * @return {{ ok: boolean, code?: string, error?: string, session?: Object }}
+ */
+function validateTrainingSession(session, dateKey) {
+  if (!session || typeof session !== 'object' || Array.isArray(session)) {
+    return { ok: false, code: 'INVALID_TRAINING', error: 'Neplatný objekt tréningového sedenia.' };
+  }
+  if (!isValidDateKey(dateKey)) {
+    return { ok: false, code: 'INVALID_TRAINING', error: 'Neplatný dátum tréningu.' };
+  }
+
+  var hasOwn = Object.prototype.hasOwnProperty;
+  var wlRaw = hasOwn.call(session, 'workoutLabel')
+    ? session.workoutLabel
+    : (hasOwn.call(session, 'workout_label') ? session.workout_label : '');
+  var workoutLabel = sanitizeTextForSheet(wlRaw, 60);
+  if (!workoutLabel) {
+    return { ok: false, code: 'INVALID_TRAINING', error: 'Chýba názov tréningovej jednotky.' };
+  }
+
+  var sidKey = hasOwn.call(session, 'sessionId')
+    ? 'sessionId'
+    : (hasOwn.call(session, 'session_id') ? 'session_id' : null);
+  var sessionId = '';
+  if (sidKey) {
+    var sidRaw = session[sidKey];
+    if (sidRaw !== null && sidRaw !== undefined && sidRaw !== '') {
+      if (typeof sidRaw !== 'string' && typeof sidRaw !== 'number') {
+        return { ok: false, code: 'INVALID_TRAINING', error: 'Neplatný identifikátor sedenia.' };
+      }
+      sessionId = sanitizeTextForSheet(sidRaw, 80);
+    }
+  }
+  if (!sessionId) {
+    sessionId = dateKey + '_' + (normalizeHeaderKey(workoutLabel) || 'training').slice(0, 40);
+  }
+
+  var rawSets = Array.isArray(session.sets) ? session.sets : null;
+  if (!rawSets && Array.isArray(session.exercises)) {
+    rawSets = [];
+    for (var ei = 0; ei < session.exercises.length; ei++) {
+      var exObj = session.exercises[ei];
+      if (!exObj || typeof exObj !== 'object' || !Array.isArray(exObj.sets)) {
+        return { ok: false, code: 'INVALID_TRAINING', error: 'Neplatná štruktúra cvikov v tréningu.' };
+      }
+      for (var si = 0; si < exObj.sets.length; si++) {
+        var innerSet = exObj.sets[si];
+        if (!innerSet || typeof innerSet !== 'object') {
+          return { ok: false, code: 'INVALID_TRAINING', error: 'Neplatný záznam série.' };
+        }
+        rawSets.push({
+          exerciseOrder: hasOwn.call(innerSet, 'exerciseOrder') ? innerSet.exerciseOrder : (hasOwn.call(innerSet, 'exercise_order') ? innerSet.exercise_order : (hasOwn.call(exObj, 'exerciseOrder') ? exObj.exerciseOrder : (hasOwn.call(exObj, 'exercise_order') ? exObj.exercise_order : ei + 1))),
+          exerciseName: hasOwn.call(innerSet, 'exerciseName') ? innerSet.exerciseName : (hasOwn.call(innerSet, 'exercise_name') ? innerSet.exercise_name : (hasOwn.call(exObj, 'exerciseName') ? exObj.exerciseName : exObj.exercise_name)),
+          muscleGroup: hasOwn.call(innerSet, 'muscleGroup') ? innerSet.muscleGroup : (hasOwn.call(innerSet, 'muscle_group') ? innerSet.muscle_group : (hasOwn.call(exObj, 'muscleGroup') ? exObj.muscleGroup : exObj.muscle_group)),
+          equipment: hasOwn.call(innerSet, 'equipment') ? innerSet.equipment : exObj.equipment,
+          equipmentSetting: hasOwn.call(innerSet, 'equipmentSetting') ? innerSet.equipmentSetting : (hasOwn.call(innerSet, 'equipment_setting') ? innerSet.equipment_setting : (hasOwn.call(exObj, 'equipmentSetting') ? exObj.equipmentSetting : exObj.equipment_setting)),
+          targetReps: hasOwn.call(innerSet, 'targetReps') ? innerSet.targetReps : (hasOwn.call(innerSet, 'target_reps') ? innerSet.target_reps : (hasOwn.call(exObj, 'targetReps') ? exObj.targetReps : exObj.target_reps)),
+          setType: hasOwn.call(innerSet, 'setType') ? innerSet.setType : innerSet.set_type,
+          setNo: hasOwn.call(innerSet, 'setNo') ? innerSet.setNo : (hasOwn.call(innerSet, 'set_no') ? innerSet.set_no : si + 1),
+          loadKg: hasOwn.call(innerSet, 'loadKg') ? innerSet.loadKg : innerSet.load_kg,
+          reps: innerSet.reps,
+          rir: innerSet.rir,
+          rpe: innerSet.rpe,
+          restSec: hasOwn.call(innerSet, 'restSec') ? innerSet.restSec : (hasOwn.call(innerSet, 'rest_sec') ? innerSet.rest_sec : (hasOwn.call(exObj, 'restSec') ? exObj.restSec : exObj.rest_sec)),
+          note: innerSet.note
+        });
+      }
+    }
+  }
+
+  if (!rawSets || rawSets.length === 0) {
+    return { ok: false, code: 'INVALID_TRAINING', error: 'Tréning musí obsahovať aspoň jednu sériu.' };
+  }
+  if (rawSets.length > MAX_SETS_PER_SESSION) {
+    return { ok: false, code: 'INVALID_TRAINING', error: 'Tréning presahuje maximálny počet sérií (' + MAX_SETS_PER_SESSION + ').' };
+  }
+
+  var normalizedSets = [];
+  var workingSetsCount = 0;
+  var workingVolumeKg = 0;
+  var setNoCounters = {};
+
+  for (var i = 0; i < rawSets.length; i++) {
+    var st = rawSets[i];
+    if (!st || typeof st !== 'object' || Array.isArray(st)) {
+      return { ok: false, code: 'INVALID_TRAINING', error: 'Neplatný riadok série (#' + (i + 1) + ').' };
+    }
+
+    var exNameRaw = hasOwn.call(st, 'exerciseName')
+      ? st.exerciseName
+      : (hasOwn.call(st, 'exercise_name') ? st.exercise_name : '');
+    var exerciseName = sanitizeTextForSheet(exNameRaw, 80);
+    if (!exerciseName) {
+      return { ok: false, code: 'INVALID_TRAINING', error: 'Chýba názov cviku v sérii #' + (i + 1) + '.' };
+    }
+
+    var exOrderKey = hasOwn.call(st, 'exerciseOrder')
+      ? 'exerciseOrder'
+      : (hasOwn.call(st, 'exercise_order') ? 'exercise_order' : null);
+    var exerciseOrder = 1;
+    if (exOrderKey && st[exOrderKey] !== null && st[exOrderKey] !== undefined && st[exOrderKey] !== '') {
+      var parsedExOrder = parseBoundedInt(st[exOrderKey], 1, 99);
+      if (parsedExOrder === null) {
+        return { ok: false, code: 'INVALID_TRAINING', error: 'Poradie cviku musí byť celé číslo 1–99.' };
+      }
+      exerciseOrder = parsedExOrder;
+    }
+
+    var setTypeKey = hasOwn.call(st, 'setType')
+      ? 'setType'
+      : (hasOwn.call(st, 'set_type') ? 'set_type' : null);
+    var setType = 'working';
+    if (setTypeKey && st[setTypeKey] !== null && st[setTypeKey] !== undefined && st[setTypeKey] !== '') {
+      var parsedType = normalizeSetType(st[setTypeKey]);
+      if (!parsedType) {
+        return { ok: false, code: 'INVALID_TRAINING', error: 'Neplatný typ série (povolené: working, warmup, backoff, drop).' };
+      }
+      setType = parsedType;
+    }
+
+    var counterKey = exerciseOrder + '|' + exerciseName;
+    setNoCounters[counterKey] = (setNoCounters[counterKey] || 0) + 1;
+
+    var setNoKey = hasOwn.call(st, 'setNo')
+      ? 'setNo'
+      : (hasOwn.call(st, 'set_no') ? 'set_no' : null);
+    var setNo = setNoCounters[counterKey];
+    if (setNoKey && st[setNoKey] !== null && st[setNoKey] !== undefined && st[setNoKey] !== '') {
+      var parsedSetNo = parseBoundedInt(st[setNoKey], 1, 99);
+      if (parsedSetNo === null) {
+        return { ok: false, code: 'INVALID_TRAINING', error: 'Číslo série musí byť celé číslo 1–99.' };
+      }
+      setNo = parsedSetNo;
+    }
+
+    var loadKey = hasOwn.call(st, 'loadKg')
+      ? 'loadKg'
+      : (hasOwn.call(st, 'load_kg') ? 'load_kg' : null);
+    if (!loadKey || st[loadKey] === null || st[loadKey] === undefined || st[loadKey] === '') {
+      return { ok: false, code: 'INVALID_TRAINING', error: 'Chýba záťaž (load_kg) v sérii #' + (i + 1) + '.' };
+    }
+    var loadKg = parseBoundedFloat1(st[loadKey], 0, 500);
+    if (loadKg === null) {
+      return { ok: false, code: 'INVALID_TRAINING', error: 'Záťaž musí byť v rozsahu 0–500 kg.' };
+    }
+
+    if (!hasOwn.call(st, 'reps') || st.reps === null || st.reps === undefined || st.reps === '') {
+      return { ok: false, code: 'INVALID_TRAINING', error: 'Chýbajú opakovania (reps) v sérii #' + (i + 1) + '.' };
+    }
+    var reps = parseBoundedInt(st.reps, 0, 200);
+    if (reps === null) {
+      return { ok: false, code: 'INVALID_TRAINING', error: 'Počet opakovaní musí byť celé číslo 0–200.' };
+    }
+
+    var rir = null;
+    if (hasOwn.call(st, 'rir') && st.rir !== null && st.rir !== undefined && st.rir !== '') {
+      rir = parseBoundedFloat1(st.rir, 0, 10);
+      if (rir === null) {
+        return { ok: false, code: 'INVALID_TRAINING', error: 'RIR musí byť v rozsahu 0–10.' };
+      }
+    }
+
+    var rpe = null;
+    if (hasOwn.call(st, 'rpe') && st.rpe !== null && st.rpe !== undefined && st.rpe !== '') {
+      rpe = parseBoundedFloat1(st.rpe, 1, 10);
+      if (rpe === null) {
+        return { ok: false, code: 'INVALID_TRAINING', error: 'RPE musí byť v rozsahu 1–10.' };
+      }
+    }
+
+    var restKey = hasOwn.call(st, 'restSec')
+      ? 'restSec'
+      : (hasOwn.call(st, 'rest_sec') ? 'rest_sec' : null);
+    var restSec = null;
+    if (restKey && st[restKey] !== null && st[restKey] !== undefined && st[restKey] !== '') {
+      restSec = parseBoundedInt(st[restKey], 0, 1200);
+      if (restSec === null) {
+        return { ok: false, code: 'INVALID_TRAINING', error: 'Pauza (rest_sec) musí byť celé číslo 0–1200 s.' };
+      }
+    }
+
+    var mgRaw = hasOwn.call(st, 'muscleGroup') ? st.muscleGroup : (hasOwn.call(st, 'muscle_group') ? st.muscle_group : '');
+    var eqSetRaw = hasOwn.call(st, 'equipmentSetting') ? st.equipmentSetting : (hasOwn.call(st, 'equipment_setting') ? st.equipment_setting : '');
+    var trRaw = hasOwn.call(st, 'targetReps') ? st.targetReps : (hasOwn.call(st, 'target_reps') ? st.target_reps : '');
+
+    var cleanSet = {
+      dateKey: dateKey,
+      sessionId: sessionId,
+      workoutLabel: workoutLabel,
+      exerciseOrder: exerciseOrder,
+      exerciseName: exerciseName,
+      muscleGroup: sanitizeTextForSheet(mgRaw, 40),
+      equipment: sanitizeTextForSheet(st.equipment, 60),
+      equipmentSetting: sanitizeTextForSheet(eqSetRaw, 60),
+      setType: setType,
+      setNo: setNo,
+      loadKg: loadKg,
+      reps: reps,
+      targetReps: sanitizeTextForSheet(trRaw, 30),
+      rir: rir,
+      rpe: rpe,
+      restSec: restSec,
+      note: sanitizeTextForSheet(st.note, 200)
+    };
+
+    if (cleanSet.setType === 'working') {
+      workingSetsCount += 1;
+      workingVolumeKg += cleanSet.loadKg * cleanSet.reps;
+    }
+    normalizedSets.push(cleanSet);
+  }
+
+  return {
+    ok: true,
+    session: {
+      sessionId: sessionId,
+      dateKey: dateKey,
+      workoutLabel: workoutLabel,
+      sets: normalizedSets,
+      workingSetsCount: workingSetsCount,
+      totalSetsCount: normalizedSets.length,
+      workingVolumeKg: Math.round(workingVolumeKg * 10) / 10
+    }
+  };
 }
 
 /**
@@ -1000,11 +1774,24 @@ function ensureDataSheet(ss) {
   var sheet = ss.getSheetByName(DATA_SHEET_NAME);
   if (!sheet) {
     sheet = ss.insertSheet(DATA_SHEET_NAME);
-    sheet.getRange(1, 1, 1, CORE_HEADERS.length).setValues([CORE_HEADERS]);
+    sheet.getRange(1, 1, 1, DATA_HEADERS.length).setValues([DATA_HEADERS]);
     return sheet;
   }
   if (sheet.getLastRow() === 0 || sheet.getLastColumn() === 0) {
-    sheet.getRange(1, 1, 1, CORE_HEADERS.length).setValues([CORE_HEADERS]);
+    sheet.getRange(1, 1, 1, DATA_HEADERS.length).setValues([DATA_HEADERS]);
+  }
+  return sheet;
+}
+
+function ensureNamedSheetWithHeaders(ss, sheetName, headers) {
+  var sheet = ss.getSheetByName(sheetName);
+  if (!sheet) {
+    sheet = ss.insertSheet(sheetName);
+    sheet.getRange(1, 1, 1, headers.length).setValues([headers]);
+    return sheet;
+  }
+  if (sheet.getLastRow() === 0 || sheet.getLastColumn() === 0) {
+    sheet.getRange(1, 1, 1, headers.length).setValues([headers]);
   }
   return sheet;
 }
@@ -1015,6 +1802,7 @@ function loadAppConfig() {
   var rawMap = {};
 
   if (sheet && sheet.getLastRow() > 0 && sheet.getLastColumn() > 0) {
+    // Strictly read columns A:B only; column C (descriptions) is never touched.
     var vals = sheet.getRange(1, 1, sheet.getLastRow(), Math.min(2, sheet.getLastColumn())).getValues();
     for (var i = 0; i < vals.length; i++) {
       var kRaw = vals[i][0];
@@ -1045,6 +1833,7 @@ function loadAppConfig() {
   var maxSteps = parseBoundedInt(rawMap.max_steps, 1000, 500000);
   var goalKcal = parseBoundedInt(rawMap.goal_kcal, 500, 12000);
   var goalProteinG = parseBoundedInt(rawMap.goal_protein_g, 20, 500);
+  var plannedWorkouts = parseBoundedInt(rawMap.planned_workouts_per_week, 0, 14);
 
   var resolvedMaxSteps = maxSteps !== null ? maxSteps : DEFAULT_MAX_STEPS;
   var resolvedGoalSteps = goalSteps !== null ? Math.min(goalSteps, resolvedMaxSteps) : DEFAULT_GOAL_STEPS;
@@ -1053,6 +1842,11 @@ function loadAppConfig() {
   if (clientLabelRaw.charAt(0) === "'") {
     clientLabelRaw = clientLabelRaw.slice(1);
   }
+
+  var coachTone = _sanitizeDisplayString(rawMap.coach_tone, 40, DEFAULT_COACH_TONE);
+  var goalType = _sanitizeDisplayString(rawMap.goal_type, 40, DEFAULT_GOAL_TYPE);
+  var trainingSplit = _sanitizeDisplayString(rawMap.training_split, 60, DEFAULT_TRAINING_SPLIT);
+  var workoutLabels = parseWorkoutLabels(rawMap.workout_labels);
 
   var reportFolderId = rawMap.report_folder_id ? String(rawMap.report_folder_id).trim() : '';
   if (reportFolderId && !/^[a-zA-Z0-9_-]{10,128}$/.test(reportFolderId)) {
@@ -1067,11 +1861,16 @@ function loadAppConfig() {
   return {
     clientLabel: clientLabelRaw,
     timezone: timezone,
+    coachTone: coachTone,
+    goalType: goalType,
     goalSteps: resolvedGoalSteps,
     maxSteps: resolvedMaxSteps,
     goalKcal: goalKcal !== null ? goalKcal : DEFAULT_GOAL_KCAL,
     goalProteinG: goalProteinG !== null ? goalProteinG : DEFAULT_GOAL_PROTEIN_G,
     enabledModules: validateEnabledModules(rawMap.enabled_modules),
+    plannedWorkoutsPerWeek: plannedWorkouts !== null ? plannedWorkouts : DEFAULT_PLANNED_WORKOUTS_PER_WEEK,
+    trainingSplit: trainingSplit,
+    workoutLabels: workoutLabels,
     reportFolderId: reportFolderId,
     reportEmail: reportEmail
   };
@@ -1252,7 +2051,17 @@ function writeRowFields(sheet, ctx, dateKey, rowNumber, fieldsToWrite) {
     highSaltCarbs: 'high_salt_carbs',
     alcohol: 'alcohol',
     menstruation: 'menstruation',
-    restingHr: 'resting_hr_bpm'
+    restingHr: 'resting_hr_bpm',
+    carbsG: 'carbs_g',
+    fatG: 'fat_g',
+    mealCodes: 'meal_codes',
+    note: 'note'
+  };
+
+  var textLimits = {
+    workoutLabel: 60,
+    mealCodes: 120,
+    note: 200
   };
 
   var isNewRow = !rowNumber;
@@ -1276,9 +2085,9 @@ function writeRowFields(sheet, ctx, dateKey, rowNumber, fieldsToWrite) {
     var cell = sheet.getRange(targetRow, colIdx + 1);
     if (value === null || value === undefined) {
       cell.setValue('');
-    } else if (prop === 'workoutLabel') {
+    } else if (textLimits[prop]) {
       cell.setNumberFormat('@');
-      cell.setValue(sanitizeTextForSheet(value, 60));
+      cell.setValue(sanitizeTextForSheet(value, textLimits[prop]));
     } else {
       cell.setValue(value);
     }
@@ -1311,6 +2120,30 @@ function readRangeDayRows(daysBack, todayKeyOverride, configOverride) {
   return result;
 }
 
+/**
+ * Shared reader used by Report.gs and handleGetTraining to load Sets rows within [fromKey..toKey].
+ * Never creates or mutates the sheet if missing.
+ * @param {string} fromKey
+ * @param {string} toKey
+ * @param {Object=} configOverride
+ * @return {Array<Object>}
+ */
+function readSetsInRange(fromKey, toKey, configOverride) {
+  var cfg = configOverride || loadAppConfig();
+  var ss = getSpreadsheet();
+  var sheet = ss.getSheetByName(SETS_SHEET_NAME);
+  if (!sheet || sheet.getLastRow() < 2 || sheet.getLastColumn() === 0) {
+    return [];
+  }
+  var lastRow = sheet.getLastRow();
+  var lastCol = sheet.getLastColumn();
+  var headerRow = sheet.getRange(1, 1, 1, lastCol).getValues()[0];
+  var resolved = resolveSetsHeaderMap(headerRow);
+  if (resolved.map.date === undefined) return [];
+  var data = sheet.getRange(2, 1, lastRow - 1, lastCol).getValues();
+  return parseSetsRows(data, resolved.map, fromKey, toKey, cfg.timezone);
+}
+
 // ---------------------------------------------------------------------------
 // Action handlers
 // ---------------------------------------------------------------------------
@@ -1335,6 +2168,8 @@ function handleGet(cfg) {
     version: API_VERSION,
     clientLabel: cfg.clientLabel,
     timezone: cfg.timezone,
+    coachTone: cfg.coachTone,
+    goalType: cfg.goalType,
     goal: cfg.goalSteps,
     maxSteps: cfg.maxSteps,
     goals: {
@@ -1343,12 +2178,216 @@ function handleGet(cfg) {
       proteinG: cfg.goalProteinG
     },
     enabledModules: cfg.enabledModules,
+    plannedWorkoutsPerWeek: cfg.plannedWorkoutsPerWeek,
+    trainingSplit: cfg.trainingSplit,
+    workoutLabels: cfg.workoutLabels,
     todayKey: todayKey,
     yesterdayKey: yesterdayKey,
     recentKeys: recentKeys,
     days: days,
     defaults: computeDefaultsFromRows(ctx.orderedRows, todayKey)
   });
+}
+
+function handleGetTraining(payload, cfg) {
+  var todayKey = getTodayKeyForTz(cfg.timezone);
+  var parsedDays = parseFlexibleNumber(payload && payload.historyDays);
+  var historyDays = parsedDays === null
+    ? DEFAULT_HISTORY_DAYS
+    : Math.max(MIN_HISTORY_DAYS, Math.min(MAX_HISTORY_DAYS, Math.round(parsedDays)));
+
+  var ss = getSpreadsheet();
+  var programByWorkout = {};
+  var programSheet = ss.getSheetByName(PROGRAM_SHEET_NAME);
+  if (programSheet && programSheet.getLastRow() >= 2 && programSheet.getLastColumn() > 0) {
+    var pLastRow = programSheet.getLastRow();
+    var pLastCol = programSheet.getLastColumn();
+    var pHeader = programSheet.getRange(1, 1, 1, pLastCol).getValues()[0];
+    var pResolved = resolveProgramHeaderMap(pHeader);
+    var pData = programSheet.getRange(2, 1, pLastRow - 1, pLastCol).getValues();
+    programByWorkout = parseProgramRows(pData, pResolved.map, cfg.timezone).byWorkout;
+  }
+
+  var fromKey = shiftDateKey(todayKey, -(historyDays - 1));
+  var sets = readSetsInRange(fromKey, todayKey, cfg);
+  var recentSessions = groupSetsIntoSessions(sets);
+
+  var lastByWorkout = {};
+  for (var i = 0; i < recentSessions.length; i++) {
+    var ses = recentSessions[i];
+    if (ses.workoutLabel && !lastByWorkout[ses.workoutLabel]) {
+      lastByWorkout[ses.workoutLabel] = ses;
+    }
+  }
+
+  return okResponse({
+    version: API_VERSION,
+    todayKey: todayKey,
+    historyDays: historyDays,
+    plannedWorkoutsPerWeek: cfg.plannedWorkoutsPerWeek,
+    trainingSplit: cfg.trainingSplit,
+    workoutLabels: cfg.workoutLabels,
+    program: programByWorkout,
+    lastByWorkout: lastByWorkout,
+    recentSessions: recentSessions
+  });
+}
+
+function handleSaveTraining(payload, cfg) {
+  var todayKey = getTodayKeyForTz(cfg.timezone);
+  var dateKey = typeof payload.dateKey === 'string' ? payload.dateKey.trim() : '';
+  if (!isDateInAllowedWindow(dateKey, todayKey)) {
+    return errResponse('DATE_NOT_ALLOWED', 'Dátum je mimo povoleného 7-dňového okna.');
+  }
+
+  var validated = validateTrainingSession(payload.session, dateKey);
+  if (!validated.ok) {
+    return errResponse(validated.code, validated.error);
+  }
+  var cleanSession = validated.session;
+
+  var opId = normalizeOpId(payload.opId);
+  var lock = LockService.getScriptLock();
+  if (!lock.tryLock(LOCK_TIMEOUT_MS)) {
+    return errResponse('LOCK_TIMEOUT', 'Server je zaneprázdnený, skúste znova.');
+  }
+
+  try {
+    var props = getScriptProps();
+    var opHistory = loadOpIdHistory(props);
+    var ss = getSpreadsheet();
+    var dataSheet = ensureDataSheet(ss);
+    var dataCtx = readSheetContext(dataSheet, cfg.timezone);
+    var existingDay = dataCtx.rowsByDate[dateKey] || null;
+
+    if (opId && opHistory.indexOf(opId) !== -1) {
+      return okResponse({
+        sessionId: cleanSession.sessionId,
+        dateKey: dateKey,
+        workoutLabel: cleanSession.workoutLabel,
+        savedSetsCount: cleanSession.sets.length,
+        workingSetsCount: cleanSession.workingSetsCount,
+        workingVolumeKg: cleanSession.workingVolumeKg,
+        day: buildDayObject(dateKey, todayKey, existingDay ? existingDay.fields : null, existingDay ? existingDay.rowNumber : null, Boolean(existingDay)),
+        deduplicated: true
+      });
+    }
+
+    var setsSheet = ensureNamedSheetWithHeaders(ss, SETS_SHEET_NAME, SETS_HEADERS);
+    var lastRow = setsSheet.getLastRow();
+    var lastCol = Math.max(setsSheet.getLastColumn(), SETS_HEADERS.length);
+    var headerRow = setsSheet.getRange(1, 1, 1, lastCol).getValues()[0];
+    var resolved = resolveSetsHeaderMap(headerRow);
+    var setsCtx = {
+      colMap: resolved.map,
+      headerLength: headerRow.length,
+      lastCol: setsSheet.getLastColumn()
+    };
+
+    for (var h = 0; h < SETS_HEADERS.length; h++) {
+      ensureColumnForWrite(setsSheet, setsCtx, SETS_HEADERS[h]);
+    }
+
+    // Delete existing rows for the same session_id from bottom to top.
+    var sidCol = setsCtx.colMap.session_id;
+    var currentLastRow = setsSheet.getLastRow();
+    if (currentLastRow >= 2 && sidCol !== undefined) {
+      var sidVals = setsSheet.getRange(2, sidCol + 1, currentLastRow - 1, 1).getValues();
+      var rowsToDelete = [];
+      for (var r = 0; r < sidVals.length; r++) {
+        var rawSid = sidVals[r][0];
+        if (rawSid === null || rawSid === undefined || rawSid === '') continue;
+        var normSid = sanitizeTextForSheet(rawSid, 80);
+        if (normSid === cleanSession.sessionId || String(rawSid).trim() === cleanSession.sessionId) {
+          rowsToDelete.push(r + 2);
+        }
+      }
+      for (var dr = rowsToDelete.length - 1; dr >= 0; dr--) {
+        setsSheet.deleteRow(rowsToDelete[dr]);
+      }
+    }
+
+    // Build rows aligned with actual sheet header order.
+    var totalCols = Math.max(setsCtx.lastCol, setsCtx.headerLength);
+    var rowsToWrite = [];
+    for (var s = 0; s < cleanSession.sets.length; s++) {
+      var st = cleanSession.sets[s];
+      var rowArr = [];
+      for (var c = 0; c < totalCols; c++) rowArr.push('');
+
+      rowArr[setsCtx.colMap.date] = "'" + st.dateKey;
+      rowArr[setsCtx.colMap.session_id] = st.sessionId;
+      rowArr[setsCtx.colMap.workout_label] = st.workoutLabel;
+      rowArr[setsCtx.colMap.exercise_order] = st.exerciseOrder;
+      rowArr[setsCtx.colMap.exercise_name] = st.exerciseName;
+      rowArr[setsCtx.colMap.muscle_group] = st.muscleGroup;
+      rowArr[setsCtx.colMap.equipment] = st.equipment;
+      rowArr[setsCtx.colMap.equipment_setting] = st.equipmentSetting;
+      rowArr[setsCtx.colMap.set_type] = st.setType;
+      rowArr[setsCtx.colMap.set_no] = st.setNo;
+      rowArr[setsCtx.colMap.load_kg] = st.loadKg;
+      rowArr[setsCtx.colMap.reps] = st.reps;
+      rowArr[setsCtx.colMap.target_reps] = st.targetReps;
+      rowArr[setsCtx.colMap.rir] = st.rir === null ? '' : st.rir;
+      rowArr[setsCtx.colMap.rpe] = st.rpe === null ? '' : st.rpe;
+      rowArr[setsCtx.colMap.rest_sec] = st.restSec === null ? '' : st.restSec;
+      rowArr[setsCtx.colMap.note] = st.note;
+
+      rowsToWrite.push(rowArr);
+    }
+
+    var startRow = setsSheet.getLastRow() + 1;
+    var textCols = [
+      'date',
+      'session_id',
+      'workout_label',
+      'exercise_name',
+      'muscle_group',
+      'equipment',
+      'equipment_setting',
+      'set_type',
+      'target_reps',
+      'note'
+    ];
+    for (var tc = 0; tc < textCols.length; tc++) {
+      var colIdx = setsCtx.colMap[textCols[tc]];
+      if (colIdx !== undefined) {
+        setsSheet.getRange(startRow, colIdx + 1, rowsToWrite.length, 1).setNumberFormat('@');
+      }
+    }
+    setsSheet.getRange(startRow, 1, rowsToWrite.length, totalCols).setValues(rowsToWrite);
+
+    // Automatically synchronize Data sheet for the workout date.
+    var syncPatch = {
+      training: true,
+      activity: 'Silový trening',
+      workoutLabel: cleanSession.workoutLabel
+    };
+    var writtenRow = writeRowFields(dataSheet, dataCtx, dateKey, existingDay ? existingDay.rowNumber : null, syncPatch);
+    var currentFields = existingDay
+      ? Object.assign({}, existingDay.fields, syncPatch)
+      : buildDayObject(dateKey, todayKey, syncPatch, writtenRow, true);
+
+    SpreadsheetApp.flush();
+
+    if (opId) {
+      opHistory.push(opId);
+      saveOpIdHistory(props, opHistory);
+    }
+
+    return okResponse({
+      sessionId: cleanSession.sessionId,
+      dateKey: dateKey,
+      workoutLabel: cleanSession.workoutLabel,
+      savedSetsCount: cleanSession.sets.length,
+      workingSetsCount: cleanSession.workingSetsCount,
+      workingVolumeKg: cleanSession.workingVolumeKg,
+      day: buildDayObject(dateKey, todayKey, currentFields, writtenRow, true),
+      deduplicated: false
+    });
+  } finally {
+    lock.releaseLock();
+  }
 }
 
 function handleWriteAction(action, payload, cfg) {
@@ -1446,6 +2485,143 @@ function handleReportAction(payload, cfg) {
   return okResponse(report);
 }
 
+function _generateHexToken48() {
+  var hex = '';
+  if (typeof Utilities !== 'undefined' && Utilities && typeof Utilities.getUuid === 'function') {
+    while (hex.length < 48) {
+      hex += String(Utilities.getUuid()).replace(/[^a-fA-F0-9]/g, '').toLowerCase();
+    }
+    return hex.slice(0, 48);
+  }
+  var chars = '0123456789abcdef';
+  for (var i = 0; i < 48; i++) {
+    hex += chars.charAt(Math.floor(Math.random() * 16));
+  }
+  return hex;
+}
+
+/**
+ * Idempotent template setup for all 5 canonical sheets (`01_Klientsky_Tracker_Vzor_v1`).
+ * Never overwrites existing rows or existing Config column C descriptions.
+ * Never returns or logs the raw STEPS_API_TOKEN.
+ * @return {Object}
+ */
+function setupTemplate() {
+  var ss = getSpreadsheet();
+  var sheetsCreated = [];
+  var configKeysAdded = [];
+
+  var sheetSpecs = [
+    { name: CONFIG_SHEET_NAME, headers: ['key', 'value', 'description'] },
+    { name: DATA_SHEET_NAME, headers: DATA_HEADERS },
+    { name: SETS_SHEET_NAME, headers: SETS_HEADERS },
+    { name: PROGRAM_SHEET_NAME, headers: PROGRAM_HEADERS },
+    { name: BODY_MEASURES_SHEET_NAME, headers: BODY_MEASURES_HEADERS }
+  ];
+
+  for (var i = 0; i < sheetSpecs.length; i++) {
+    var spec = sheetSpecs[i];
+    var sh = ss.getSheetByName(spec.name);
+    if (!sh) {
+      sh = ss.insertSheet(spec.name);
+      sh.getRange(1, 1, 1, spec.headers.length).setValues([spec.headers]);
+      sheetsCreated.push(spec.name);
+    } else if (sh.getLastRow() === 0 || sh.getLastColumn() === 0) {
+      sh.getRange(1, 1, 1, spec.headers.length).setValues([spec.headers]);
+    }
+  }
+
+  // Append only missing canonical keys to Config; never overwrite existing A/B/C cells.
+  var cfgSheet = ss.getSheetByName(CONFIG_SHEET_NAME);
+  var existingKeys = {};
+  var cfgLastRow = cfgSheet.getLastRow();
+  if (cfgLastRow >= 2) {
+    var keyVals = cfgSheet.getRange(2, 1, cfgLastRow - 1, 1).getValues();
+    for (var r = 0; r < keyVals.length; r++) {
+      var kNorm = normalizeHeaderKey(keyVals[r][0]);
+      if (kNorm) existingKeys[kNorm] = r + 2;
+    }
+  }
+
+  var rowsToAppend = [];
+  for (var k = 0; k < CONFIG_KEYS.length; k++) {
+    var cfgKey = CONFIG_KEYS[k];
+    if (!existingKeys[cfgKey]) {
+      var meta = CONFIG_TEMPLATE_ROWS[cfgKey] || { defaultValue: '', description: '' };
+      rowsToAppend.push([cfgKey, meta.defaultValue, meta.description]);
+      configKeysAdded.push(cfgKey);
+    }
+  }
+  if (rowsToAppend.length > 0) {
+    cfgSheet.getRange(cfgSheet.getLastRow() + 1, 1, rowsToAppend.length, 3).setValues(rowsToAppend);
+  }
+
+  // Generate 48-char hex STEPS_API_TOKEN only if missing or shorter than 32 chars.
+  var props = getScriptProps();
+  var currentTokenRaw = props.getProperty(TOKEN_PROPERTY_KEY);
+  var currentToken = typeof currentTokenRaw === 'string' ? currentTokenRaw.trim() : '';
+  var tokenGenerated = false;
+  if (!currentToken || currentToken.length < MIN_TOKEN_LENGTH) {
+    var newToken = _generateHexToken48();
+    props.setProperty(TOKEN_PROPERTY_KEY, newToken);
+    tokenGenerated = true;
+  }
+
+  SpreadsheetApp.flush();
+
+  return {
+    ok: true,
+    version: API_VERSION,
+    sheetsCreated: sheetsCreated,
+    configKeysAdded: configKeysAdded,
+    tokenGenerated: tokenGenerated,
+    tokenConfigured: true
+  };
+}
+
+function menuGenerateReport14() {
+  return _runMenuReport(14);
+}
+
+function menuGenerateReport30() {
+  return _runMenuReport(30);
+}
+
+function _runMenuReport(days) {
+  if (typeof generateReportData !== 'function') {
+    throw new Error('Modul Report.gs nie je nahraný.');
+  }
+  var cfg = loadAppConfig();
+  var res = generateReportData({
+    days: days,
+    saveToDrive: Boolean(cfg.reportFolderId),
+    sendEmail: false,
+    config: cfg
+  });
+  if (typeof SpreadsheetApp !== 'undefined' && typeof SpreadsheetApp.getUi === 'function') {
+    try {
+      var ui = SpreadsheetApp.getUi();
+      var msg = 'Report (' + res.periodDays + ' dní) vygenerovaný: ' + res.filename +
+        (res.driveFileUrl ? '\nUložené na Google Drive.' : '\nTip: pre ukladanie na Drive nastavte report_folder_id v Config.');
+      ui.alert('Kroky & Deň', msg, ui.ButtonSet.OK);
+    } catch (_) {}
+  }
+  return res;
+}
+
+/**
+ * Google Sheets menu entry point.
+ */
+function onOpen() {
+  if (typeof SpreadsheetApp === 'undefined' || typeof SpreadsheetApp.getUi !== 'function') return;
+  SpreadsheetApp.getUi()
+    .createMenu('Kroky & Deň')
+    .addItem('Pripraviť šablónu hárkov', 'setupTemplate')
+    .addItem('Vygenerovať 14-dňový report', 'menuGenerateReport14')
+    .addItem('Vygenerovať 30-dňový report', 'menuGenerateReport30')
+    .addToUi();
+}
+
 // ---------------------------------------------------------------------------
 // Web App entry points
 // ---------------------------------------------------------------------------
@@ -1465,7 +2641,7 @@ function doPost(e) {
       : '';
 
     if (utf8ByteLength(rawBody) > MAX_PAYLOAD_BYTES) {
-      return errResponse('PAYLOAD_TOO_LARGE', 'Požiadavka presahuje maximálnu veľkosť 16 KB.');
+      return errResponse('PAYLOAD_TOO_LARGE', 'Požiadavka presahuje maximálnu veľkosť 64 KB.');
     }
 
     if (!rawBody) {
@@ -1483,8 +2659,9 @@ function doPost(e) {
       return errResponse('BAD_REQUEST', 'Očakávaný JSON objekt.');
     }
 
-    var serverToken = getScriptProps().getProperty(TOKEN_PROPERTY_KEY);
-    if (!serverToken || typeof serverToken !== 'string' || serverToken.length < MIN_TOKEN_LENGTH) {
+    var serverTokenRaw = getScriptProps().getProperty(TOKEN_PROPERTY_KEY);
+    var serverToken = typeof serverTokenRaw === 'string' ? serverTokenRaw.trim() : '';
+    if (!serverToken || serverToken.length < MIN_TOKEN_LENGTH) {
       return errResponse('UNAUTHORIZED', 'Serverový API token nie je správne nastavený.');
     }
 
@@ -1505,6 +2682,12 @@ function doPost(e) {
     }
     if (action === 'add' || action === 'set' || action === 'setDay') {
       return handleWriteAction(action, payload, cfg);
+    }
+    if (action === 'getTraining') {
+      return handleGetTraining(payload, cfg);
+    }
+    if (action === 'saveTraining') {
+      return handleSaveTraining(payload, cfg);
     }
     if (action === 'report') {
       return handleReportAction(payload, cfg);
