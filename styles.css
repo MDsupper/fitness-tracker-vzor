@@ -1665,20 +1665,69 @@ body.setup-open .app-scroll {
 
 .modules-item {
   min-height: 48px;
+  min-width: 0;
   border: 1px solid var(--border);
   background: var(--bg);
   border-radius: var(--radius-sm);
-  padding: 8px 10px;
+  padding: 6px 8px 6px 10px;
   display: flex;
   align-items: center;
-  gap: 10px;
-  cursor: pointer;
-  touch-action: manipulation;
+  justify-content: space-between;
+  gap: 8px;
 }
 
 .modules-item.is-enabled {
   background: var(--surface);
   border-color: #C7C6BF;
+}
+
+.modules-item-main {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 1 1 auto;
+  min-width: 0;
+  cursor: pointer;
+  touch-action: manipulation;
+  padding: 2px 0;
+}
+
+.modules-order-controls {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: 0 0 auto;
+}
+
+.modules-order-btn {
+  width: 32px;
+  min-width: 32px;
+  height: 34px;
+  min-height: 34px;
+  border: 1px solid var(--border);
+  background: var(--surface-subtle);
+  color: var(--ink);
+  border-radius: 8px;
+  padding: 0;
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 1;
+  cursor: pointer;
+  touch-action: manipulation;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.modules-order-btn:active {
+  transform: scale(0.95);
+  background: #E2E1DA;
+}
+
+.modules-order-btn:disabled {
+  opacity: 0.32;
+  cursor: default;
+  pointer-events: none;
 }
 
 .modules-checkbox {

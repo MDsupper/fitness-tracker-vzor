@@ -682,7 +682,7 @@
               </section>
 
               <!-- Aktivita (spoločná pre oba režimy) -->
-              <section class="card day-card activity-card" data-module="training" aria-label="Aktivita dňa">
+              <section class="card day-card activity-card" id="activityCard" data-module="training" aria-label="Aktivita dňa">
                 <div class="card-top-row">
                   <h2 class="section-title no-margin">Aktivita</h2>
                   <span class="value-subtle" id="dayDateLabel"></span>
@@ -698,7 +698,7 @@
               </section>
 
               <!-- Lokálny výber sledovaných hodnôt -->
-              <div class="day-modules-bar">
+              <div class="day-modules-bar" id="dayModulesBar">
                 <button class="day-modules-btn" id="dayModulesBtn" type="button" aria-haspopup="dialog" aria-controls="modulesModalBackdrop">
                   <span class="day-modules-btn-label">Čo sledovať</span>
                   <span class="day-modules-btn-meta" id="dayModulesMeta">7/10</span>
@@ -1062,77 +1062,137 @@
         </button>
       </div>
 
-      <div class="modules-list" id="modulesList" role="group" aria-label="Sledované hodnoty">
-        <label class="modules-item" data-track-module="steps">
-          <input class="modules-checkbox" type="checkbox" id="moduleToggle_steps" data-module-toggle="steps">
-          <span class="modules-item-text">
-            <span class="modules-item-title">Kroky</span>
-            <span class="modules-item-sub">Denný cieľ a 7-dňový graf</span>
-          </span>
-        </label>
-        <label class="modules-item" data-track-module="weight">
-          <input class="modules-checkbox" type="checkbox" id="moduleToggle_weight" data-module-toggle="weight">
-          <span class="modules-item-text">
-            <span class="modules-item-title">Hmotnosť</span>
-            <span class="modules-item-sub">Ranná telesná váha (kg)</span>
-          </span>
-        </label>
-        <label class="modules-item" data-track-module="sleep">
-          <input class="modules-checkbox" type="checkbox" id="moduleToggle_sleep" data-module-toggle="sleep">
-          <span class="modules-item-text">
-            <span class="modules-item-title">Spánok</span>
-            <span class="modules-item-sub">Dĺžka a kvalita spánku</span>
-          </span>
-        </label>
-        <label class="modules-item" data-track-module="kcal">
-          <input class="modules-checkbox" type="checkbox" id="moduleToggle_kcal" data-module-toggle="kcal">
-          <span class="modules-item-text">
-            <span class="modules-item-title">Kalórie</span>
-            <span class="modules-item-sub">Denný príjem energie (kcal)</span>
-          </span>
-        </label>
-        <label class="modules-item" data-track-module="protein_g">
-          <input class="modules-checkbox" type="checkbox" id="moduleToggle_protein_g" data-module-toggle="protein_g">
-          <span class="modules-item-text">
-            <span class="modules-item-title">Bielkoviny</span>
-            <span class="modules-item-sub">Denný príjem bielkovín (g)</span>
-          </span>
-        </label>
-        <label class="modules-item" data-track-module="resting_hr">
-          <input class="modules-checkbox" type="checkbox" id="moduleToggle_resting_hr" data-module-toggle="resting_hr">
-          <span class="modules-item-text">
-            <span class="modules-item-title">Pokojový tep</span>
-            <span class="modules-item-sub">Ranný tep (bpm)</span>
-          </span>
-        </label>
-        <label class="modules-item" data-track-module="navel_cm">
-          <input class="modules-checkbox" type="checkbox" id="moduleToggle_navel_cm" data-module-toggle="navel_cm">
-          <span class="modules-item-text">
-            <span class="modules-item-title">Obvod pupka</span>
-            <span class="modules-item-sub">Týždenné meranie (cm)</span>
-          </span>
-        </label>
-        <label class="modules-item" data-track-module="retention_flags">
-          <input class="modules-checkbox" type="checkbox" id="moduleToggle_retention_flags" data-module-toggle="retention_flags">
-          <span class="modules-item-text">
-            <span class="modules-item-title">Príznaky retencie</span>
-            <span class="modules-item-sub">Soľ/sacharidy a alkohol</span>
-          </span>
-        </label>
-        <label class="modules-item" data-track-module="training">
-          <input class="modules-checkbox" type="checkbox" id="moduleToggle_training" data-module-toggle="training">
-          <span class="modules-item-text">
-            <span class="modules-item-title">Aktivita a tréning</span>
-            <span class="modules-item-sub">Denná aktivita, Pohyb alebo Tréning</span>
-          </span>
-        </label>
-        <label class="modules-item" data-track-module="menstruation">
-          <input class="modules-checkbox" type="checkbox" id="moduleToggle_menstruation" data-module-toggle="menstruation">
-          <span class="modules-item-text">
-            <span class="modules-item-title">Cyklus</span>
-            <span class="modules-item-sub">Značka cyklu v karte retencie</span>
-          </span>
-        </label>
+      <div class="modules-list" id="modulesList" role="group" aria-label="Sledované hodnoty a ich poradie">
+        <div class="modules-item" data-track-module="steps">
+          <label class="modules-item-main">
+            <input class="modules-checkbox" type="checkbox" id="moduleToggle_steps" data-module-toggle="steps">
+            <span class="modules-item-text">
+              <span class="modules-item-title">Kroky</span>
+              <span class="modules-item-sub">Denný cieľ a 7-dňový graf</span>
+            </span>
+          </label>
+          <div class="modules-order-controls">
+            <button class="modules-order-btn" type="button" data-module-move="steps" data-move-dir="-1" aria-label="Posunúť Kroky vyššie">↑</button>
+            <button class="modules-order-btn" type="button" data-module-move="steps" data-move-dir="1" aria-label="Posunúť Kroky nižšie">↓</button>
+          </div>
+        </div>
+        <div class="modules-item" data-track-module="weight">
+          <label class="modules-item-main">
+            <input class="modules-checkbox" type="checkbox" id="moduleToggle_weight" data-module-toggle="weight">
+            <span class="modules-item-text">
+              <span class="modules-item-title">Hmotnosť</span>
+              <span class="modules-item-sub">Ranná telesná váha (kg)</span>
+            </span>
+          </label>
+          <div class="modules-order-controls">
+            <button class="modules-order-btn" type="button" data-module-move="weight" data-move-dir="-1" aria-label="Posunúť Hmotnosť vyššie">↑</button>
+            <button class="modules-order-btn" type="button" data-module-move="weight" data-move-dir="1" aria-label="Posunúť Hmotnosť nižšie">↓</button>
+          </div>
+        </div>
+        <div class="modules-item" data-track-module="kcal">
+          <label class="modules-item-main">
+            <input class="modules-checkbox" type="checkbox" id="moduleToggle_kcal" data-module-toggle="kcal">
+            <span class="modules-item-text">
+              <span class="modules-item-title">Kalórie</span>
+              <span class="modules-item-sub">Denný príjem energie (kcal)</span>
+            </span>
+          </label>
+          <div class="modules-order-controls">
+            <button class="modules-order-btn" type="button" data-module-move="kcal" data-move-dir="-1" aria-label="Posunúť Kalórie vyššie">↑</button>
+            <button class="modules-order-btn" type="button" data-module-move="kcal" data-move-dir="1" aria-label="Posunúť Kalórie nižšie">↓</button>
+          </div>
+        </div>
+        <div class="modules-item" data-track-module="sleep">
+          <label class="modules-item-main">
+            <input class="modules-checkbox" type="checkbox" id="moduleToggle_sleep" data-module-toggle="sleep">
+            <span class="modules-item-text">
+              <span class="modules-item-title">Spánok</span>
+              <span class="modules-item-sub">Dĺžka a kvalita spánku</span>
+            </span>
+          </label>
+          <div class="modules-order-controls">
+            <button class="modules-order-btn" type="button" data-module-move="sleep" data-move-dir="-1" aria-label="Posunúť Spánok vyššie">↑</button>
+            <button class="modules-order-btn" type="button" data-module-move="sleep" data-move-dir="1" aria-label="Posunúť Spánok nižšie">↓</button>
+          </div>
+        </div>
+        <div class="modules-item" data-track-module="protein_g">
+          <label class="modules-item-main">
+            <input class="modules-checkbox" type="checkbox" id="moduleToggle_protein_g" data-module-toggle="protein_g">
+            <span class="modules-item-text">
+              <span class="modules-item-title">Bielkoviny</span>
+              <span class="modules-item-sub" id="moduleSub_protein_g">Denný príjem bielkovín (g)</span>
+            </span>
+          </label>
+          <div class="modules-order-controls">
+            <button class="modules-order-btn" type="button" data-module-move="protein_g" data-move-dir="-1" aria-label="Posunúť Bielkoviny vyššie">↑</button>
+            <button class="modules-order-btn" type="button" data-module-move="protein_g" data-move-dir="1" aria-label="Posunúť Bielkoviny nižšie">↓</button>
+          </div>
+        </div>
+        <div class="modules-item" data-track-module="resting_hr">
+          <label class="modules-item-main">
+            <input class="modules-checkbox" type="checkbox" id="moduleToggle_resting_hr" data-module-toggle="resting_hr">
+            <span class="modules-item-text">
+              <span class="modules-item-title">Pokojový tep</span>
+              <span class="modules-item-sub">Ranný tep (bpm)</span>
+            </span>
+          </label>
+          <div class="modules-order-controls">
+            <button class="modules-order-btn" type="button" data-module-move="resting_hr" data-move-dir="-1" aria-label="Posunúť Pokojový tep vyššie">↑</button>
+            <button class="modules-order-btn" type="button" data-module-move="resting_hr" data-move-dir="1" aria-label="Posunúť Pokojový tep nižšie">↓</button>
+          </div>
+        </div>
+        <div class="modules-item" data-track-module="navel_cm">
+          <label class="modules-item-main">
+            <input class="modules-checkbox" type="checkbox" id="moduleToggle_navel_cm" data-module-toggle="navel_cm">
+            <span class="modules-item-text">
+              <span class="modules-item-title">Obvod pupka</span>
+              <span class="modules-item-sub">Týždenné meranie (cm)</span>
+            </span>
+          </label>
+          <div class="modules-order-controls">
+            <button class="modules-order-btn" type="button" data-module-move="navel_cm" data-move-dir="-1" aria-label="Posunúť Obvod pupka vyššie">↑</button>
+            <button class="modules-order-btn" type="button" data-module-move="navel_cm" data-move-dir="1" aria-label="Posunúť Obvod pupka nižšie">↓</button>
+          </div>
+        </div>
+        <div class="modules-item" data-track-module="retention_flags">
+          <label class="modules-item-main">
+            <input class="modules-checkbox" type="checkbox" id="moduleToggle_retention_flags" data-module-toggle="retention_flags">
+            <span class="modules-item-text">
+              <span class="modules-item-title">Príznaky retencie</span>
+              <span class="modules-item-sub">Soľ/sacharidy a alkohol</span>
+            </span>
+          </label>
+          <div class="modules-order-controls">
+            <button class="modules-order-btn" type="button" data-module-move="retention_flags" data-move-dir="-1" aria-label="Posunúť Príznaky retencie vyššie">↑</button>
+            <button class="modules-order-btn" type="button" data-module-move="retention_flags" data-move-dir="1" aria-label="Posunúť Príznaky retencie nižšie">↓</button>
+          </div>
+        </div>
+        <div class="modules-item" data-track-module="training">
+          <label class="modules-item-main">
+            <input class="modules-checkbox" type="checkbox" id="moduleToggle_training" data-module-toggle="training">
+            <span class="modules-item-text">
+              <span class="modules-item-title">Aktivita a tréning</span>
+              <span class="modules-item-sub">Denná aktivita, Pohyb alebo Tréning</span>
+            </span>
+          </label>
+          <div class="modules-order-controls">
+            <button class="modules-order-btn" type="button" data-module-move="training" data-move-dir="-1" aria-label="Posunúť Aktivitu vyššie">↑</button>
+            <button class="modules-order-btn" type="button" data-module-move="training" data-move-dir="1" aria-label="Posunúť Aktivitu nižšie">↓</button>
+          </div>
+        </div>
+        <div class="modules-item" data-track-module="menstruation">
+          <label class="modules-item-main">
+            <input class="modules-checkbox" type="checkbox" id="moduleToggle_menstruation" data-module-toggle="menstruation">
+            <span class="modules-item-text">
+              <span class="modules-item-title">Cyklus</span>
+              <span class="modules-item-sub">Značka cyklu v karte retencie</span>
+            </span>
+          </label>
+          <div class="modules-order-controls">
+            <button class="modules-order-btn" type="button" data-module-move="menstruation" data-move-dir="-1" aria-label="Posunúť Cyklus vyššie">↑</button>
+            <button class="modules-order-btn" type="button" data-module-move="menstruation" data-move-dir="1" aria-label="Posunúť Cyklus nižšie">↓</button>
+          </div>
+        </div>
       </div>
 
       <div class="modules-structure-wrap">

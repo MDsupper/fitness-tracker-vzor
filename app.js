@@ -27,6 +27,19 @@ const DEFAULT_ENABLED_MODULES = [
 
 const MIN_ENABLED_MODULES = ['steps', 'weight'];
 
+const DEFAULT_MODULE_ORDER = [
+  'steps',
+  'weight',
+  'kcal',
+  'sleep',
+  'protein_g',
+  'resting_hr',
+  'navel_cm',
+  'retention_flags',
+  'training',
+  'menstruation'
+];
+
 const DEFAULT_WORKOUT_LABELS = ['Full Body A', 'Full Body B', 'Full Body C'];
 
 const ALLOWED_ACTIVITY_PROFILES = ['steps_only', 'home_light', 'other_sport', 'gym'];
@@ -105,6 +118,7 @@ const state = {
   userEnabledModules: null,
   hasUserModuleOverride: false,
   enabledModules: DEFAULT_ENABLED_MODULES.slice(),
+  moduleOrder: DEFAULT_MODULE_ORDER.slice(),
   todayKey: null,
   yesterdayKey: null,
   recentKeys: [],
@@ -275,11 +289,13 @@ const el = {
   flagBtns: Array.from(document.querySelectorAll('#retentionRow .flag-chip[data-flag]')),
 
   dayDateLabel: document.getElementById('dayDateLabel'),
+  activityCard: document.getElementById('activityCard'),
   activityBtns: Array.from(document.querySelectorAll('#activityRow .seg-btn')),
   workoutRow: document.getElementById('workoutRow'),
 
   panelTraining: document.getElementById('panelTraining'),
 
+  dayModulesBar: document.getElementById('dayModulesBar'),
   dayModulesBtn: document.getElementById('dayModulesBtn'),
   dayModulesMeta: document.getElementById('dayModulesMeta'),
 
@@ -324,9 +340,11 @@ const el = {
   modulesPresetStandardBtn: document.getElementById('modulesPresetStandardBtn'),
   modulesPresetAllBtn: document.getElementById('modulesPresetAllBtn'),
   modulesList: document.getElementById('modulesList'),
+  moduleSubProtein: document.getElementById('moduleSub_protein_g'),
   mealStructureBtns: Array.from(document.querySelectorAll('[data-meal-structure]')),
   modulesResetBtn: document.getElementById('modulesResetBtn'),
   moduleToggleInputs: Array.from(document.querySelectorAll('[data-module-toggle]')),
+  moduleMoveBtns: Array.from(document.querySelectorAll('[data-module-move]')),
 
   modalBackdrop: document.getElementById('modalBackdrop'),
   modalTitle: document.getElementById('modalTitle'),
@@ -425,6 +443,60 @@ function areModuleSetsEqual(a, b) {
 
 function getAllModuleIds() {
   return Object.keys(MODULE_REGISTRY);
+}
+
+function normalizeModuleOrder(raw) {
+  const out = [];
+  if (Array.isArray(raw)) {
+    for (let i = 0; i < raw.length; i++) {
+      const id = typeof raw[i] === 'string' ? raw[i].trim() : '';
+      if (id && Object.prototype.hasOwnProperty.call(MODULE_REGISTRY, id) && out.indexOf(id) === -1) {
+        out.push(id);
+      }
+    }
+  }
+  for (let i = 0; i < DEFAULT_MODULE_ORDER.length; i++) {
+    const id = DEFAULT_MODULE_ORDER[i];
+    if (out.indexOf(id) === -1) {
+      out.push(id);
+    }
+  }
+  return out;
+}
+
+function areModuleOrdersEqual(a, b) {
+  const listA = normalizeModuleOrder(a);
+  const listB = normalizeModuleOrder(b);
+  if (listA.length !== listB.length) return false;
+  for (let i = 0; i < listA.length; i++) {
+    if (listA[i] !== listB[i]) return false;
+  }
+  return true;
+}
+
+function isBatchExactMealStructure() {
+  return normalizeMealStructure(state.mealStructure) === 'batch_exact';
+}
+
+function isStandaloneProteinHidden() {
+  return isBatchExactMealStructure();
+}
+
+function buildUnifiedMacroDayPatch(rawPatch, currentDay) {
+  const patch = Object.assign({}, rawPatch);
+  const touchesMacro =
+    Object.prototype.hasOwnProperty.call(patch, 'kcal') ||
+    Object.prototype.hasOwnProperty.call(patch, 'carbsG') ||
+    Object.prototype.hasOwnProperty.call(patch, 'fatG') ||
+    Object.prototype.hasOwnProperty.call(patch, 'mealCodes');
+  const hasExplicitProtein = Object.prototype.hasOwnProperty.call(patch, 'proteinG');
+  if (touchesMacro && !hasExplicitProtein && currentDay) {
+    const existingProtein = toFiniteOrNull(currentDay.proteinG);
+    if (existingProtein !== null) {
+      patch.proteinG = Math.round(existingProtein);
+    }
+  }
+  return patch;
 }
 
 function normalizeWorkoutLabels(raw) {
@@ -1033,6 +1105,7 @@ function saveSnapshot() {
       serverEnabledModules: state.serverEnabledModules,
       userEnabledModules: state.hasUserModuleOverride ? state.userEnabledModules : null,
       hasUserModuleOverride: Boolean(state.hasUserModuleOverride),
+      moduleOrder: normalizeModuleOrder(state.moduleOrder),
       hasData: Boolean(state.hasSnapshot),
       todayKey: state.todayKey || getLocalTodayKey(),
       yesterdayKey: state.yesterdayKey,
@@ -1262,6 +1335,97 @@ function renderDaySaveStatus() {
   el.daySaveStatus.hidden = true;
 }
 
+function syncChildOrder(container, desiredNodes, beforeNode) {
+  if (!container || !Array.isArray(desiredNodes) || desiredNodes.length === 0) return;
+  const filtered = desiredNodes.filter(Boolean);
+  if (filtered.length === 0) return;
+  if (beforeNode) {
+    let cursor = beforeNode.previousElementSibling;
+    let alreadyOrdered = true;
+    for (let i = filtered.length - 1; i >= 0; i--) {
+      if (cursor !== filtered[i]) {
+        alreadyOrdered = false;
+        break;
+      }
+      cursor = cursor ? cursor.previousElementSibling : null;
+    }
+    if (!alreadyOrdered) {
+      filtered.forEach(node => container.insertBefore(node, beforeNode));
+    }
+    return;
+  }
+  const currentChildren = Array.from(container.children);
+  const same = currentChildren.length === filtered.length && filtered.every((node, idx) => currentChildren[idx] === node);
+  if (!same) {
+    filtered.forEach(node => container.appendChild(node));
+  }
+}
+
+function applyModuleOrderToDom() {
+  const order = normalizeModuleOrder(state.moduleOrder);
+  state.moduleOrder = order;
+
+  if (el.daySimpleGrid) {
+    const simpleNodes = [];
+    order.forEach(modId => {
+      if (modId === 'sleep') {
+        simpleNodes.push(el.simpleSleepCard, el.simpleQualityCard);
+      } else if (modId === 'weight') {
+        simpleNodes.push(el.simpleWeightCard);
+      } else if (modId === 'kcal') {
+        simpleNodes.push(el.simpleKcalCard);
+      } else if (modId === 'protein_g') {
+        simpleNodes.push(el.simpleProteinCard);
+      } else if (modId === 'resting_hr') {
+        simpleNodes.push(el.simpleHrCard);
+      } else if (modId === 'navel_cm') {
+        simpleNodes.push(el.simpleNavelCard);
+      }
+    });
+    syncChildOrder(el.daySimpleGrid, simpleNodes, null);
+  }
+
+  if (el.dayDetailedView) {
+    const detailedNodes = [];
+    order.forEach(modId => {
+      const matches = Array.from(el.dayDetailedView.querySelectorAll(':scope > [data-module="' + modId + '"]'));
+      matches.forEach(node => detailedNodes.push(node));
+    });
+    syncChildOrder(el.dayDetailedView, detailedNodes, null);
+  }
+
+  if (el.retentionRow) {
+    const flagNodes = [];
+    order.forEach(modId => {
+      if (modId === 'retention_flags') {
+        el.flagBtns.filter(btn => btn.getAttribute('data-module') === 'retention_flags').forEach(btn => flagNodes.push(btn));
+      } else if (modId === 'menstruation') {
+        el.flagBtns.filter(btn => btn.getAttribute('data-module') === 'menstruation').forEach(btn => flagNodes.push(btn));
+      }
+    });
+    syncChildOrder(el.retentionRow, flagNodes, null);
+  }
+
+  if (el.panelDay && el.dayModulesBar) {
+    const bottomCards = [];
+    let retentionPlaced = false;
+    order.forEach(modId => {
+      if ((modId === 'retention_flags' || modId === 'menstruation') && !retentionPlaced && el.retentionCard) {
+        bottomCards.push(el.retentionCard);
+        retentionPlaced = true;
+      } else if (modId === 'training' && el.activityCard) {
+        bottomCards.push(el.activityCard);
+      }
+    });
+    syncChildOrder(el.panelDay, bottomCards, el.dayModulesBar);
+  }
+
+  if (el.modulesList) {
+    const itemNodes = order.map(modId => el.modulesList.querySelector('[data-track-module="' + modId + '"]')).filter(Boolean);
+    syncChildOrder(el.modulesList, itemNodes, null);
+  }
+}
+
 function applyModuleVisibility() {
   document.querySelectorAll('[data-module]').forEach(node => {
     const mod = node.getAttribute('data-module');
@@ -1281,14 +1445,28 @@ function applyModuleVisibility() {
     el.dayKindCard.hidden = normalizeDietMode(state.dietMode) !== '5_2_maintenance';
   }
   const ms = normalizeMealStructure(state.mealStructure);
+  const isBatchExact = ms === 'batch_exact';
   if (el.mealAnchorsCard) {
     el.mealAnchorsCard.hidden = ms !== 'hybrid_anchors';
   }
   if (el.batchExactCard) {
-    el.batchExactCard.hidden = ms !== 'batch_exact';
+    el.batchExactCard.hidden = !isBatchExact;
   }
   if (el.optionalMacrosCard) {
-    el.optionalMacrosCard.hidden = ms === 'batch_exact' || !isModuleEnabled('protein_g');
+    el.optionalMacrosCard.hidden = isBatchExact || !isModuleEnabled('protein_g');
+  }
+
+  // Deduplikácia protein_g vs batch_exact blok makier (B)
+  if (isStandaloneProteinHidden()) {
+    if (el.simpleProteinCard) el.simpleProteinCard.hidden = true;
+    if (el.dayDetailedView) {
+      el.dayDetailedView.querySelectorAll('[data-module="protein_g"]').forEach(node => {
+        node.hidden = true;
+      });
+    }
+    if (state.editorField === 'proteinG') {
+      closeSimpleEditor(false);
+    }
   }
 
   if (el.retentionCard) {
@@ -1296,22 +1474,29 @@ function applyModuleVisibility() {
     el.retentionCard.hidden = !anyFlagVisible;
   }
 
+  applyModuleOrderToDom();
+
   if (el.retentionRow) {
     const visibleFlags = el.flagBtns.filter(btn => !btn.hidden).length;
     el.retentionRow.classList.toggle('is-cols-2', visibleFlags === 2);
     el.retentionRow.classList.toggle('is-cols-1', visibleFlags === 1);
   }
 
-  const visibleSimpleCards = el.simpleCards.filter(card => !card.hidden);
-  visibleSimpleCards.forEach((card, idx) => {
-    card.classList.toggle('is-wide', visibleSimpleCards.length % 2 === 1 && idx === visibleSimpleCards.length - 1);
+  const orderedVisibleSimpleCards = Array.from(el.daySimpleGrid ? el.daySimpleGrid.children : el.simpleCards).filter(card => !card.hidden);
+  orderedVisibleSimpleCards.forEach((card, idx) => {
+    card.classList.toggle('is-wide', orderedVisibleSimpleCards.length % 2 === 1 && idx === orderedVisibleSimpleCards.length - 1);
   });
 
   if (el.dayModulesMeta) {
     const enabledCount = sanitizeEnabledModulesStrict(state.enabledModules).length;
     const totalCount = getAllModuleIds().length;
-    el.dayModulesMeta.textContent = enabledCount + '/' + totalCount + (state.hasUserModuleOverride ? ' · vlastné' : '');
-    el.dayModulesMeta.classList.toggle('is-override', Boolean(state.hasUserModuleOverride));
+    const hasCustom = Boolean(
+      state.hasUserModuleOverride ||
+      state.hasUserMealStructureOverride ||
+      !areModuleOrdersEqual(state.moduleOrder, DEFAULT_MODULE_ORDER)
+    );
+    el.dayModulesMeta.textContent = enabledCount + '/' + totalCount + (hasCustom ? ' · vlastné' : '');
+    el.dayModulesMeta.classList.toggle('is-override', hasCustom);
   }
 }
 
@@ -2118,10 +2303,11 @@ function triggerWeightCelebration(diffKg, fullBurst) {
   });
 }
 
-function applyDayPatch(patch, toastLabel, flashLabel) {
+function applyDayPatch(rawPatch, toastLabel, flashLabel) {
   if (!state.hasSnapshot || !state.activeKey) return;
   const targetKey = state.activeKey;
   const current = getEffectiveDay(targetKey);
+  const patch = buildUnifiedMacroDayPatch(rawPatch, current);
   const prevFields = {};
   const keys = Object.keys(patch);
   let changed = false;
@@ -3222,6 +3408,24 @@ function setUserMealStructure(nextStructure, toastMsg) {
   return true;
 }
 
+function moveModuleOrder(modId, delta) {
+  const order = normalizeModuleOrder(state.moduleOrder);
+  const idx = order.indexOf(modId);
+  const step = delta < 0 ? -1 : 1;
+  const targetIdx = idx + step;
+  if (idx === -1 || targetIdx < 0 || targetIdx >= order.length) return false;
+  const tmp = order[idx];
+  order[idx] = order[targetIdx];
+  order[targetIdx] = tmp;
+  state.moduleOrder = order;
+  saveSnapshot();
+  render();
+  if (el.modulesModalBackdrop && !el.modulesModalBackdrop.hidden) {
+    renderModulesModal();
+  }
+  return true;
+}
+
 function resetModulesToServer() {
   const prevTrainingEnabled = isModuleEnabled('training');
   const serverList = normalizeEnabledModules(state.serverEnabledModules);
@@ -3232,6 +3436,7 @@ function resetModulesToServer() {
   state.hasUserMealStructureOverride = false;
   state.userMealStructure = null;
   state.mealStructure = normalizeMealStructure(state.serverMealStructure);
+  state.moduleOrder = DEFAULT_MODULE_ORDER.slice();
   saveSnapshot();
   render();
   const nextTrainingEnabled = isModuleEnabled('training');
@@ -3251,8 +3456,10 @@ function resetModulesToServer() {
 function renderModulesModal() {
   if (!el.modulesModalBackdrop) return;
   const current = sanitizeEnabledModulesStrict(state.enabledModules);
+  const order = normalizeModuleOrder(state.moduleOrder);
   const allIds = getAllModuleIds();
-  const anyOverride = Boolean(state.hasUserModuleOverride || state.hasUserMealStructureOverride);
+  const hasOrderOverride = !areModuleOrdersEqual(order, DEFAULT_MODULE_ORDER);
+  const anyOverride = Boolean(state.hasUserModuleOverride || state.hasUserMealStructureOverride || hasOrderOverride);
 
   if (el.modulesStatusNote) {
     if (anyOverride) {
@@ -3283,9 +3490,17 @@ function renderModulesModal() {
     });
   }
 
+  if (el.moduleSubProtein) {
+    el.moduleSubProtein.textContent = isBatchExactMealStructure()
+      ? 'V režime Presne sa zapisuje ako B v karte makier'
+      : 'Denný príjem bielkovín (g)';
+  }
+
   if (el.modulesResetBtn) {
     el.modulesResetBtn.disabled = !anyOverride;
   }
+
+  applyModuleOrderToDom();
 
   el.moduleToggleInputs.forEach(input => {
     const modId = input.getAttribute('data-module-toggle');
@@ -3296,6 +3511,15 @@ function renderModulesModal() {
       item.classList.toggle('is-enabled', checked);
     }
   });
+
+  if (el.moduleMoveBtns) {
+    el.moduleMoveBtns.forEach(btn => {
+      const modId = btn.getAttribute('data-module-move');
+      const dir = parseInt(btn.getAttribute('data-move-dir'), 10);
+      const idx = order.indexOf(modId);
+      btn.disabled = (dir < 0 && idx <= 0) || (dir > 0 && idx >= order.length - 1);
+    });
+  }
 }
 
 function openModulesModal() {
@@ -3778,6 +4002,18 @@ el.moduleToggleInputs.forEach(input => {
     setUserEnabledModules(current, null);
   });
 });
+
+if (el.moduleMoveBtns) {
+  el.moduleMoveBtns.forEach(btn => {
+    btn.addEventListener('click', () => {
+      const modId = btn.getAttribute('data-module-move');
+      const dir = parseInt(btn.getAttribute('data-move-dir'), 10);
+      if (!modId || !dir) return;
+      vibrate(6);
+      moveModuleOrder(modId, dir);
+    });
+  });
+}
 
 el.setupClearBtn.addEventListener('click', () => {
   clearConfig();
@@ -4352,9 +4588,12 @@ window.KrokyApp = {
   hasUserModuleOverride: () => Boolean(state.hasUserModuleOverride),
   setUserEnabledModules,
   setUserMealStructure,
+  moveModuleOrder,
+  getModuleOrder: () => normalizeModuleOrder(state.moduleOrder),
   resetModulesToServer,
   serializeMealSlots,
   parseMealCodesToSlots,
+  buildUnifiedMacroDayPatch,
   getWorkoutLabels,
   estimateRestaurantLunchRange,
   apiCall,
@@ -4417,6 +4656,7 @@ if (cached) {
     state.userEnabledModules = null;
     state.enabledModules = cachedServerModules.slice();
   }
+  state.moduleOrder = normalizeModuleOrder(cached.moduleOrder);
   const cachedGoals = cached.goals && typeof cached.goals === 'object' ? cached.goals : {};
   state.goal = toFiniteOrNull(cachedGoals.steps) || toFiniteOrNull(cached.goal) || 10000;
   state.maxSteps = toFiniteOrNull(cached.maxSteps) || 100000;
