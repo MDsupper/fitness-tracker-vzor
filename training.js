@@ -4,6 +4,8 @@
   const STORAGE_TRAINING_KEY = 'steps_pwa_training_v1';
   const DEFAULT_WORKOUT_LABELS = ['Full Body A', 'Full Body B', 'Full Body C'];
   const SET_TYPES = ['working', 'warmup', 'backoff', 'drop'];
+  const WEIGHT_STEPS = [2.5, 1, 5, 0.5];
+  const RING_CIRCUMFERENCE = 69.115;
   const SET_TYPE_META = {
     working: { short: 'W', label: 'Pracovná séria', cls: 'is-working' },
     warmup: { short: 'R', label: 'Rozcvička', cls: 'is-warmup' },
@@ -19,8 +21,15 @@
   let statusText = '';
   let showRetry = false;
   let customRowOpen = false;
+  let toolsOpen = false;
+  let currentExIdx = 0;
   let expandedSetKeys = {};
+  let expandedSettingKeys = {};
+  let expandedNoteKeys = {};
   let saveTimer = null;
+  let audioCtx = null;
+  let wakeLockSentinel = null;
+  let wakeLockRequesting = false;
 
   let store = loadStore();
 
@@ -33,15 +42,66 @@
   const timer = {
     active: false,
     paused: false,
+    doneFlash: false,
+    warningPlayed: false,
     endsAt: 0,
     remainingMs: 0,
     totalSec: 90,
     label: '',
-    intervalId: null
+    intervalId: null,
+    doneTimeoutId: null
   };
 
   function getApp() {
     return window.KrokyApp || null;
+  }
+
+  function defaultPrefs() {
+    return {
+      stepViewMode: 'step',
+      roundingMode: 'exact',
+      weightStepIdx: 0,
+      soundOn: true,
+      vibrateOn: true,
+      timerVolume: 85,
+      aodMode: 'auto'
+    };
+  }
+
+  function sanitizePrefs(raw) {
+    const base = defaultPrefs();
+    if (!raw || typeof raw !== 'object') return base;
+    base.stepViewMode = raw.stepViewMode === 'all' ? 'all' : 'step';
+    base.roundingMode = raw.roundingMode === 'plates' ? 'plates' : 'exact';
+    const stepIdx = parseIntValue(raw.weightStepIdx);
+    base.weightStepIdx = (stepIdx !== null && stepIdx >= 0 && stepIdx < WEIGHT_STEPS.length) ? stepIdx : 0;
+    base.soundOn = raw.soundOn !== false;
+    base.vibrateOn = raw.vibrateOn !== false;
+    const vol = parseIntValue(raw.timerVolume);
+    base.timerVolume = vol !== null ? Math.max(0, Math.min(100, vol)) : 85;
+    base.aodMode = (raw.aodMode === 'on' || raw.aodMode === 'off' || raw.aodMode === 'auto') ? raw.aodMode : 'auto';
+    return base;
+  }
+
+  function getPrefs() {
+    if (!store.prefs || typeof store.prefs !== 'object') {
+      store.prefs = defaultPrefs();
+    }
+    return store.prefs;
+  }
+
+  function getWeightStep() {
+    const prefs = getPrefs();
+    const idx = Math.max(0, Math.min(WEIGHT_STEPS.length - 1, prefs.weightStepIdx || 0));
+    return WEIGHT_STEPS[idx];
+  }
+
+  function vibrateIfAllowed(pattern) {
+    if (!getPrefs().vibrateOn) return;
+    const app = getApp();
+    if (app && typeof app.vibrate === 'function') {
+      app.vibrate(pattern);
+    }
   }
 
   function getActivityProfile() {
@@ -215,7 +275,8 @@
       program: {},
       lastByWorkout: {},
       recentSessions: [],
-      drafts: {}
+      drafts: {},
+      prefs: defaultPrefs()
     };
   }
 
@@ -252,7 +313,8 @@
         program: parsed.program && typeof parsed.program === 'object' ? parsed.program : {},
         lastByWorkout: parsed.lastByWorkout && typeof parsed.lastByWorkout === 'object' ? parsed.lastByWorkout : {},
         recentSessions: Array.isArray(parsed.recentSessions) ? parsed.recentSessions : [],
-        drafts: parsed.drafts && typeof parsed.drafts === 'object' ? parsed.drafts : {}
+        drafts: parsed.drafts && typeof parsed.drafts === 'object' ? parsed.drafts : {},
+        prefs: sanitizePrefs(parsed.prefs)
       };
     } catch (_) {
       return defaultStore();
@@ -293,6 +355,14 @@
 
   function round1(n) {
     return Math.round(n * 10) / 10;
+  }
+
+  function roundWarmupWeight(rawWeight) {
+    if (!isFinite(rawWeight) || rawWeight <= 0) return 0;
+    if (getPrefs().roundingMode === 'plates') {
+      return round1(Math.round(rawWeight / 2.5) * 2.5);
+    }
+    return round1(rawWeight);
   }
 
   function formatLoad(n) {
@@ -340,58 +410,253 @@
     return out.length > 0 ? out : DEFAULT_WORKOUT_LABELS.slice();
   }
 
-  function getLastSetsForExercise(workoutLabel, exerciseName) {
-    if (!workoutLabel || !exerciseName) return { date: null, sets: [] };
-    const entry = store.lastByWorkout && store.lastByWorkout[workoutLabel];
-    if (!entry) return { date: null, sets: [] };
+  // Podporuje Array formát z Code.gs groupSetsIntoSessions, objektový slovník aj ploché pole sets.
+  function extractWorkingSetsFromSession(entry, targetLower) {
+    if (!entry || !targetLower) return { date: null, sets: [] };
 
-    const target = exerciseName.trim().toLowerCase();
     let date = null;
     let rawSets = [];
 
     if (Array.isArray(entry)) {
       rawSets = entry;
     } else if (typeof entry === 'object') {
-      date = entry.date || entry.dateKey || null;
-      if (Array.isArray(entry.sets)) {
-        rawSets = entry.sets;
+      date = entry.dateKey || entry.date || null;
+      if (Array.isArray(entry.exercises)) {
+        entry.exercises.forEach(item => {
+          if (!item || typeof item !== 'object') return;
+          const itemName = typeof item.exerciseName === 'string' ? item.exerciseName.trim().toLowerCase() : '';
+          if (itemName === targetLower && Array.isArray(item.sets)) {
+            rawSets = rawSets.concat(item.sets);
+          }
+        });
       } else if (entry.exercises && typeof entry.exercises === 'object') {
         Object.keys(entry.exercises).forEach(k => {
-          if (k.trim().toLowerCase() === target && Array.isArray(entry.exercises[k])) {
+          if (k.trim().toLowerCase() === targetLower && Array.isArray(entry.exercises[k])) {
             rawSets = rawSets.concat(entry.exercises[k]);
           }
         });
+      }
+      if (rawSets.length === 0 && Array.isArray(entry.sets)) {
+        rawSets = entry.sets;
       }
     }
 
     const workingSets = rawSets.filter(s => {
       if (!s || typeof s !== 'object') return false;
       const name = typeof s.exerciseName === 'string' ? s.exerciseName.trim().toLowerCase() : '';
+      if (name && name !== targetLower) return false;
       const setType = typeof s.setType === 'string' ? s.setType.trim().toLowerCase() : 'working';
-      if (name && name !== target) return false;
       return setType === 'working';
     });
 
     return { date: date, sets: workingSets };
   }
 
-  function formatLastHint(lastInfo) {
-    if (!lastInfo || !lastInfo.sets || lastInfo.sets.length === 0) return '';
-    const app = getApp();
-    const parts = lastInfo.sets.slice(0, 4).map(s => {
+  function getLastSetsForExercise(workoutLabel, exerciseName) {
+    if (!workoutLabel || !exerciseName) return { date: null, sets: [] };
+    const entry = store.lastByWorkout && store.lastByWorkout[workoutLabel];
+    if (!entry) return { date: null, sets: [] };
+    const target = exerciseName.trim().toLowerCase();
+    return extractWorkingSetsFromSession(entry, target);
+  }
+
+  function computeExerciseHistory(workoutLabel, exerciseName) {
+    const empty = { date: null, lastSets: [], lastWeight: null, lastRepsText: '', prWeight: null, prReps: null };
+    if (!exerciseName || !exerciseName.trim()) return empty;
+    const target = exerciseName.trim().toLowerCase();
+
+    // Posledné working série (preferuj daný workoutLabel v lastByWorkout alebo recentSessions)
+    let bestLast = getLastSetsForExercise(workoutLabel, exerciseName);
+    const sessions = Array.isArray(store.recentSessions) ? store.recentSessions.slice() : [];
+    sessions.sort((a, b) => String((b && (b.dateKey || b.date)) || '').localeCompare(String((a && (a.dateKey || a.date)) || '')));
+
+    for (let i = 0; i < sessions.length; i++) {
+      const ses = sessions[i];
+      if (!ses || (workoutLabel && ses.workoutLabel !== workoutLabel)) continue;
+      const found = extractWorkingSetsFromSession(ses, target);
+      if (found.sets.length > 0) {
+        if (!bestLast.sets.length || (found.date && (!bestLast.date || found.date > bestLast.date))) {
+          bestLast = found;
+        }
+        break;
+      }
+    }
+
+    // Skutočné PR zo všetkých dostupných working sérií (lastByWorkout + recentSessions)
+    const allSources = [];
+    if (store.lastByWorkout && typeof store.lastByWorkout === 'object') {
+      Object.keys(store.lastByWorkout).forEach(k => {
+        if (store.lastByWorkout[k]) allSources.push(store.lastByWorkout[k]);
+      });
+    }
+    sessions.forEach(ses => {
+      if (ses) allSources.push(ses);
+    });
+
+    let prWeight = null;
+    let prReps = null;
+    allSources.forEach(src => {
+      const extracted = extractWorkingSetsFromSession(src, target);
+      extracted.sets.forEach(s => {
+        const load = parseDecimal(s.loadKg);
+        const reps = parseIntValue(s.reps) || 0;
+        if (load === null || load <= 0) return;
+        if (prWeight === null || load > prWeight || (load === prWeight && reps > (prReps || 0))) {
+          prWeight = round1(load);
+          prReps = reps;
+        }
+      });
+    });
+
+    // Spracovanie súhrnu posledného výkonu
+    let lastWeight = null;
+    let lastRepsText = '';
+    const lastSets = bestLast.sets || [];
+    if (lastSets.length > 0) {
+      const loads = lastSets.map(s => parseDecimal(s.loadKg));
+      const validLoads = loads.filter(v => v !== null && v > 0);
+      if (validLoads.length > 0) {
+        lastWeight = round1(validLoads[0]);
+      }
+      const allSameLoad = validLoads.length === lastSets.length && validLoads.every(v => Math.abs(v - validLoads[0]) < 0.01);
+      if (allSameLoad) {
+        const repsList = lastSets.map(s => parseIntValue(s.reps)).filter(v => v !== null);
+        lastRepsText = formatLoad(lastWeight) + ' kg' + (repsList.length > 0 ? ' (' + repsList.join(', ') + ')' : '');
+      } else {
+        const parts = lastSets.slice(0, 5).map(s => {
+          const l = parseDecimal(s.loadKg);
+          const r = parseIntValue(s.reps);
+          if (l !== null && r !== null) return formatLoad(l) + '×' + r;
+          if (l !== null) return formatLoad(l) + ' kg';
+          if (r !== null) return '×' + r;
+          return '';
+        }).filter(Boolean);
+        lastRepsText = parts.join(', ');
+      }
+    }
+
+    return {
+      date: bestLast.date,
+      lastSets: lastSets,
+      lastWeight: lastWeight,
+      lastRepsText: lastRepsText,
+      prWeight: prWeight,
+      prReps: prReps
+    };
+  }
+
+  function isSetBeatingPr(s, hist) {
+    if (!s || s.setType !== 'working' || !hist || hist.prWeight === null || hist.prWeight <= 0) return false;
+    const load = parseDecimal(s.loadKg);
+    const reps = parseIntValue(s.reps);
+    if (load === null || load <= 0 || reps === null || reps <= 0) return false;
+    if (load > hist.prWeight) return true;
+    if (Math.abs(load - hist.prWeight) < 0.001 && reps > (hist.prReps || 0)) return true;
+    return false;
+  }
+
+  function exerciseHasNewPr(ex, hist) {
+    if (!ex || !Array.isArray(ex.sets)) return false;
+    for (let i = 0; i < ex.sets.length; i++) {
+      if (isSetBeatingPr(ex.sets[i], hist)) return true;
+    }
+    return false;
+  }
+
+  function getWarmupSpec(ex) {
+    const rule = ex && typeof ex.warmupRule === 'string' ? ex.warmupRule.trim() : '';
+    if (!rule) return [];
+    if (/full|ramp|w1|tažk|těžk|otvár|otvar/i.test(rule)) {
+      return [
+        { code: 'W1', pct: 0.50, reps: 10, rest: 45 },
+        { code: 'W2', pct: 0.70, reps: 5, rest: 60 },
+        { code: 'W3', pct: 0.85, reps: 2, rest: 75 },
+        { code: 'W4', pct: 0.95, reps: 1, rest: 120 }
+      ];
+    }
+    if (/accl2|2×|2x/i.test(rule)) {
+      return [
+        { code: 'W1', pct: 0.50, reps: 8, rest: 45 },
+        { code: 'W2', pct: 0.70, reps: 4, rest: 60 }
+      ];
+    }
+    if (/accl|aklim|1×|1x/i.test(rule)) {
+      return [
+        { code: 'W1', pct: 0.50, reps: 5, rest: 45 }
+      ];
+    }
+    return [];
+  }
+
+  function parseTargetRepsUpper(raw) {
+    const s = String(raw || '').trim();
+    if (!s) return null;
+    const range = s.match(/(\d+)\s*[-–—]\s*(\d+)/);
+    if (range) {
+      const upper = parseInt(range[2], 10);
+      return isFinite(upper) && upper > 0 ? upper : null;
+    }
+    const single = s.match(/(\d+)/);
+    if (single) {
+      const val = parseInt(single[1], 10);
+      return isFinite(val) && val > 0 ? val : null;
+    }
+    return null;
+  }
+
+  function ensureExerciseEstWeight(ex, hist) {
+    if (!ex) return '';
+    if (!ex.warmupDone || typeof ex.warmupDone !== 'object') {
+      ex.warmupDone = {};
+    }
+    if (!ex.estWeightTouched && (ex.estWeight === undefined || ex.estWeight === null || ex.estWeight === '')) {
+      if (hist && hist.lastWeight !== null && hist.lastWeight > 0) {
+        ex.estWeight = formatLoad(hist.lastWeight);
+      } else if (ex.estWeight === undefined || ex.estWeight === null) {
+        ex.estWeight = '';
+      }
+    }
+    return ex.estWeight !== undefined && ex.estWeight !== null ? String(ex.estWeight) : '';
+  }
+
+  function isExerciseComplete(ex) {
+    if (!ex || !Array.isArray(ex.sets)) return false;
+    const needed = Math.max(1, parseIntValue(ex.targetSets) || 1);
+    let filled = 0;
+    ex.sets.forEach(s => {
+      if (!s || s.setType !== 'working') return;
       const load = parseDecimal(s.loadKg);
       const reps = parseIntValue(s.reps);
-      if (load !== null && reps !== null) {
-        return formatLoad(load) + '×' + reps;
+      if (s.done || (load !== null && reps !== null && reps > 0)) {
+        filled += 1;
       }
-      if (reps !== null) return '×' + reps;
-      return '';
-    }).filter(Boolean);
-    if (parts.length === 0) return '';
-    const dateTxt = lastInfo.date && app && /^\d{4}-\d{2}-\d{2}$/.test(lastInfo.date)
-      ? ' (' + app.formatShortDate(lastInfo.date) + ')'
-      : '';
-    return 'Posledne' + dateTxt + ': ' + parts.join(', ') + ' kg';
+    });
+    return filled >= needed;
+  }
+
+  function computeProgressStats(draft) {
+    const exercises = (draft && Array.isArray(draft.exercises)) ? draft.exercises : [];
+    if (exercises.length === 0) return { completedEx: 0, totalEx: 0, pct: 0 };
+    let completedEx = 0;
+    let doneUnits = 0;
+    let targetUnits = 0;
+    exercises.forEach(ex => {
+      const needed = Math.max(1, parseIntValue(ex.targetSets) || 1);
+      targetUnits += needed;
+      let filled = 0;
+      (ex.sets || []).forEach(s => {
+        if (!s || s.setType !== 'working') return;
+        const load = parseDecimal(s.loadKg);
+        const reps = parseIntValue(s.reps);
+        if (s.done || (load !== null && reps !== null && reps > 0)) {
+          filled += 1;
+        }
+      });
+      doneUnits += Math.min(needed, filled);
+      if (filled >= needed) completedEx += 1;
+    });
+    const pct = targetUnits > 0 ? Math.max(0, Math.min(100, Math.round((doneUnits / targetUnits) * 100))) : 0;
+    return { completedEx: completedEx, totalEx: exercises.length, pct: pct };
   }
 
   function buildExercisesFromProgram(workoutLabel) {
@@ -415,7 +680,7 @@
           done: false
         });
       }
-      return {
+      const exObj = {
         uid: genUid(),
         isCustom: false,
         exerciseOrder: parseIntValue(ex.exerciseOrder) || (idx + 1),
@@ -424,6 +689,9 @@
         equipment: ex.equipment || '',
         equipmentSetting: ex.equipmentSetting || '',
         warmupRule: ex.warmupRule || '',
+        estWeight: '',
+        estWeightTouched: false,
+        warmupDone: {},
         targetSets: targetSets,
         targetReps: ex.targetReps !== undefined && ex.targetReps !== null ? String(ex.targetReps) : '',
         targetRir: ex.targetRir !== undefined && ex.targetRir !== null ? ex.targetRir : null,
@@ -435,6 +703,9 @@
         note: ex.note || '',
         sets: sets
       };
+      const hist = computeExerciseHistory(workoutLabel, exObj.exerciseName);
+      ensureExerciseEstWeight(exObj, hist);
+      return exObj;
     });
   }
 
@@ -448,6 +719,9 @@
       equipment: '',
       equipmentSetting: '',
       warmupRule: '',
+      estWeight: '',
+      estWeightTouched: false,
+      warmupDone: {},
       targetSets: 3,
       targetReps: '',
       targetRir: null,
@@ -514,13 +788,15 @@
 
     if (changing || forceRebuild || draft.exercises.length === 0) {
       if (changing && hasEnteredData(draft)) {
-        // Zachovaj sessionId len pre tú istú jednotku
         draft.sessionId = genSessionId(dateKey);
       }
       draft.workoutLabel = clean;
       draft.exercises = buildExercisesFromProgram(clean);
       draft.updatedAt = Date.now();
       expandedSetKeys = {};
+      expandedSettingKeys = {};
+      expandedNoteKeys = {};
+      currentExIdx = 0;
       saveStore();
     }
     customRowOpen = false;
@@ -578,6 +854,7 @@
     } else {
       ui.summaryNote.textContent = 'Do objemu sa počítajú len pracovné série (W).';
     }
+    renderStepNav(draft);
   }
 
   function setStatus(kind, text, retry) {
@@ -599,6 +876,133 @@
     ui.retryBtn.hidden = !showRetry;
   }
 
+  function renderToolsPanel() {
+    if (!ui) return;
+    const prefs = getPrefs();
+    const isStep = prefs.stepViewMode === 'step';
+
+    ui.viewToggleBtn.textContent = isStep ? 'Po krokoch' : 'Všetko';
+    ui.viewToggleBtn.classList.toggle('active', isStep);
+    ui.viewToggleBtn.setAttribute('aria-pressed', isStep ? 'true' : 'false');
+
+    ui.toolsToggleBtn.classList.toggle('active', toolsOpen);
+    ui.toolsToggleBtn.setAttribute('aria-expanded', toolsOpen ? 'true' : 'false');
+    ui.toolsPanel.hidden = !toolsOpen;
+
+    ui.soundToggleBtn.classList.toggle('active', prefs.soundOn);
+    ui.soundToggleBtn.setAttribute('aria-pressed', prefs.soundOn ? 'true' : 'false');
+    ui.soundToggleBtn.textContent = prefs.soundOn ? 'Audio: Zap' : 'Audio: Vyp';
+
+    ui.vibrateToggleBtn.classList.toggle('active', prefs.vibrateOn);
+    ui.vibrateToggleBtn.setAttribute('aria-pressed', prefs.vibrateOn ? 'true' : 'false');
+    ui.vibrateToggleBtn.textContent = prefs.vibrateOn ? 'Vibr.: Zap' : 'Vibr.: Vyp';
+
+    if (document.activeElement !== ui.volumeInput) {
+      ui.volumeInput.value = String(prefs.timerVolume);
+    }
+    ui.volumeValue.textContent = prefs.timerVolume + ' %';
+
+    const aodMap = [
+      [ui.aodAutoBtn, 'auto'],
+      [ui.aodOnBtn, 'on'],
+      [ui.aodOffBtn, 'off']
+    ];
+    aodMap.forEach(pair => {
+      const active = prefs.aodMode === pair[1];
+      pair[0].classList.toggle('active', active);
+      pair[0].setAttribute('aria-pressed', active ? 'true' : 'false');
+    });
+
+    ui.roundExactBtn.classList.toggle('active', prefs.roundingMode === 'exact');
+    ui.roundExactBtn.setAttribute('aria-pressed', prefs.roundingMode === 'exact' ? 'true' : 'false');
+    ui.roundPlatesBtn.classList.toggle('active', prefs.roundingMode === 'plates');
+    ui.roundPlatesBtn.setAttribute('aria-pressed', prefs.roundingMode === 'plates' ? 'true' : 'false');
+
+    ui.weightStepBtn.textContent = 'Krok: ±' + formatLoad(getWeightStep()) + ' kg';
+  }
+
+  function renderStepNav(draft) {
+    if (!ui || !ui.stepNav || !ui.stepBar) return;
+    const exercises = (draft && Array.isArray(draft.exercises)) ? draft.exercises : [];
+    const total = exercises.length;
+
+    if (total === 0) {
+      ui.stepNav.hidden = true;
+      ui.stepBar.hidden = true;
+      return;
+    }
+
+    if (currentExIdx >= total) currentExIdx = total - 1;
+    if (currentExIdx < 0) currentExIdx = 0;
+
+    const prog = computeProgressStats(draft);
+    ui.stepNav.hidden = false;
+    ui.stepCounter.textContent = (currentExIdx + 1) + ' / ' + total;
+    ui.stepPctBadge.textContent = prog.pct + '%';
+    const offset = round1(RING_CIRCUMFERENCE * (1 - prog.pct / 100));
+    ui.ringArc.setAttribute('stroke-dashoffset', String(offset));
+
+    const prefs = getPrefs();
+    ui.stepPills.textContent = '';
+    exercises.forEach((ex, idx) => {
+      const pill = document.createElement('button');
+      pill.type = 'button';
+      const done = isExerciseComplete(ex);
+      const active = idx === currentExIdx;
+      pill.className = 'training-step-pill' + (done ? ' is-done' : '') + (active ? ' active' : '');
+      pill.setAttribute('role', 'tab');
+      pill.setAttribute('aria-selected', active ? 'true' : 'false');
+      pill.setAttribute('aria-label', 'Cvik ' + (idx + 1) + (ex.exerciseName ? ': ' + ex.exerciseName : '') + (done ? ' (hotovo)' : ''));
+      pill.textContent = done ? (idx + 1) + ' ✓' : String(idx + 1);
+      pill.addEventListener('click', () => {
+        vibrateIfAllowed(6);
+        currentExIdx = idx;
+        if (prefs.stepViewMode === 'step') {
+          renderExercises(draft);
+          renderStepNav(draft);
+        } else {
+          renderStepNav(draft);
+          const cardEl = ui.exercises.querySelector('[data-ex-idx="' + idx + '"]');
+          if (cardEl && typeof cardEl.scrollIntoView === 'function') {
+            cardEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+          }
+        }
+      });
+      ui.stepPills.appendChild(pill);
+      if (active && typeof pill.scrollIntoView === 'function') {
+        try {
+          pill.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
+        } catch (_) {}
+      }
+    });
+
+    ui.stepBar.hidden = prefs.stepViewMode !== 'step';
+    ui.stepPrevBtn.disabled = currentExIdx <= 0;
+    ui.stepNextBtn.disabled = currentExIdx >= total - 1;
+    renderStepTimerButton();
+  }
+
+  function renderStepTimerButton() {
+    if (!ui || !ui.stepTimerBtn) return;
+    ui.stepTimerBtn.classList.remove('is-active', 'is-warning', 'is-done');
+    if (timer.doneFlash) {
+      ui.stepTimerBtn.textContent = '⏱ Hotovo!';
+      ui.stepTimerBtn.classList.add('is-done');
+      return;
+    }
+    if (timer.active) {
+      const ms = timer.paused ? timer.remainingMs : Math.max(0, timer.endsAt - Date.now());
+      ui.stepTimerBtn.textContent = '⏱ ' + formatTimer(ms);
+      if (!timer.paused && ms <= 10000 && ms > 0) {
+        ui.stepTimerBtn.classList.add('is-warning');
+      } else {
+        ui.stepTimerBtn.classList.add('is-active');
+      }
+      return;
+    }
+    ui.stepTimerBtn.textContent = '⏱ Pauza';
+  }
+
   function renderWorkoutChips(draft) {
     const labels = getWorkoutChipLabels();
     ui.workoutChips.textContent = '';
@@ -611,8 +1015,7 @@
       btn.setAttribute('aria-pressed', active ? 'true' : 'false');
       btn.textContent = lbl;
       btn.addEventListener('click', () => {
-        const app = getApp();
-        if (app) app.vibrate(6);
+        vibrateIfAllowed(6);
         selectWorkoutLabel(lbl, false);
       });
       ui.workoutChips.appendChild(btn);
@@ -639,8 +1042,6 @@
 
   function buildExerciseMetaLine(ex) {
     const parts = [];
-    if (ex.equipmentSetting) parts.push('Nastavenie: ' + ex.equipmentSetting);
-    if (ex.warmupRule) parts.push('Rozcvička: ' + ex.warmupRule);
     if (ex.targetSets || ex.targetReps) {
       const targetTxt = (ex.targetSets ? ex.targetSets + '×' : '') + (ex.targetReps || '');
       if (targetTxt) parts.push('Cieľ: ' + targetTxt);
@@ -651,7 +1052,32 @@
       parts.push('RPE ' + ex.targetRpe);
     }
     if (ex.restSec) parts.push('Pauza ' + ex.restSec + ' s');
+    if (ex.tempo) parts.push('Tempo ' + ex.tempo);
+    if (ex.progressionRule) parts.push(ex.progressionRule);
     return parts.join(' · ');
+  }
+
+  function formatHistoryBannerText(hist) {
+    const parts = [];
+    if (hist.lastRepsText) {
+      parts.push('Minule: ' + hist.lastRepsText);
+    }
+    if (hist.prWeight !== null && hist.prWeight > 0) {
+      parts.push('PR: ' + formatLoad(hist.prWeight) + ' kg' + (hist.prReps ? ' × ' + hist.prReps : ''));
+    }
+    return parts.join(' · ');
+  }
+
+  function applyRpeTone(el, rawValue) {
+    if (!el) return;
+    el.classList.remove('is-rpe-high', 'is-rpe-max');
+    const val = parseDecimal(rawValue);
+    if (val === null) return;
+    if (val >= 8.5) {
+      el.classList.add('is-rpe-max');
+    } else if (val >= 8.0) {
+      el.classList.add('is-rpe-high');
+    }
   }
 
   function cycleSetType(ex, setObj) {
@@ -659,16 +1085,197 @@
     const next = SET_TYPES[(idx + 1) % SET_TYPES.length];
     setObj.setType = next;
     saveStore();
-    const app = getApp();
-    if (app) app.vibrate(6);
+    vibrateIfAllowed(6);
     renderExercises(getOrCreateDraft(getActiveDateKey()));
     updateSummaryDom();
+  }
+
+  function applyEstWeightToWorking(ex, draft) {
+    const est = parseDecimal(ex.estWeight);
+    const app = getApp();
+    if (est === null || est < 0 || est > 500) {
+      if (app) app.showToast('Zadaj najprv platný odhad váhy (kg).');
+      return;
+    }
+    const formatted = formatLoad(round1(est));
+    const working = (ex.sets || []).filter(s => s.setType === 'working');
+    if (working.length === 0) return;
+    const empties = working.filter(s => !String(s.loadKg || '').trim());
+    const targets = empties.length > 0 ? empties : working;
+    targets.forEach(s => { s.loadKg = formatted; });
+    draft.updatedAt = Date.now();
+    saveStore();
+    vibrateIfAllowed(8);
+    if (app) app.showToast('Odhad ' + formatted + ' kg doplnený do ' + targets.length + ' prac. sérií.');
+    renderExercises(draft);
+    updateSummaryDom();
+  }
+
+  function applyTargetRepsToWorking(ex, draft) {
+    const targetUpper = parseTargetRepsUpper(ex.targetReps);
+    const app = getApp();
+    if (targetUpper === null) {
+      if (app) app.showToast('Tento cvik nemá nastavený cieľ opakovaní.');
+      return;
+    }
+    const working = (ex.sets || []).filter(s => s.setType === 'working');
+    if (working.length === 0) return;
+    const empties = working.filter(s => !String(s.reps || '').trim());
+    const targets = empties.length > 0 ? empties : working;
+    targets.forEach(s => { s.reps = String(targetUpper); });
+    draft.updatedAt = Date.now();
+    saveStore();
+    vibrateIfAllowed(8);
+    if (app) app.showToast('Cieľ ' + targetUpper + ' op. doplnený do ' + targets.length + ' prac. sérií.');
+    renderExercises(draft);
+    updateSummaryDom();
+  }
+
+  function renderWarmupCalculator(ex, draft, hist) {
+    const box = document.createElement('div');
+    box.className = 'warmup-box';
+
+    ensureExerciseEstWeight(ex, hist);
+    const warmupSpecs = getWarmupSpec(ex);
+
+    const estRow = document.createElement('div');
+    estRow.className = 'warmup-est-row';
+
+    const estLbl = document.createElement('span');
+    estLbl.className = 'warmup-est-label';
+    estLbl.textContent = 'Odhad (kg)';
+
+    const estStepper = document.createElement('div');
+    estStepper.className = 'warmup-est-stepper';
+
+    const estMinus = document.createElement('button');
+    estMinus.type = 'button';
+    estMinus.className = 'warmup-step-btn';
+    estMinus.textContent = '−2,5';
+    estMinus.setAttribute('aria-label', 'Znížiť odhad o 2,5 kg');
+
+    const estInput = document.createElement('input');
+    estInput.type = 'text';
+    estInput.inputMode = 'decimal';
+    estInput.className = 'warmup-est-input';
+    estInput.placeholder = 'kg';
+    estInput.value = ex.estWeight !== undefined && ex.estWeight !== null ? String(ex.estWeight) : '';
+    estInput.setAttribute('aria-label', 'Odhad pracovnej váhy v kg');
+
+    const estPlus = document.createElement('button');
+    estPlus.type = 'button';
+    estPlus.className = 'warmup-step-btn';
+    estPlus.textContent = '+2,5';
+    estPlus.setAttribute('aria-label', 'Zvýšiť odhad o 2,5 kg');
+
+    const chipsWrap = warmupSpecs.length > 0 ? document.createElement('div') : null;
+    if (chipsWrap) chipsWrap.className = 'warmup-chips';
+
+    function updateWarmupChipLabels() {
+      if (!chipsWrap) return;
+      chipsWrap.textContent = '';
+      const est = parseDecimal(ex.estWeight);
+      warmupSpecs.forEach(spec => {
+        const done = Boolean(ex.warmupDone && ex.warmupDone[spec.code]);
+        const chip = document.createElement('button');
+        chip.type = 'button';
+        chip.className = 'warmup-chip' + (done ? ' is-done' : '');
+        chip.setAttribute('aria-pressed', done ? 'true' : 'false');
+        let label = spec.code + ' ';
+        if (est !== null && est > 0) {
+          label += formatLoad(roundWarmupWeight(est * spec.pct)) + '×' + spec.reps;
+        } else {
+          label += Math.round(spec.pct * 100) + '%×' + spec.reps;
+        }
+        label += ' (' + spec.rest + 's)';
+        chip.textContent = (done ? '✓ ' : '') + label;
+        chip.addEventListener('click', () => {
+          if (!ex.warmupDone || typeof ex.warmupDone !== 'object') ex.warmupDone = {};
+          const nextDone = !ex.warmupDone[spec.code];
+          ex.warmupDone[spec.code] = nextDone;
+          draft.updatedAt = Date.now();
+          saveStore();
+          vibrateIfAllowed(nextDone ? 10 : 6);
+          if (nextDone) {
+            startRestTimer(spec.rest, (ex.exerciseName || 'Rozcvička') + ' · ' + spec.code);
+          }
+          updateWarmupChipLabels();
+        });
+        chipsWrap.appendChild(chip);
+      });
+    }
+
+    function setEst(nextVal) {
+      const clamped = Math.max(0, Math.min(500, round1(nextVal)));
+      ex.estWeight = formatLoad(clamped);
+      ex.estWeightTouched = true;
+      estInput.value = ex.estWeight;
+      draft.updatedAt = Date.now();
+      scheduleSaveStore();
+      updateWarmupChipLabels();
+    }
+
+    estMinus.addEventListener('click', () => {
+      const cur = parseDecimal(ex.estWeight) || 0;
+      vibrateIfAllowed(6);
+      setEst(cur - 2.5);
+    });
+
+    estPlus.addEventListener('click', () => {
+      const cur = parseDecimal(ex.estWeight) || 0;
+      vibrateIfAllowed(6);
+      setEst(cur + 2.5);
+    });
+
+    estInput.addEventListener('input', () => {
+      ex.estWeight = estInput.value;
+      ex.estWeightTouched = true;
+      draft.updatedAt = Date.now();
+      scheduleSaveStore();
+      updateWarmupChipLabels();
+    });
+
+    estStepper.appendChild(estMinus);
+    estStepper.appendChild(estInput);
+    estStepper.appendChild(estPlus);
+    estRow.appendChild(estLbl);
+    estRow.appendChild(estStepper);
+    box.appendChild(estRow);
+
+    if (chipsWrap) {
+      updateWarmupChipLabels();
+      box.appendChild(chipsWrap);
+    }
+
+    const quickRow = document.createElement('div');
+    quickRow.className = 'warmup-quick-row';
+
+    const fillWeightBtn = document.createElement('button');
+    fillWeightBtn.type = 'button';
+    fillWeightBtn.className = 'warmup-quick-btn';
+    fillWeightBtn.textContent = 'Odhad → W';
+    fillWeightBtn.addEventListener('click', () => applyEstWeightToWorking(ex, draft));
+
+    const fillRepsBtn = document.createElement('button');
+    fillRepsBtn.type = 'button';
+    fillRepsBtn.className = 'warmup-quick-btn';
+    const targetUpper = parseTargetRepsUpper(ex.targetReps);
+    fillRepsBtn.textContent = targetUpper ? 'Cieľ op. (' + targetUpper + ')' : 'Cieľ op.';
+    fillRepsBtn.disabled = targetUpper === null;
+    fillRepsBtn.addEventListener('click', () => applyTargetRepsToWorking(ex, draft));
+
+    quickRow.appendChild(fillWeightBtn);
+    quickRow.appendChild(fillRepsBtn);
+    box.appendChild(quickRow);
+
+    return box;
   }
 
   function renderExercises(draft) {
     ui.exercises.textContent = '';
 
-    if (!draft.exercises || draft.exercises.length === 0) {
+    const exercises = (draft && Array.isArray(draft.exercises)) ? draft.exercises : [];
+    if (exercises.length === 0) {
       ui.emptyState.hidden = false;
       const hasProgram = store.program && Object.keys(store.program).length > 0;
       ui.emptyTitle.textContent = hasProgram
@@ -679,10 +1286,19 @@
     }
 
     ui.emptyState.hidden = true;
+    const isStep = getPrefs().stepViewMode === 'step';
+    if (currentExIdx >= exercises.length) currentExIdx = exercises.length - 1;
+    if (currentExIdx < 0) currentExIdx = 0;
 
-    draft.exercises.forEach((ex, exIdx) => {
+    const indices = isStep ? [currentExIdx] : exercises.map((_, i) => i);
+
+    indices.forEach(exIdx => {
+      const ex = exercises[exIdx];
+      if (!ex) return;
+
       const card = document.createElement('section');
       card.className = 'exercise-card';
+      card.setAttribute('data-ex-idx', String(exIdx));
 
       // Header
       const head = document.createElement('div');
@@ -729,6 +1345,9 @@
       removeBtn.setAttribute('aria-label', 'Odstrániť cvik ' + (ex.exerciseName || ''));
       removeBtn.addEventListener('click', () => {
         draft.exercises.splice(exIdx, 1);
+        if (currentExIdx >= draft.exercises.length) {
+          currentExIdx = Math.max(0, draft.exercises.length - 1);
+        }
         draft.updatedAt = Date.now();
         saveStore();
         renderExercises(draft);
@@ -748,35 +1367,103 @@
         card.appendChild(meta);
       }
 
-      // Posledne: (len working série)
-      const lastInfo = getLastSetsForExercise(draft.workoutLabel, ex.exerciseName);
-      const lastText = formatLastHint(lastInfo);
-      if (lastText) {
-        const lastEl = document.createElement('div');
-        lastEl.className = 'exercise-last';
-        lastEl.textContent = lastText;
-        card.appendChild(lastEl);
+      // História: Minule + skutočné PR + živý odznak NOVÝ PR!
+      const hist = computeExerciseHistory(draft.workoutLabel, ex.exerciseName);
+      const histText = formatHistoryBannerText(hist);
+      const prBadgeEl = document.createElement('span');
+      prBadgeEl.className = 'exercise-pr-badge';
+      prBadgeEl.textContent = 'NOVÝ PR!';
+      prBadgeEl.hidden = !exerciseHasNewPr(ex, hist);
+
+      if (histText || !prBadgeEl.hidden) {
+        const lastRow = document.createElement('div');
+        lastRow.className = 'exercise-last-row';
+        if (histText) {
+          const lastEl = document.createElement('div');
+          lastEl.className = 'exercise-last';
+          lastEl.textContent = histText;
+          lastRow.appendChild(lastEl);
+        }
+        lastRow.appendChild(prBadgeEl);
+        card.appendChild(lastRow);
       }
 
-      // Set rows
+      // Zbaliteľné nastavenie zariadenia
+      const settingWrap = document.createElement('div');
+      settingWrap.className = 'exercise-setting-wrap';
+      const isSettingOpen = Boolean(expandedSettingKeys[ex.uid]);
+
+      const settingToggle = document.createElement('button');
+      settingToggle.type = 'button';
+      settingToggle.className = 'exercise-setting-toggle';
+      settingToggle.setAttribute('aria-expanded', isSettingOpen ? 'true' : 'false');
+
+      const settingToggleText = document.createElement('span');
+      settingToggleText.className = 'exercise-setting-toggle-text';
+      settingToggleText.textContent = '⚙ Nastavenie: ' + (ex.equipmentSetting ? ex.equipmentSetting : 'nezadané');
+
+      const settingEnd = document.createElement('span');
+      settingEnd.className = 'exercise-setting-toggle-end';
+      const settingSavedDot = document.createElement('span');
+      settingSavedDot.className = 'exercise-setting-saved';
+      settingSavedDot.textContent = '✓';
+      settingSavedDot.hidden = !ex.equipmentSetting;
+      const settingArrow = document.createElement('span');
+      settingArrow.textContent = isSettingOpen ? '▾' : '›';
+      settingEnd.appendChild(settingSavedDot);
+      settingEnd.appendChild(settingArrow);
+
+      settingToggle.appendChild(settingToggleText);
+      settingToggle.appendChild(settingEnd);
+      settingToggle.addEventListener('click', () => {
+        expandedSettingKeys[ex.uid] = !expandedSettingKeys[ex.uid];
+        renderExercises(draft);
+      });
+      settingWrap.appendChild(settingToggle);
+
+      if (isSettingOpen) {
+        const settingInput = document.createElement('input');
+        settingInput.type = 'text';
+        settingInput.maxLength = 60;
+        settingInput.className = 'manual-input exercise-setting-input';
+        settingInput.placeholder = 'Napr. sedadlo 4, opierka 2, úchop úzky';
+        settingInput.value = ex.equipmentSetting || '';
+        settingInput.setAttribute('aria-label', 'Nastavenie zariadenia');
+        settingInput.addEventListener('input', () => {
+          const val = settingInput.value.slice(0, 60);
+          ex.equipmentSetting = val;
+          settingToggleText.textContent = '⚙ Nastavenie: ' + (val.trim() ? val.trim() : 'nezadané');
+          settingSavedDot.hidden = !val.trim();
+          draft.updatedAt = Date.now();
+          scheduleSaveStore();
+        });
+        settingWrap.appendChild(settingInput);
+      }
+      card.appendChild(settingWrap);
+
+      // Odhad + W1–W4 kalkulačka rozcvičky
+      card.appendChild(renderWarmupCalculator(ex, draft, hist));
+
+      // Zoznam sérií (2-riadkový ergonomický layout pre 360px bez overflow)
       const setList = document.createElement('div');
       setList.className = 'set-list';
 
-      const headRow = document.createElement('div');
-      headRow.className = 'set-head-row';
-      ['Typ', 'kg', 'Op.', 'RIR', 'OK', ''].forEach(h => {
-        const sp = document.createElement('span');
-        sp.textContent = h;
-        headRow.appendChild(sp);
-      });
-      setList.appendChild(headRow);
+      const rowLabelRefs = [];
+      function refreshExercisePrUi() {
+        prBadgeEl.hidden = !exerciseHasNewPr(ex, hist);
+        rowLabelRefs.forEach(ref => {
+          const setPr = isSetBeatingPr(ref.s, hist);
+          ref.el.classList.toggle('is-pr', setPr);
+          ref.el.textContent = ref.baseLabel + (setPr ? ' · PR!' : '');
+        });
+      }
 
       (ex.sets || []).forEach((s, setIdx) => {
         const item = document.createElement('div');
         item.className = 'set-item' + (s.done ? ' is-done' : '');
 
-        const row = document.createElement('div');
-        row.className = 'set-row';
+        const topRow = document.createElement('div');
+        topRow.className = 'set-top-row';
 
         const metaType = SET_TYPE_META[s.setType] || SET_TYPE_META.working;
         const typeBtn = document.createElement('button');
@@ -787,47 +1474,21 @@
         typeBtn.setAttribute('title', metaType.label);
         typeBtn.addEventListener('click', () => cycleSetType(ex, s));
 
-        const prevWorking = lastInfo.sets[setIdx] || null;
+        const baseLabel = 'Séria ' + (setIdx + 1);
+        const setPr = isSetBeatingPr(s, hist);
+        const rowLabel = document.createElement('span');
+        rowLabel.className = 'set-row-label' + (setPr ? ' is-pr' : '');
+        rowLabel.textContent = baseLabel + (setPr ? ' · PR!' : '');
+        rowLabelRefs.push({ s: s, el: rowLabel, baseLabel: baseLabel });
 
-        const loadInput = document.createElement('input');
-        loadInput.type = 'text';
-        loadInput.inputMode = 'decimal';
-        loadInput.className = 'set-input';
-        loadInput.placeholder = prevWorking && parseDecimal(prevWorking.loadKg) !== null ? formatLoad(parseDecimal(prevWorking.loadKg)) : 'kg';
-        loadInput.value = s.loadKg !== undefined && s.loadKg !== null ? String(s.loadKg) : '';
-        loadInput.setAttribute('aria-label', 'Záťaž v kg pre sériu ' + (setIdx + 1));
-        loadInput.addEventListener('input', () => {
-          s.loadKg = loadInput.value;
-          draft.updatedAt = Date.now();
-          scheduleSaveStore();
-          updateSummaryDom();
-        });
-
-        const repsInput = document.createElement('input');
-        repsInput.type = 'text';
-        repsInput.inputMode = 'numeric';
-        repsInput.className = 'set-input';
-        repsInput.placeholder = prevWorking && parseIntValue(prevWorking.reps) !== null ? String(parseIntValue(prevWorking.reps)) : 'op.';
-        repsInput.value = s.reps !== undefined && s.reps !== null ? String(s.reps) : '';
-        repsInput.setAttribute('aria-label', 'Opakovania pre sériu ' + (setIdx + 1));
-        repsInput.addEventListener('input', () => {
-          s.reps = repsInput.value;
-          draft.updatedAt = Date.now();
-          scheduleSaveStore();
-          updateSummaryDom();
-        });
-
-        const rirInput = document.createElement('input');
-        rirInput.type = 'text';
-        rirInput.inputMode = 'decimal';
-        rirInput.className = 'set-input';
-        rirInput.placeholder = ex.targetRir !== null && ex.targetRir !== undefined && ex.targetRir !== '' ? String(ex.targetRir) : 'RIR';
-        rirInput.value = s.rir !== undefined && s.rir !== null ? String(s.rir) : '';
-        rirInput.setAttribute('aria-label', 'RIR pre sériu ' + (setIdx + 1));
-        rirInput.addEventListener('input', () => {
-          s.rir = rirInput.value;
-          draft.updatedAt = Date.now();
-          scheduleSaveStore();
+        const timerBtn = document.createElement('button');
+        timerBtn.type = 'button';
+        timerBtn.className = 'set-timer-btn';
+        timerBtn.textContent = '⏱';
+        timerBtn.setAttribute('aria-label', 'Spustiť pauzu ' + (ex.restSec || 90) + ' s');
+        timerBtn.addEventListener('click', () => {
+          vibrateIfAllowed(8);
+          startRestTimer(ex.restSec || 90, ex.exerciseName || 'Pauza');
         });
 
         const doneBtn = document.createElement('button');
@@ -840,8 +1501,7 @@
           s.done = !s.done;
           draft.updatedAt = Date.now();
           saveStore();
-          const app = getApp();
-          if (app) app.vibrate(s.done ? 12 : 6);
+          vibrateIfAllowed(s.done ? 12 : 6);
           if (s.done) {
             startRestTimer(ex.restSec || 90, ex.exerciseName || 'Pauza');
           }
@@ -855,23 +1515,152 @@
         moreBtn.className = 'set-more-btn' + (isExpanded ? ' is-open' : '');
         moreBtn.textContent = '⋯';
         moreBtn.setAttribute('aria-expanded', isExpanded ? 'true' : 'false');
-        moreBtn.setAttribute('aria-label', 'Viac údajov pre sériu ' + (setIdx + 1));
+        moreBtn.setAttribute('aria-label', 'Detail série ' + (setIdx + 1));
         moreBtn.addEventListener('click', () => {
           expandedSetKeys[s.uid] = !expandedSetKeys[s.uid];
           renderExercises(draft);
         });
 
-        row.appendChild(typeBtn);
-        row.appendChild(loadInput);
-        row.appendChild(repsInput);
-        row.appendChild(rirInput);
-        row.appendChild(doneBtn);
-        row.appendChild(moreBtn);
-        item.appendChild(row);
+        topRow.appendChild(typeBtn);
+        topRow.appendChild(rowLabel);
+        topRow.appendChild(timerBtn);
+        topRow.appendChild(doneBtn);
+        topRow.appendChild(moreBtn);
+        item.appendChild(topRow);
+
+        // Controls row: kg stepper | reps stepper
+        const controlsRow = document.createElement('div');
+        controlsRow.className = 'set-controls-row';
+
+        const prevWorking = hist.lastSets[setIdx] || null;
+
+        const kgStepper = document.createElement('div');
+        kgStepper.className = 'set-stepper';
+
+        const loadMinus = document.createElement('button');
+        loadMinus.type = 'button';
+        loadMinus.className = 'set-adj-btn';
+        loadMinus.textContent = '−';
+        loadMinus.setAttribute('aria-label', 'Znížiť záťaž o ' + formatLoad(getWeightStep()) + ' kg');
+
+        const loadInput = document.createElement('input');
+        loadInput.type = 'text';
+        loadInput.inputMode = 'decimal';
+        loadInput.className = 'set-input';
+        loadInput.placeholder = prevWorking && parseDecimal(prevWorking.loadKg) !== null ? formatLoad(parseDecimal(prevWorking.loadKg)) : 'kg';
+        loadInput.value = s.loadKg !== undefined && s.loadKg !== null ? String(s.loadKg) : '';
+        loadInput.setAttribute('aria-label', 'Záťaž v kg pre sériu ' + (setIdx + 1));
+
+        const loadPlus = document.createElement('button');
+        loadPlus.type = 'button';
+        loadPlus.className = 'set-adj-btn';
+        loadPlus.textContent = '+';
+        loadPlus.setAttribute('aria-label', 'Zvýšiť záťaž o ' + formatLoad(getWeightStep()) + ' kg');
+
+        function adjustLoad(delta) {
+          const base = parseDecimal(s.loadKg);
+          const seed = base !== null ? base : (prevWorking && parseDecimal(prevWorking.loadKg) !== null ? parseDecimal(prevWorking.loadKg) : 0);
+          const next = Math.max(0, Math.min(500, round1(seed + delta)));
+          s.loadKg = formatLoad(next);
+          loadInput.value = s.loadKg;
+          draft.updatedAt = Date.now();
+          scheduleSaveStore();
+          vibrateIfAllowed(5);
+          refreshExercisePrUi();
+          updateSummaryDom();
+        }
+
+        loadMinus.addEventListener('click', () => adjustLoad(-getWeightStep()));
+        loadPlus.addEventListener('click', () => adjustLoad(getWeightStep()));
+        loadInput.addEventListener('input', () => {
+          s.loadKg = loadInput.value;
+          draft.updatedAt = Date.now();
+          scheduleSaveStore();
+          refreshExercisePrUi();
+          updateSummaryDom();
+        });
+
+        kgStepper.appendChild(loadMinus);
+        kgStepper.appendChild(loadInput);
+        kgStepper.appendChild(loadPlus);
+
+        const repsStepper = document.createElement('div');
+        repsStepper.className = 'set-stepper is-reps';
+
+        const repsMinus = document.createElement('button');
+        repsMinus.type = 'button';
+        repsMinus.className = 'set-adj-btn';
+        repsMinus.textContent = '−';
+        repsMinus.setAttribute('aria-label', 'Znížiť opakovania o 1');
+
+        const repsInput = document.createElement('input');
+        repsInput.type = 'text';
+        repsInput.inputMode = 'numeric';
+        repsInput.className = 'set-input';
+        repsInput.placeholder = prevWorking && parseIntValue(prevWorking.reps) !== null ? String(parseIntValue(prevWorking.reps)) : 'op.';
+        repsInput.value = s.reps !== undefined && s.reps !== null ? String(s.reps) : '';
+        repsInput.setAttribute('aria-label', 'Opakovania pre sériu ' + (setIdx + 1));
+
+        const repsPlus = document.createElement('button');
+        repsPlus.type = 'button';
+        repsPlus.className = 'set-adj-btn';
+        repsPlus.textContent = '+';
+        repsPlus.setAttribute('aria-label', 'Zvýšiť opakovania o 1');
+
+        function adjustReps(delta) {
+          const base = parseIntValue(s.reps);
+          const seed = base !== null ? base : (prevWorking && parseIntValue(prevWorking.reps) !== null ? parseIntValue(prevWorking.reps) : 0);
+          const next = Math.max(0, Math.min(200, seed + delta));
+          s.reps = String(next);
+          repsInput.value = s.reps;
+          draft.updatedAt = Date.now();
+          scheduleSaveStore();
+          vibrateIfAllowed(5);
+          refreshExercisePrUi();
+          updateSummaryDom();
+        }
+
+        repsMinus.addEventListener('click', () => adjustReps(-1));
+        repsPlus.addEventListener('click', () => adjustReps(1));
+        repsInput.addEventListener('input', () => {
+          s.reps = repsInput.value;
+          draft.updatedAt = Date.now();
+          scheduleSaveStore();
+          refreshExercisePrUi();
+          updateSummaryDom();
+        });
+
+        repsStepper.appendChild(repsMinus);
+        repsStepper.appendChild(repsInput);
+        repsStepper.appendChild(repsPlus);
+
+        controlsRow.appendChild(kgStepper);
+        controlsRow.appendChild(repsStepper);
+        item.appendChild(controlsRow);
 
         if (isExpanded) {
           const extra = document.createElement('div');
           extra.className = 'set-extra';
+
+          const rirField = document.createElement('div');
+          rirField.className = 'set-extra-field';
+          const rirLbl = document.createElement('span');
+          rirLbl.className = 'set-extra-label';
+          rirLbl.textContent = 'RIR';
+          const rirInput = document.createElement('input');
+          rirInput.type = 'text';
+          rirInput.inputMode = 'decimal';
+          rirInput.className = 'set-input';
+          rirInput.placeholder = ex.targetRir !== null && ex.targetRir !== undefined && ex.targetRir !== '' ? String(ex.targetRir) : '0–10';
+          rirInput.value = s.rir !== undefined && s.rir !== null ? String(s.rir) : '';
+          rirInput.setAttribute('aria-label', 'RIR pre sériu ' + (setIdx + 1));
+          rirInput.addEventListener('input', () => {
+            s.rir = rirInput.value;
+            draft.updatedAt = Date.now();
+            scheduleSaveStore();
+          });
+          rirField.appendChild(rirLbl);
+          rirField.appendChild(rirInput);
 
           const rpeField = document.createElement('div');
           rpeField.className = 'set-extra-field';
@@ -881,11 +1670,14 @@
           const rpeInput = document.createElement('input');
           rpeInput.type = 'text';
           rpeInput.inputMode = 'decimal';
-          rpeInput.className = 'set-input';
+          rpeInput.className = 'set-input set-rpe-input';
           rpeInput.placeholder = '1–10';
           rpeInput.value = s.rpe !== undefined && s.rpe !== null ? String(s.rpe) : '';
+          rpeInput.setAttribute('aria-label', 'RPE pre sériu ' + (setIdx + 1));
+          applyRpeTone(rpeInput, rpeInput.value);
           rpeInput.addEventListener('input', () => {
             s.rpe = rpeInput.value;
+            applyRpeTone(rpeInput, rpeInput.value);
             draft.updatedAt = Date.now();
             scheduleSaveStore();
           });
@@ -896,13 +1688,14 @@
           noteField.className = 'set-extra-field';
           const noteLbl = document.createElement('span');
           noteLbl.className = 'set-extra-label';
-          noteLbl.textContent = 'Poznámka';
+          noteLbl.textContent = 'Pozn.';
           const noteInput = document.createElement('input');
           noteInput.type = 'text';
           noteInput.maxLength = 200;
           noteInput.className = 'set-input set-note-input';
-          noteInput.placeholder = 'Voliteľná poznámka';
+          noteInput.placeholder = 'Poznámka';
           noteInput.value = s.note || '';
+          noteInput.setAttribute('aria-label', 'Poznámka k sérii ' + (setIdx + 1));
           noteInput.addEventListener('input', () => {
             s.note = noteInput.value;
             draft.updatedAt = Date.now();
@@ -925,6 +1718,7 @@
             updateSummaryDom();
           });
 
+          extra.appendChild(rirField);
           extra.appendChild(rpeField);
           extra.appendChild(noteField);
           extra.appendChild(delBtn);
@@ -936,9 +1730,13 @@
 
       card.appendChild(setList);
 
-      // Footer
+      // Footer (+ Pridať sériu, + Pozn. na úrovni cviku, pauza)
+      const noteOpen = Boolean(expandedNoteKeys[ex.uid]);
       const footer = document.createElement('div');
       footer.className = 'exercise-footer';
+
+      const footerActions = document.createElement('div');
+      footerActions.className = 'exercise-footer-actions';
 
       const addSetBtn = document.createElement('button');
       addSetBtn.type = 'button';
@@ -962,13 +1760,47 @@
         updateSummaryDom();
       });
 
+      const noteToggleBtn = document.createElement('button');
+      noteToggleBtn.type = 'button';
+      noteToggleBtn.className = 'exercise-note-toggle' + (ex.note ? ' is-active' : '');
+      noteToggleBtn.textContent = ex.note ? '✓ Pozn.' : '+ Pozn.';
+      noteToggleBtn.setAttribute('aria-expanded', noteOpen ? 'true' : 'false');
+      noteToggleBtn.addEventListener('click', () => {
+        expandedNoteKeys[ex.uid] = !expandedNoteKeys[ex.uid];
+        renderExercises(draft);
+      });
+
+      footerActions.appendChild(addSetBtn);
+      footerActions.appendChild(noteToggleBtn);
+
       const restHint = document.createElement('span');
       restHint.className = 'exercise-rest-hint';
       restHint.textContent = 'Pauza: ' + (ex.restSec || 90) + ' s';
 
-      footer.appendChild(addSetBtn);
+      footer.appendChild(footerActions);
       footer.appendChild(restHint);
       card.appendChild(footer);
+
+      if (noteOpen) {
+        const noteWrap = document.createElement('div');
+        noteWrap.className = 'exercise-note-wrap';
+        const exNoteInput = document.createElement('input');
+        exNoteInput.type = 'text';
+        exNoteInput.maxLength = 200;
+        exNoteInput.className = 'manual-input exercise-note-input';
+        exNoteInput.placeholder = 'Poznámka k cviku (technika, pocit…)';
+        exNoteInput.value = ex.note || '';
+        exNoteInput.setAttribute('aria-label', 'Poznámka k cviku');
+        exNoteInput.addEventListener('input', () => {
+          ex.note = exNoteInput.value;
+          noteToggleBtn.classList.toggle('is-active', Boolean(ex.note.trim()));
+          noteToggleBtn.textContent = ex.note.trim() ? '✓ Pozn.' : '+ Pozn.';
+          draft.updatedAt = Date.now();
+          scheduleSaveStore();
+        });
+        noteWrap.appendChild(exNoteInput);
+        card.appendChild(noteWrap);
+      }
 
       ui.exercises.appendChild(card);
     });
@@ -1030,16 +1862,18 @@
     if (ui.gymWrap) ui.gymWrap.hidden = !isGym;
     if (ui.activityFormWrap) ui.activityFormWrap.hidden = !isSimpleActivity;
 
-    if (!isGym && timer.active) {
+    if (!isGym && (timer.active || timer.doneFlash)) {
       stopRestTimer();
     }
 
     if (isSimpleActivity) {
+      syncWakeLock();
       renderActivityForm();
       return;
     }
 
     if (!isGym) {
+      syncWakeLock();
       return;
     }
 
@@ -1059,11 +1893,137 @@
       ui.splitMeta.hidden = true;
     }
 
+    renderToolsPanel();
     renderStatus();
     renderWorkoutChips(draft);
     renderExercises(draft);
     updateSummaryDom();
     renderHistory();
+    syncWakeLock();
+  }
+
+  // -------------------------------------------------------------------------
+  // Audio (AudioContext) + Wake Lock (AOD)
+  // -------------------------------------------------------------------------
+  function ensureAudioContext() {
+    try {
+      const Ctx = window.AudioContext || window.webkitAudioContext;
+      if (!Ctx) return null;
+      if (!audioCtx) {
+        audioCtx = new Ctx();
+      }
+      if (audioCtx.state === 'suspended' && typeof audioCtx.resume === 'function') {
+        audioCtx.resume().catch(() => {});
+      }
+      return audioCtx;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function getEffectiveGain() {
+    const vol = Math.max(0, Math.min(100, Number(getPrefs().timerVolume) || 0));
+    return Math.pow(vol / 100, 1.75) * 0.95;
+  }
+
+  function playTone(freqHz, durationSec, startOffsetSec) {
+    const ctx = ensureAudioContext();
+    if (!ctx) return false;
+    const gainLevel = getEffectiveGain();
+    if (gainLevel <= 0.001) return false;
+    try {
+      const now = ctx.currentTime + (startOffsetSec || 0);
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freqHz, now);
+      gain.gain.setValueAtTime(0.0001, now);
+      gain.gain.exponentialRampToValueAtTime(gainLevel, now + 0.015);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + durationSec);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + durationSec + 0.02);
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function playWarningBeep() {
+    if (!getPrefs().soundOn) return;
+    playTone(784, 0.16, 0);
+  }
+
+  function playFinishBeep() {
+    if (!getPrefs().soundOn) return;
+    playTone(880, 0.16, 0);
+    playTone(880, 0.16, 0.22);
+    playTone(1046.5, 0.28, 0.44);
+  }
+
+  function playTestTone() {
+    const app = getApp();
+    if (getPrefs().timerVolume <= 0) {
+      if (app) app.showToast('Hlasitosť je na 0 %.');
+      return;
+    }
+    const ok = playTone(880, 0.16, 0);
+    playTone(1046.5, 0.2, 0.2);
+    if (!ok && app) {
+      app.showToast('Prehliadač nepodporuje zvukový signál.');
+    }
+  }
+
+  function shouldHoldWakeLock() {
+    if (typeof document === 'undefined' || document.visibilityState !== 'visible') return false;
+    if (!navigator || !navigator.wakeLock || typeof navigator.wakeLock.request !== 'function') return false;
+    const mode = getPrefs().aodMode;
+    if (mode === 'off') return false;
+    if (mode === 'auto') {
+      return Boolean(timer.active && !timer.paused);
+    }
+    if (mode === 'on') {
+      const app = getApp();
+      const onTrainingTab = app && app.getState && app.getState().activeTab === 'training';
+      return Boolean(onTrainingTab && getActivityProfile() === 'gym');
+    }
+    return false;
+  }
+
+  function releaseWakeLock() {
+    if (!wakeLockSentinel) return;
+    const s = wakeLockSentinel;
+    wakeLockSentinel = null;
+    try {
+      s.release().catch(() => {});
+    } catch (_) {}
+  }
+
+  function syncWakeLock() {
+    if (!shouldHoldWakeLock()) {
+      releaseWakeLock();
+      return;
+    }
+    if (wakeLockSentinel || wakeLockRequesting) return;
+    wakeLockRequesting = true;
+    try {
+      navigator.wakeLock.request('screen').then(sentinel => {
+        wakeLockRequesting = false;
+        if (!shouldHoldWakeLock()) {
+          try { sentinel.release().catch(() => {}); } catch (_) {}
+          return;
+        }
+        wakeLockSentinel = sentinel;
+        sentinel.addEventListener('release', () => {
+          if (wakeLockSentinel === sentinel) wakeLockSentinel = null;
+        });
+      }).catch(() => {
+        wakeLockRequesting = false;
+      });
+    } catch (_) {
+      wakeLockRequesting = false;
+    }
   }
 
   // -------------------------------------------------------------------------
@@ -1071,35 +2031,76 @@
   // -------------------------------------------------------------------------
   function renderTimerBar() {
     if (!ui) return;
-    document.body.classList.toggle('rest-timer-open', timer.active);
-    ui.timerBar.hidden = !timer.active;
-    if (!timer.active) return;
+    const visible = timer.active || timer.doneFlash;
+    document.body.classList.toggle('rest-timer-open', visible);
+    ui.timerBar.hidden = !visible;
+    renderStepTimerButton();
+    if (!visible) return;
 
-    ui.timerBar.classList.toggle('is-paused', timer.paused);
-    ui.timerLabel.textContent = timer.label || 'Pauza';
+    ui.timerBar.classList.toggle('is-paused', timer.active && timer.paused);
+    if (timer.doneFlash) {
+      ui.timerBar.classList.remove('is-warning');
+      ui.timerBar.classList.add('is-done');
+      ui.timerLabel.textContent = 'Hotovo!';
+      ui.timerTime.textContent = '0:00';
+      if (ui.timerProgress) ui.timerProgress.value = 100;
+      ui.timerPauseBtn.textContent = 'OK';
+      ui.timerPauseBtn.setAttribute('aria-label', 'Zavrieť časovač');
+      return;
+    }
+
+    ui.timerBar.classList.remove('is-done');
     const ms = timer.paused ? timer.remainingMs : Math.max(0, timer.endsAt - Date.now());
+    const isWarning = !timer.paused && ms <= 10000 && ms > 0;
+    ui.timerBar.classList.toggle('is-warning', isWarning);
+    ui.timerLabel.textContent = timer.label || 'Pauza';
     ui.timerTime.textContent = formatTimer(ms);
+    if (ui.timerProgress) {
+      const totalMs = Math.max(1000, (timer.totalSec || 90) * 1000);
+      const pct = Math.max(0, Math.min(100, (ms / totalMs) * 100));
+      ui.timerProgress.value = round1(pct);
+    }
     ui.timerPauseBtn.textContent = timer.paused ? 'Spustiť' : 'Pauza';
     ui.timerPauseBtn.setAttribute('aria-label', timer.paused ? 'Pokračovať v časovači' : 'Pozastaviť časovač');
   }
 
   function stopRestTimer() {
     clearInterval(timer.intervalId);
+    clearTimeout(timer.doneTimeoutId);
     timer.intervalId = null;
+    timer.doneTimeoutId = null;
     timer.active = false;
     timer.paused = false;
+    timer.doneFlash = false;
+    timer.warningPlayed = false;
     timer.endsAt = 0;
     timer.remainingMs = 0;
     renderTimerBar();
+    syncWakeLock();
   }
 
   function finishRestTimer() {
     const app = getApp();
-    stopRestTimer();
+    clearInterval(timer.intervalId);
+    clearTimeout(timer.doneTimeoutId);
+    timer.intervalId = null;
+    timer.active = false;
+    timer.paused = false;
+    timer.doneFlash = true;
+    timer.warningPlayed = false;
+    timer.endsAt = 0;
+    timer.remainingMs = 0;
+    playFinishBeep();
+    vibrateIfAllowed([120, 70, 120]);
     if (app) {
-      app.vibrate([120, 70, 120]);
       app.showToast('Pauza skončila — ďalšia séria!');
     }
+    renderTimerBar();
+    syncWakeLock();
+    timer.doneTimeoutId = setTimeout(() => {
+      timer.doneFlash = false;
+      renderTimerBar();
+    }, 2500);
   }
 
   function tickRestTimer() {
@@ -1109,26 +2110,35 @@
       finishRestTimer();
       return;
     }
+    if (left <= 10000 && !timer.warningPlayed) {
+      timer.warningPlayed = true;
+      playWarningBeep();
+    }
     renderTimerBar();
   }
 
   function startRestTimer(seconds, label) {
+    ensureAudioContext();
     const clamped = Math.max(15, Math.min(1200, Math.round(Number(seconds) || 90)));
     clearInterval(timer.intervalId);
+    clearTimeout(timer.doneTimeoutId);
+    timer.doneTimeoutId = null;
     timer.active = true;
     timer.paused = false;
+    timer.doneFlash = false;
+    timer.warningPlayed = clamped <= 10;
     timer.totalSec = clamped;
     timer.remainingMs = clamped * 1000;
     timer.endsAt = Date.now() + timer.remainingMs;
     timer.label = (typeof label === 'string' && label.trim()) ? label.trim() : 'Pauza';
     timer.intervalId = setInterval(tickRestTimer, 250);
     renderTimerBar();
+    syncWakeLock();
   }
 
   function adjustRestTimer(deltaSec) {
     if (!timer.active) return;
-    const app = getApp();
-    if (app) app.vibrate(6);
+    vibrateIfAllowed(6);
     const deltaMs = deltaSec * 1000;
     if (timer.paused) {
       timer.remainingMs = Math.min(1200000, timer.remainingMs + deltaMs);
@@ -1136,21 +2146,29 @@
         finishRestTimer();
         return;
       }
+      timer.totalSec = Math.max(timer.totalSec, Math.ceil(timer.remainingMs / 1000));
+      if (timer.remainingMs > 10000) timer.warningPlayed = false;
     } else {
       const nextEnds = Math.min(Date.now() + 1200000, timer.endsAt + deltaMs);
-      if (nextEnds <= Date.now()) {
+      const nextLeft = nextEnds - Date.now();
+      if (nextLeft <= 0) {
         finishRestTimer();
         return;
       }
       timer.endsAt = nextEnds;
+      timer.totalSec = Math.max(timer.totalSec, Math.ceil(nextLeft / 1000));
+      if (nextLeft > 10000) timer.warningPlayed = false;
     }
     renderTimerBar();
   }
 
   function togglePauseRestTimer() {
+    if (timer.doneFlash) {
+      stopRestTimer();
+      return;
+    }
     if (!timer.active) return;
-    const app = getApp();
-    if (app) app.vibrate(6);
+    vibrateIfAllowed(6);
     if (timer.paused) {
       timer.paused = false;
       timer.endsAt = Date.now() + Math.max(0, timer.remainingMs);
@@ -1163,6 +2181,97 @@
       timer.intervalId = null;
     }
     renderTimerBar();
+    syncWakeLock();
+  }
+
+  // -------------------------------------------------------------------------
+  // Export CSV (RFC 4180 + formula-injection sanitizácia)
+  // -------------------------------------------------------------------------
+  function escapeCsvCell(value) {
+    let str = value === null || value === undefined ? '' : String(value);
+    if (/^[=+\-@\t\r]/.test(str)) {
+      str = "'" + str;
+    }
+    if (/[",\r\n]/.test(str)) {
+      return '"' + str.replace(/"/g, '""') + '"';
+    }
+    return str;
+  }
+
+  function exportGymCsv() {
+    const app = getApp();
+    const dateKey = getActiveDateKey() || 'trening';
+    const draft = getOrCreateDraft(dateKey);
+    const header = [
+      'date',
+      'workout_label',
+      'exercise_order',
+      'exercise_name',
+      'muscle_group',
+      'equipment',
+      'equipment_setting',
+      'set_type',
+      'set_no',
+      'load_kg',
+      'reps',
+      'target_reps',
+      'rir',
+      'rpe',
+      'rest_sec',
+      'done',
+      'note'
+    ];
+    const lines = [header.join(',')];
+
+    (draft.exercises || []).forEach((ex, exIdx) => {
+      const setNoByType = {};
+      (ex.sets || []).forEach(s => {
+        const setType = SET_TYPES.indexOf(s.setType) !== -1 ? s.setType : 'working';
+        setNoByType[setType] = (setNoByType[setType] || 0) + 1;
+        const row = [
+          dateKey,
+          draft.workoutLabel || '',
+          exIdx + 1,
+          ex.exerciseName || '',
+          ex.muscleGroup || '',
+          ex.equipment || '',
+          ex.equipmentSetting || '',
+          setType,
+          setNoByType[setType],
+          s.loadKg !== undefined && s.loadKg !== null ? s.loadKg : '',
+          s.reps !== undefined && s.reps !== null ? s.reps : '',
+          ex.targetReps || '',
+          s.rir !== undefined && s.rir !== null ? s.rir : '',
+          s.rpe !== undefined && s.rpe !== null ? s.rpe : '',
+          ex.restSec || '',
+          s.done ? '1' : '0',
+          s.note || ex.note || ''
+        ];
+        lines.push(row.map(escapeCsvCell).join(','));
+      });
+    });
+
+    if (lines.length <= 1) {
+      if (app) app.showToast('Nie sú žiadne riadky na export.');
+      return;
+    }
+
+    try {
+      const csv = '\uFEFF' + lines.join('\r\n');
+      const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'kroky-trening-' + dateKey.replace(/[^0-9-]/g, '') + '.csv';
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      vibrateIfAllowed(8);
+      if (app) app.showToast('CSV exportované.');
+    } catch (_) {
+      if (app) app.showToast('Export CSV sa nepodaril.');
+    }
   }
 
   // -------------------------------------------------------------------------
@@ -1214,6 +2323,14 @@
             exercises: buildExercisesFromProgram(wLabel),
             updatedAt: Date.now()
           };
+        } else {
+          // Doplň odhad pracovnej váhy pre existujúce drafty bez ručnej zmeny
+          (curDraft.exercises || []).forEach(ex => {
+            if (!ex.estWeightTouched && !String(ex.estWeight || '').trim()) {
+              const hist = computeExerciseHistory(curDraft.workoutLabel, ex.exerciseName);
+              ensureExerciseEstWeight(ex, hist);
+            }
+          });
         }
 
         saveStore();
@@ -1337,7 +2454,7 @@
       sets: payloadSets
     };
 
-    app.vibrate(14);
+    vibrateIfAllowed(14);
     setStatus('ok', 'Tréning pridaný do fronty uloženia…', false);
     app.enqueueTrainingOp(
       dateKey,
@@ -1381,6 +2498,7 @@
   function onTabActivated() {
     if (!initialized) init();
     render();
+    syncWakeLock();
     if (getActivityProfile() === 'gym' && !hasFetchedThisSession) {
       fetchTraining(false);
     }
@@ -1389,7 +2507,10 @@
   function onDateChanged() {
     if (!initialized) return;
     expandedSetKeys = {};
+    expandedSettingKeys = {};
+    expandedNoteKeys = {};
     customRowOpen = false;
+    currentExIdx = 0;
     setActivityStatus('', '');
     render();
   }
@@ -1417,6 +2538,7 @@
 
   function onConfigCleared() {
     stopRestTimer();
+    releaseWakeLock();
     hasFetchedThisSession = false;
     isLoading = false;
     statusKind = '';
@@ -1426,7 +2548,11 @@
     activityStatusText = '';
     showRetry = false;
     customRowOpen = false;
+    toolsOpen = false;
+    currentExIdx = 0;
     expandedSetKeys = {};
+    expandedSettingKeys = {};
+    expandedNoteKeys = {};
     store = defaultStore();
     try {
       localStorage.removeItem(STORAGE_TRAINING_KEY);
@@ -1455,6 +2581,30 @@
       activityCurrentCard: document.getElementById('activityCurrentCard'),
       activitySavedSummary: document.getElementById('activitySavedSummary'),
       dateLabel: document.getElementById('trainingDateLabel'),
+      viewToggleBtn: document.getElementById('trainingViewToggleBtn'),
+      toolsToggleBtn: document.getElementById('trainingToolsToggleBtn'),
+      toolsPanel: document.getElementById('trainingToolsPanel'),
+      soundToggleBtn: document.getElementById('trainingSoundToggleBtn'),
+      vibrateToggleBtn: document.getElementById('trainingVibrateToggleBtn'),
+      volumeInput: document.getElementById('trainingVolumeInput'),
+      volumeValue: document.getElementById('trainingVolumeValue'),
+      testToneBtn: document.getElementById('trainingTestToneBtn'),
+      aodAutoBtn: document.getElementById('trainingAodAutoBtn'),
+      aodOnBtn: document.getElementById('trainingAodOnBtn'),
+      aodOffBtn: document.getElementById('trainingAodOffBtn'),
+      roundExactBtn: document.getElementById('trainingRoundExactBtn'),
+      roundPlatesBtn: document.getElementById('trainingRoundPlatesBtn'),
+      weightStepBtn: document.getElementById('trainingWeightStepBtn'),
+      exportCsvBtn: document.getElementById('trainingExportCsvBtn'),
+      stepNav: document.getElementById('trainingStepNav'),
+      stepCounter: document.getElementById('trainingStepCounter'),
+      stepPctBadge: document.getElementById('trainingStepPctBadge'),
+      ringArc: document.getElementById('trainingRingArc'),
+      stepPills: document.getElementById('trainingStepPills'),
+      stepBar: document.getElementById('trainingStepBar'),
+      stepPrevBtn: document.getElementById('trainingStepPrevBtn'),
+      stepTimerBtn: document.getElementById('trainingStepTimerBtn'),
+      stepNextBtn: document.getElementById('trainingStepNextBtn'),
       splitMeta: document.getElementById('trainingSplitMeta'),
       workoutChips: document.getElementById('trainingWorkoutChips'),
       customRow: document.getElementById('trainingCustomRow'),
@@ -1477,6 +2627,7 @@
       history: document.getElementById('trainingHistory'),
       historyMeta: document.getElementById('trainingHistoryMeta'),
       timerBar: document.getElementById('restTimerBar'),
+      timerProgress: document.getElementById('restTimerProgress'),
       timerLabel: document.getElementById('restTimerLabel'),
       timerTime: document.getElementById('restTimerTime'),
       timerMinusBtn: document.getElementById('restTimerMinusBtn'),
@@ -1484,6 +2635,131 @@
       timerPauseBtn: document.getElementById('restTimerPauseBtn'),
       timerCancelBtn: document.getElementById('restTimerCancelBtn')
     };
+
+    // Header & nástroje
+    ui.viewToggleBtn.addEventListener('click', () => {
+      const prefs = getPrefs();
+      prefs.stepViewMode = prefs.stepViewMode === 'step' ? 'all' : 'step';
+      saveStore();
+      vibrateIfAllowed(6);
+      const draft = getOrCreateDraft(getActiveDateKey());
+      renderToolsPanel();
+      renderExercises(draft);
+      renderStepNav(draft);
+    });
+
+    ui.toolsToggleBtn.addEventListener('click', () => {
+      toolsOpen = !toolsOpen;
+      vibrateIfAllowed(6);
+      renderToolsPanel();
+    });
+
+    ui.soundToggleBtn.addEventListener('click', () => {
+      const prefs = getPrefs();
+      prefs.soundOn = !prefs.soundOn;
+      saveStore();
+      if (prefs.soundOn) ensureAudioContext();
+      vibrateIfAllowed(6);
+      renderToolsPanel();
+    });
+
+    ui.vibrateToggleBtn.addEventListener('click', () => {
+      const prefs = getPrefs();
+      prefs.vibrateOn = !prefs.vibrateOn;
+      saveStore();
+      if (prefs.vibrateOn) vibrateIfAllowed(10);
+      renderToolsPanel();
+    });
+
+    ui.volumeInput.addEventListener('input', () => {
+      const prefs = getPrefs();
+      const val = parseIntValue(ui.volumeInput.value);
+      prefs.timerVolume = val !== null ? Math.max(0, Math.min(100, val)) : 85;
+      ui.volumeValue.textContent = prefs.timerVolume + ' %';
+      scheduleSaveStore();
+    });
+
+    ui.testToneBtn.addEventListener('click', () => {
+      vibrateIfAllowed(8);
+      playTestTone();
+    });
+
+    [
+      [ui.aodAutoBtn, 'auto'],
+      [ui.aodOnBtn, 'on'],
+      [ui.aodOffBtn, 'off']
+    ].forEach(pair => {
+      pair[0].addEventListener('click', () => {
+        getPrefs().aodMode = pair[1];
+        saveStore();
+        vibrateIfAllowed(6);
+        renderToolsPanel();
+        syncWakeLock();
+      });
+    });
+
+    ui.roundExactBtn.addEventListener('click', () => {
+      getPrefs().roundingMode = 'exact';
+      saveStore();
+      vibrateIfAllowed(6);
+      renderToolsPanel();
+      renderExercises(getOrCreateDraft(getActiveDateKey()));
+    });
+
+    ui.roundPlatesBtn.addEventListener('click', () => {
+      getPrefs().roundingMode = 'plates';
+      saveStore();
+      vibrateIfAllowed(6);
+      renderToolsPanel();
+      renderExercises(getOrCreateDraft(getActiveDateKey()));
+    });
+
+    ui.weightStepBtn.addEventListener('click', () => {
+      const prefs = getPrefs();
+      prefs.weightStepIdx = ((prefs.weightStepIdx || 0) + 1) % WEIGHT_STEPS.length;
+      saveStore();
+      vibrateIfAllowed(6);
+      renderToolsPanel();
+      renderExercises(getOrCreateDraft(getActiveDateKey()));
+    });
+
+    ui.exportCsvBtn.addEventListener('click', exportGymCsv);
+
+    // Step bar
+    ui.stepPrevBtn.addEventListener('click', () => {
+      if (currentExIdx > 0) {
+        currentExIdx -= 1;
+        vibrateIfAllowed(6);
+        const draft = getOrCreateDraft(getActiveDateKey());
+        renderExercises(draft);
+        renderStepNav(draft);
+      }
+    });
+
+    ui.stepNextBtn.addEventListener('click', () => {
+      const draft = getOrCreateDraft(getActiveDateKey());
+      if (currentExIdx < (draft.exercises || []).length - 1) {
+        currentExIdx += 1;
+        vibrateIfAllowed(6);
+        renderExercises(draft);
+        renderStepNav(draft);
+      }
+    });
+
+    ui.stepTimerBtn.addEventListener('click', () => {
+      if (timer.doneFlash) {
+        stopRestTimer();
+        return;
+      }
+      if (timer.active) {
+        togglePauseRestTimer();
+        return;
+      }
+      const draft = getOrCreateDraft(getActiveDateKey());
+      const curEx = (draft.exercises || [])[currentExIdx] || null;
+      vibrateIfAllowed(8);
+      startRestTimer((curEx && curEx.restSec) || 90, (curEx && curEx.exerciseName) || 'Pauza');
+    });
 
     ui.retryBtn.addEventListener('click', () => fetchTraining(true));
 
@@ -1507,10 +2783,10 @@
     ui.addExerciseBtn.addEventListener('click', () => {
       const draft = getOrCreateDraft(getActiveDateKey());
       draft.exercises.push(createCustomExercise(draft.exercises.length + 1));
+      currentExIdx = draft.exercises.length - 1;
       draft.updatedAt = Date.now();
       saveStore();
-      const app = getApp();
-      if (app) app.vibrate(8);
+      vibrateIfAllowed(8);
       renderExercises(draft);
       updateSummaryDom();
     });
@@ -1576,12 +2852,20 @@
     ui.timerPlusBtn.addEventListener('click', () => adjustRestTimer(15));
     ui.timerPauseBtn.addEventListener('click', togglePauseRestTimer);
     ui.timerCancelBtn.addEventListener('click', () => {
-      const app = getApp();
-      if (app) app.vibrate(6);
+      vibrateIfAllowed(6);
       stopRestTimer();
     });
 
+    // Pasívne sledovanie prepnutia záložky kvôli bezpečnému uvoľneniu Wake Locku v režime 'on'
+    ['navSteps', 'navDay', 'navTraining'].forEach(navId => {
+      const btn = document.getElementById(navId);
+      if (btn) {
+        btn.addEventListener('click', () => setTimeout(syncWakeLock, 0));
+      }
+    });
+
     document.addEventListener('visibilitychange', () => {
+      syncWakeLock();
       if (document.visibilityState === 'visible' && timer.active && !timer.paused) {
         tickRestTimer();
       }

@@ -627,9 +627,48 @@
               <div class="gym-training-wrap" id="gymTrainingWrap">
               <!-- Hlavička jednotky a výber/vlastný názov -->
               <section class="card training-header-card" aria-label="Tréningová jednotka">
-                <div class="card-top-row">
-                  <h2 class="section-title no-margin">Silový tréning</h2>
-                  <span class="value-subtle" id="trainingDateLabel"></span>
+                <div class="card-top-row training-head-top">
+                  <div class="training-head-title">
+                    <h2 class="section-title no-margin">Silový tréning</h2>
+                    <span class="value-subtle" id="trainingDateLabel"></span>
+                  </div>
+                  <div class="training-head-controls">
+                    <button class="icon-btn training-head-btn" id="trainingViewToggleBtn" type="button" aria-pressed="true" aria-label="Prepnúť zobrazenie po krokoch alebo všetko">Po krokoch</button>
+                    <button class="icon-btn training-head-btn" id="trainingToolsToggleBtn" type="button" aria-expanded="false" aria-controls="trainingToolsPanel" aria-label="Nástroje tréningu">Audio · AOD · ⚙</button>
+                  </div>
+                </div>
+                <div class="training-tools-panel" id="trainingToolsPanel" hidden>
+                  <div class="training-tools-row">
+                    <button class="training-tool-chip" id="trainingSoundToggleBtn" type="button" aria-pressed="true">Audio</button>
+                    <button class="training-tool-chip" id="trainingVibrateToggleBtn" type="button" aria-pressed="true">Vibrácie</button>
+                    <button class="training-tool-chip" id="trainingTestToneBtn" type="button">Test</button>
+                  </div>
+                  <div class="training-tools-slider-row">
+                    <label class="training-tools-label" for="trainingVolumeInput">Hlasitosť</label>
+                    <input class="training-volume-input" id="trainingVolumeInput" type="range" min="0" max="100" value="85" aria-label="Hlasitosť časovača">
+                    <span class="training-volume-val" id="trainingVolumeValue">85 %</span>
+                  </div>
+                  <div class="training-tools-grid">
+                    <div class="training-tools-group">
+                      <span class="training-tools-label">AOD displej</span>
+                      <div class="training-mini-seg" role="group" aria-label="Režim udržania displeja">
+                        <button class="training-mini-seg-btn active" id="trainingAodAutoBtn" type="button" aria-pressed="true">Auto</button>
+                        <button class="training-mini-seg-btn" id="trainingAodOnBtn" type="button" aria-pressed="false">Zap</button>
+                        <button class="training-mini-seg-btn" id="trainingAodOffBtn" type="button" aria-pressed="false">Vyp</button>
+                      </div>
+                    </div>
+                    <div class="training-tools-group">
+                      <span class="training-tools-label">Zaokrúhlenie W</span>
+                      <div class="training-mini-seg is-cols-2" role="group" aria-label="Zaokrúhlenie rozcvičky">
+                        <button class="training-mini-seg-btn active" id="trainingRoundExactBtn" type="button" aria-pressed="true">0,1 kg</button>
+                        <button class="training-mini-seg-btn" id="trainingRoundPlatesBtn" type="button" aria-pressed="false">2,5 kg</button>
+                      </div>
+                    </div>
+                  </div>
+                  <div class="training-tools-footer">
+                    <button class="training-tool-chip" id="trainingWeightStepBtn" type="button" aria-label="Zmeniť krok váhy">Krok: ±2,5 kg</button>
+                    <button class="training-tool-chip is-export" id="trainingExportCsvBtn" type="button">Export CSV</button>
+                  </div>
                 </div>
                 <div class="training-split-meta" id="trainingSplitMeta" hidden></div>
                 <div class="training-workout-chips" id="trainingWorkoutChips" role="group" aria-label="Výber tréningovej jednotky"></div>
@@ -645,6 +684,23 @@
                   >
                   <button class="btn-ghost training-custom-apply-btn" id="trainingCustomApplyBtn" type="button">Použiť</button>
                 </div>
+              </section>
+
+              <!-- Navigácia po krokoch a kruhový priebeh -->
+              <section class="card training-step-nav" id="trainingStepNav" aria-label="Postup tréningom" hidden>
+                <div class="training-step-meta">
+                  <div class="training-ring-wrap" aria-hidden="true">
+                    <svg class="training-ring-svg" viewBox="0 0 28 28" width="28" height="28">
+                      <circle class="training-ring-track" cx="14" cy="14" r="11"></circle>
+                      <circle class="training-ring-arc" cx="14" cy="14" r="11" stroke-dasharray="69.115" stroke-dashoffset="69.115" id="trainingRingArc"></circle>
+                    </svg>
+                  </div>
+                  <div class="training-step-counts">
+                    <span class="training-step-counter" id="trainingStepCounter">1 / 1</span>
+                    <span class="training-step-pct" id="trainingStepPctBadge">0%</span>
+                  </div>
+                </div>
+                <div class="training-step-pills" id="trainingStepPills" role="tablist" aria-label="Výber cviku"></div>
               </section>
 
               <!-- Stav načítania alebo chyby -->
@@ -679,6 +735,13 @@
               <div class="card training-empty-card" id="trainingEmptyState" hidden>
                 <div class="training-empty-title" id="trainingEmptyTitle">Zatiaľ žiadne cviky</div>
                 <p class="training-empty-sub" id="trainingEmptySub">Pridaj cvik ručne alebo vyber inú tréningovú jednotku.</p>
+              </div>
+
+              <!-- Kompaktná lišta prepínania cvikov -->
+              <div class="training-step-bar" id="trainingStepBar" hidden>
+                <button class="btn-ghost training-step-nav-btn" id="trainingStepPrevBtn" type="button">‹ Späť</button>
+                <button class="btn-ghost training-step-timer-btn" id="trainingStepTimerBtn" type="button" aria-label="Časovač pauzy">⏱ Pauza</button>
+                <button class="btn-solid training-step-nav-btn" id="trainingStepNextBtn" type="button">Ďalej ›</button>
               </div>
 
               <!-- Hlavné akcie tréningu -->
@@ -722,15 +785,18 @@
 
       <!-- Neblokujúci rest timer nad spodnou navigáciou (beží aj pri prepnutí záložky) -->
       <div class="rest-timer-bar" id="restTimerBar" role="region" aria-label="Časovač pauzy" hidden>
-        <div class="rest-timer-main">
-          <span class="rest-timer-label" id="restTimerLabel">Pauza</span>
-          <span class="rest-timer-time" id="restTimerTime">0:00</span>
-        </div>
-        <div class="rest-timer-actions">
-          <button class="rest-timer-btn" id="restTimerMinusBtn" type="button" aria-label="Skrátiť pauzu o 15 sekúnd">−15s</button>
-          <button class="rest-timer-btn" id="restTimerPlusBtn" type="button" aria-label="Predĺžiť pauzu o 15 sekúnd">+15s</button>
-          <button class="rest-timer-btn is-toggle" id="restTimerPauseBtn" type="button" aria-label="Pozastaviť časovač">Pauza</button>
-          <button class="rest-timer-btn is-cancel" id="restTimerCancelBtn" type="button" aria-label="Zrušiť časovač">✕</button>
+        <progress class="rest-timer-progress" id="restTimerProgress" max="100" value="0" aria-label="Priebeh pauzy"></progress>
+        <div class="rest-timer-row">
+          <div class="rest-timer-main">
+            <span class="rest-timer-label" id="restTimerLabel">Pauza</span>
+            <span class="rest-timer-time" id="restTimerTime">0:00</span>
+          </div>
+          <div class="rest-timer-actions">
+            <button class="rest-timer-btn" id="restTimerMinusBtn" type="button" aria-label="Skrátiť pauzu o 15 sekúnd">−15s</button>
+            <button class="rest-timer-btn" id="restTimerPlusBtn" type="button" aria-label="Predĺžiť pauzu o 15 sekúnd">+15s</button>
+            <button class="rest-timer-btn is-toggle" id="restTimerPauseBtn" type="button" aria-label="Pozastaviť časovač">Pauza</button>
+            <button class="rest-timer-btn is-cancel" id="restTimerCancelBtn" type="button" aria-label="Zrušiť časovač">✕</button>
+          </div>
         </div>
       </div>
 
