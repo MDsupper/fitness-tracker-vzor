@@ -1,11 +1,12 @@
 'use strict';
 
-const CACHE_NAME = 'kroky-shell-v9';
+const CACHE_NAME = 'kroky-shell-v10';
 const CORE_ASSETS = [
   './',
   './index.html',
   './styles.css',
   './app.js',
+  './training.js',
   './manifest.json',
   './icon-192.png',
   './icon-512.png'
