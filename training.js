@@ -24,6 +24,12 @@
 
   let store = loadStore();
 
+  const ACTIVITY_TYPES = ['Domáci pohyb', 'Kardio', 'Iný šport'];
+  const EFFORT_LABELS = ['', 'Veľmi ľahké', 'Ľahké', 'Stredné', 'Náročné', 'Maximum'];
+  let activityDrafts = {};
+  let activityStatusKind = '';
+  let activityStatusText = '';
+
   const timer = {
     active: false,
     paused: false,
@@ -36,6 +42,167 @@
 
   function getApp() {
     return window.KrokyApp || null;
+  }
+
+  function getActivityProfile() {
+    const app = getApp();
+    if (app && typeof app.getProfile === 'function') {
+      const p = app.getProfile();
+      if (p && typeof p.activityProfile === 'string') {
+        return p.activityProfile;
+      }
+    }
+    return 'steps_only';
+  }
+
+  function getDefaultActivityType(profile) {
+    return profile === 'other_sport' ? 'Iný šport' : 'Domáci pohyb';
+  }
+
+  function getOrCreateActivityDraft(dateKey) {
+    const profile = getActivityProfile();
+    if (dateKey && activityDrafts[dateKey]) {
+      return activityDrafts[dateKey];
+    }
+    const app = getApp();
+    const day = app && typeof app.getEffectiveDay === 'function' ? app.getEffectiveDay(dateKey) : null;
+    const existingType = day && ACTIVITY_TYPES.indexOf(day.activity) !== -1 ? day.activity : null;
+    const draft = {
+      activityType: existingType || getDefaultActivityType(profile),
+      durationMin: day && day.activityDurationMin ? String(day.activityDurationMin) : '',
+      effort: day && day.activityEffort ? Number(day.activityEffort) : null,
+      painNote: day && day.activityPainNote ? String(day.activityPainNote) : ''
+    };
+    if (dateKey) activityDrafts[dateKey] = draft;
+    return draft;
+  }
+
+  function setActivityStatus(kind, text) {
+    activityStatusKind = kind || '';
+    activityStatusText = text || '';
+    renderActivityStatus();
+  }
+
+  function renderActivityStatus() {
+    if (!ui || !ui.activityStatusBox) return;
+    if (!activityStatusText) {
+      ui.activityStatusBox.hidden = true;
+      return;
+    }
+    ui.activityStatusBox.hidden = false;
+    ui.activityStatusBox.className = 'training-status-box' + (activityStatusKind ? ' is-' + activityStatusKind : '');
+    ui.activityStatusText.textContent = activityStatusText;
+  }
+
+  function renderActivityForm() {
+    if (!ui || !ui.activityFormWrap) return;
+    const app = getApp();
+    const dateKey = getActiveDateKey();
+    const draft = getOrCreateActivityDraft(dateKey);
+
+    ui.activityDateLabel.textContent = (app && /^\d{4}-\d{2}-\d{2}$/.test(dateKey))
+      ? app.formatShortDate(dateKey)
+      : dateKey;
+
+    ui.activityTypeBtns.forEach(btn => {
+      const active = draft.activityType === btn.dataset.actType;
+      btn.classList.toggle('active', active);
+      btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+    });
+
+    if (document.activeElement !== ui.activityDurationInput) {
+      ui.activityDurationInput.value = draft.durationMin !== undefined && draft.durationMin !== null
+        ? String(draft.durationMin)
+        : '';
+    }
+
+    ui.activityEffortBtns.forEach(btn => {
+      const eff = parseInt(btn.dataset.effort, 10);
+      const active = draft.effort === eff;
+      btn.classList.toggle('active', active);
+      btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+    });
+    ui.activityEffortHint.textContent = draft.effort
+      ? draft.effort + '/5 · ' + (EFFORT_LABELS[draft.effort] || '')
+      : 'nevyplnené';
+
+    if (document.activeElement !== ui.activityPainInput) {
+      ui.activityPainInput.value = draft.painNote || '';
+    }
+
+    renderActivityStatus();
+
+    const day = app && typeof app.getEffectiveDay === 'function' ? app.getEffectiveDay(dateKey) : null;
+    if (day && day.activity && (day.activityDurationMin || day.activityEffort || day.activityPainNote)) {
+      const parts = [day.activity];
+      if (day.activityDurationMin) parts.push(day.activityDurationMin + ' min');
+      if (day.activityEffort) parts.push('náročnosť ' + day.activityEffort + '/5');
+      if (day.activityPainNote) parts.push('pozn.: ' + day.activityPainNote);
+      ui.activitySavedSummary.textContent = parts.join(' · ');
+      ui.activityCurrentCard.hidden = false;
+    } else {
+      ui.activityCurrentCard.hidden = true;
+      ui.activitySavedSummary.textContent = '';
+    }
+  }
+
+  function handleSaveActivity() {
+    const app = getApp();
+    if (!app) return;
+    const dateKey = getActiveDateKey();
+    const draft = getOrCreateActivityDraft(dateKey);
+
+    const activityType = ACTIVITY_TYPES.indexOf(draft.activityType) !== -1
+      ? draft.activityType
+      : getDefaultActivityType(getActivityProfile());
+
+    const durRaw = ui.activityDurationInput ? ui.activityDurationInput.value.trim() : String(draft.durationMin || '').trim();
+    const durVal = parseIntValue(durRaw);
+    if (durVal === null || durVal < 1 || durVal > 600) {
+      app.showToast('Zadaj trvanie od 1 do 600 minút.');
+      if (ui.activityDurationInput) ui.activityDurationInput.focus();
+      return;
+    }
+
+    const effVal = draft.effort !== null && draft.effort !== undefined ? parseIntValue(draft.effort) : null;
+    if (effVal === null || effVal < 1 || effVal > 5) {
+      app.showToast('Vyber náročnosť od 1 do 5.');
+      return;
+    }
+
+    const painRaw = ui.activityPainInput ? ui.activityPainInput.value.trim().slice(0, 200) : String(draft.painNote || '').trim().slice(0, 200);
+    draft.activityType = activityType;
+    draft.durationMin = String(durVal);
+    draft.effort = effVal;
+    draft.painNote = painRaw;
+
+    const payload = {
+      activityType: activityType,
+      durationMin: durVal,
+      effort: effVal,
+      painNote: painRaw || ''
+    };
+
+    app.vibrate(12);
+    setActivityStatus('ok', 'Pohyb pridaný do fronty uloženia…');
+    if (typeof app.enqueueActivityOp === 'function') {
+      app.enqueueActivityOp(dateKey, payload, activityType + ' · ' + durVal + ' min');
+    }
+    renderActivityForm();
+  }
+
+  function handleActivitySavedEvent(ev) {
+    const res = ev && ev.detail ? ev.detail : null;
+    const day = res && res.day ? res.day : null;
+    if (day && day.key) {
+      delete activityDrafts[day.key];
+    }
+    const labelParts = [];
+    if (day && day.activity) labelParts.push(day.activity);
+    if (day && day.activityDurationMin) labelParts.push(day.activityDurationMin + ' min');
+    if (day && day.activityEffort) labelParts.push('náročnosť ' + day.activityEffort + '/5');
+    setActivityStatus('ok', labelParts.length > 0 ? 'Uložené: ' + labelParts.join(' · ') : 'Pohyb uložený.');
+    if (ui) renderActivityForm();
   }
 
   function defaultStore() {
@@ -856,6 +1023,26 @@
 
   function render() {
     if (!ui) return;
+    const profile = getActivityProfile();
+    const isGym = profile === 'gym';
+    const isSimpleActivity = profile === 'home_light' || profile === 'other_sport';
+
+    if (ui.gymWrap) ui.gymWrap.hidden = !isGym;
+    if (ui.activityFormWrap) ui.activityFormWrap.hidden = !isSimpleActivity;
+
+    if (!isGym && timer.active) {
+      stopRestTimer();
+    }
+
+    if (isSimpleActivity) {
+      renderActivityForm();
+      return;
+    }
+
+    if (!isGym) {
+      return;
+    }
+
     const app = getApp();
     const dateKey = getActiveDateKey();
     const draft = getOrCreateDraft(dateKey);
@@ -1193,7 +1380,7 @@
   function onTabActivated() {
     if (!initialized) init();
     render();
-    if (!hasFetchedThisSession) {
+    if (getActivityProfile() === 'gym' && !hasFetchedThisSession) {
       fetchTraining(false);
     }
   }
@@ -1202,13 +1389,28 @@
     if (!initialized) return;
     expandedSetKeys = {};
     customRowOpen = false;
+    setActivityStatus('', '');
     render();
   }
 
   function onRefresh() {
     if (!initialized) return;
-    if (hasFetchedThisSession) {
+    if (getActivityProfile() === 'gym' && hasFetchedThisSession) {
       fetchTraining(true);
+    }
+  }
+
+  function onProfileUpdated() {
+    if (!initialized) return;
+    render();
+    const app = getApp();
+    if (
+      getActivityProfile() === 'gym' &&
+      !hasFetchedThisSession &&
+      app && app.getState && app.getState().activeTab === 'training' &&
+      app.getConfig && app.getConfig()
+    ) {
+      fetchTraining(false);
     }
   }
 
@@ -1218,6 +1420,9 @@
     isLoading = false;
     statusKind = '';
     statusText = '';
+    activityDrafts = {};
+    activityStatusKind = '';
+    activityStatusText = '';
     showRetry = false;
     customRowOpen = false;
     expandedSetKeys = {};
@@ -1234,6 +1439,20 @@
 
     ui = {
       panel: panel,
+      gymWrap: document.getElementById('gymTrainingWrap'),
+      activityFormWrap: document.getElementById('activityFormWrap'),
+      activityDateLabel: document.getElementById('activityDateLabel'),
+      activityTypeBtns: Array.from(document.querySelectorAll('#activityTypeRow .seg-btn')),
+      activityDurationInput: document.getElementById('activityDurationInput'),
+      activityPresetBtns: Array.from(document.querySelectorAll('[data-duration-preset]')),
+      activityEffortHint: document.getElementById('activityEffortHint'),
+      activityEffortBtns: Array.from(document.querySelectorAll('#activityEffortRow .activity-effort-btn')),
+      activityPainInput: document.getElementById('activityPainInput'),
+      activitySaveBtn: document.getElementById('activitySaveBtn'),
+      activityStatusBox: document.getElementById('activityStatusBox'),
+      activityStatusText: document.getElementById('activityStatusText'),
+      activityCurrentCard: document.getElementById('activityCurrentCard'),
+      activitySavedSummary: document.getElementById('activitySavedSummary'),
       dateLabel: document.getElementById('trainingDateLabel'),
       splitMeta: document.getElementById('trainingSplitMeta'),
       workoutChips: document.getElementById('trainingWorkoutChips'),
@@ -1297,6 +1516,61 @@
 
     ui.saveBtn.addEventListener('click', handleSaveTraining);
 
+    if (ui.activityTypeBtns) {
+      ui.activityTypeBtns.forEach(btn => {
+        btn.addEventListener('click', () => {
+          const draft = getOrCreateActivityDraft(getActiveDateKey());
+          draft.activityType = btn.dataset.actType;
+          const app = getApp();
+          if (app) app.vibrate(6);
+          renderActivityForm();
+        });
+      });
+    }
+
+    if (ui.activityDurationInput) {
+      ui.activityDurationInput.addEventListener('input', () => {
+        const draft = getOrCreateActivityDraft(getActiveDateKey());
+        draft.durationMin = ui.activityDurationInput.value;
+      });
+    }
+
+    if (ui.activityPresetBtns) {
+      ui.activityPresetBtns.forEach(btn => {
+        btn.addEventListener('click', () => {
+          const draft = getOrCreateActivityDraft(getActiveDateKey());
+          draft.durationMin = btn.dataset.durationPreset;
+          if (ui.activityDurationInput) ui.activityDurationInput.value = draft.durationMin;
+          const app = getApp();
+          if (app) app.vibrate(6);
+        });
+      });
+    }
+
+    if (ui.activityEffortBtns) {
+      ui.activityEffortBtns.forEach(btn => {
+        btn.addEventListener('click', () => {
+          const draft = getOrCreateActivityDraft(getActiveDateKey());
+          const val = parseInt(btn.dataset.effort, 10);
+          draft.effort = draft.effort === val ? null : val;
+          const app = getApp();
+          if (app) app.vibrate(6);
+          renderActivityForm();
+        });
+      });
+    }
+
+    if (ui.activityPainInput) {
+      ui.activityPainInput.addEventListener('input', () => {
+        const draft = getOrCreateActivityDraft(getActiveDateKey());
+        draft.painNote = ui.activityPainInput.value;
+      });
+    }
+
+    if (ui.activitySaveBtn) {
+      ui.activitySaveBtn.addEventListener('click', handleSaveActivity);
+    }
+
     ui.timerMinusBtn.addEventListener('click', () => adjustRestTimer(-15));
     ui.timerPlusBtn.addEventListener('click', () => adjustRestTimer(15));
     ui.timerPauseBtn.addEventListener('click', togglePauseRestTimer);
@@ -1313,6 +1587,7 @@
     });
 
     window.addEventListener('kroky:training-saved', handleTrainingSavedEvent);
+    window.addEventListener('kroky:activity-saved', handleActivitySavedEvent);
 
     initialized = true;
     renderTimerBar();
@@ -1328,6 +1603,7 @@
     onTabActivated: onTabActivated,
     onDateChanged: onDateChanged,
     onRefresh: onRefresh,
+    onProfileUpdated: onProfileUpdated,
     onConfigCleared: onConfigCleared
   };
 
