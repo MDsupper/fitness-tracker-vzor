@@ -57,6 +57,7 @@
               <p class="setup-error" id="setupError" hidden></p>
 
               <button class="btn-solid" id="setupSaveBtn" type="submit">Uložiť a pripojiť</button>
+              <button class="btn-ghost" id="setupModulesBtn" type="button" aria-haspopup="dialog" aria-controls="modulesModalBackdrop">Čo sledovať</button>
               <button class="btn-ghost" id="setupCancelBtn" type="button" hidden>Späť</button>
               <button class="btn-danger-ghost" id="setupClearBtn" type="button" hidden>Vymazať uložený token z mobilu</button>
             </form>
@@ -431,6 +432,242 @@
                 </section>
               </div>
 
+              <!-- Režim dňa 5+2 (len pri dietMode === '5_2_maintenance') -->
+              <section class="card day-card day-kind-card" id="dayKindCard" aria-label="Režim dňa" hidden>
+                <div class="card-top-row">
+                  <h2 class="section-title no-margin">Režim dňa</h2>
+                  <span class="value-subtle" id="dayKindHint"></span>
+                </div>
+                <div class="segmented day-kind-segmented" id="dayKindRow" role="group" aria-label="Typ dňa 5+2">
+                  <button class="seg-btn" type="button" data-day-kind="deficit" aria-pressed="false">Deficit</button>
+                  <button class="seg-btn" type="button" data-day-kind="maintenance" aria-pressed="false">Údržba</button>
+                  <button class="seg-btn" type="button" data-day-kind="off_regime" aria-pressed="false">Mimo</button>
+                </div>
+                <div class="day-kind-note" id="dayKindNote" hidden></div>
+              </section>
+
+              <!-- Jedlo a obed — kotvy a rýchly odhad obeda vonku (pri mealStructure === 'hybrid_anchors') -->
+              <section class="card day-card meal-anchors-card" id="mealAnchorsCard" aria-label="Jedlo a obed" hidden>
+                <div class="card-top-row">
+                  <h2 class="section-title no-margin">Jedlo a obed</h2>
+                  <span class="value-subtle" id="mealAnchorsHint"></span>
+                </div>
+                <div class="meal-anchor-list">
+                  <div class="meal-anchor-row" role="group" aria-label="Raňajky">
+                    <span class="meal-anchor-label">Raňajky</span>
+                    <div class="meal-anchor-btns">
+                      <button class="anchor-chip" type="button" data-anchor-field="anchorBreakfast" data-anchor-val="anchor" aria-pressed="false">Kotva</button>
+                      <button class="anchor-chip" type="button" data-anchor-field="anchorBreakfast" data-anchor-val="estimate" aria-pressed="false">Odhad</button>
+                      <button class="anchor-chip is-clear" type="button" data-anchor-field="anchorBreakfast" data-anchor-val="none" aria-label="Vymazať raňajky" aria-pressed="false">✕</button>
+                    </div>
+                  </div>
+                  <div class="meal-anchor-row" role="group" aria-label="Obed">
+                    <span class="meal-anchor-label">Obed</span>
+                    <div class="meal-anchor-btns">
+                      <button class="anchor-chip" type="button" data-anchor-field="lunchSource" data-anchor-val="home_anchor" aria-pressed="false">Doma</button>
+                      <button class="anchor-chip" type="button" data-anchor-field="lunchSource" data-anchor-val="restaurant" aria-pressed="false">Vonku</button>
+                      <button class="anchor-chip" type="button" data-anchor-field="lunchSource" data-anchor-val="estimate" aria-pressed="false">Odhad</button>
+                    </div>
+                  </div>
+                  <div class="meal-anchor-row" role="group" aria-label="Večera">
+                    <span class="meal-anchor-label">Večera</span>
+                    <div class="meal-anchor-btns">
+                      <button class="anchor-chip" type="button" data-anchor-field="anchorDinner" data-anchor-val="anchor" aria-pressed="false">Kotva</button>
+                      <button class="anchor-chip" type="button" data-anchor-field="anchorDinner" data-anchor-val="estimate" aria-pressed="false">Odhad</button>
+                      <button class="anchor-chip is-clear" type="button" data-anchor-field="anchorDinner" data-anchor-val="none" aria-label="Vymazať večeru" aria-pressed="false">✕</button>
+                    </div>
+                  </div>
+                </div>
+                <div class="restaurant-lunch-wrap" id="restaurantLunchWrap" hidden>
+                  <div class="restaurant-lunch-head">Obed vonku · čo bolo na tanieri</div>
+                  <div class="lunch-flags-grid" id="lunchFlagsRow" role="group" aria-label="Zloženie obeda vonku">
+                    <button class="flag-chip lunch-flag-chip" type="button" data-lunch-flag="soup" aria-pressed="false">Polievka</button>
+                    <button class="flag-chip lunch-flag-chip" type="button" data-lunch-flag="fried" aria-pressed="false">Vyprážané</button>
+                    <button class="flag-chip lunch-flag-chip" type="button" data-lunch-flag="sauce_fat" aria-pressed="false">Omáčka / tuk</button>
+                    <button class="flag-chip lunch-flag-chip" type="button" data-lunch-flag="sweet_drink" aria-pressed="false">Sladený nápoj</button>
+                    <button class="flag-chip lunch-flag-chip" type="button" data-lunch-flag="alcohol_drink" aria-pressed="false">Alko nápoj</button>
+                    <button class="flag-chip lunch-flag-chip" type="button" data-lunch-flag="dessert_snack" aria-pressed="false">Dezert / snack</button>
+                  </div>
+                  <label class="lunch-menu-field">
+                    <span class="lunch-menu-label">Názov z menu (voliteľné)</span>
+                    <input
+                      class="manual-input lunch-menu-input"
+                      id="lunchMenuNoteInput"
+                      type="text"
+                      maxlength="120"
+                      placeholder="Napr. denné menu, kuracie s ryžou"
+                      autocomplete="off"
+                    >
+                  </label>
+                  <div class="lunch-estimate-box">
+                    <div class="lunch-estimate-text" id="lunchEstimateText">Odhad obeda: ~550–750 kcal (nízka istota)</div>
+                    <button class="btn-solid lunch-apply-btn" id="applyLunchEstimateBtn" type="button">Započítať odhad (700 kcal)</button>
+                  </div>
+                </div>
+              </section>
+
+              <!-- Voliteľné sacharidy a tuky pre hybrid_anchors / family_flexible (pri zapnutom module protein_g) -->
+              <section class="card day-card optional-macros-card" id="optionalMacrosCard" aria-label="Doplnkové makrá" hidden>
+                <div class="card-top-row">
+                  <h2 class="section-title no-margin">Sacharidy a tuky</h2>
+                  <span class="value-subtle">voliteľné</span>
+                </div>
+                <div class="macro-inputs-grid is-cols-2">
+                  <label class="macro-field">
+                    <span class="macro-field-label">Sacharidy (g)</span>
+                    <input
+                      class="manual-input macro-input"
+                      id="optCarbsInput"
+                      type="text"
+                      inputmode="numeric"
+                      maxlength="4"
+                      placeholder="—"
+                      autocomplete="off"
+                      aria-label="Sacharidy v gramoch (voliteľné)"
+                    >
+                  </label>
+                  <label class="macro-field">
+                    <span class="macro-field-label">Tuky (g)</span>
+                    <input
+                      class="manual-input macro-input"
+                      id="optFatInput"
+                      type="text"
+                      inputmode="numeric"
+                      maxlength="3"
+                      placeholder="—"
+                      autocomplete="off"
+                      aria-label="Tuky v gramoch (voliteľné)"
+                    >
+                  </label>
+                </div>
+              </section>
+
+              <!-- Režim batch_exact: 4 sloty kódov jedál (R, O, S, V) + voliteľné makrá (Kcal, B, S, T) -->
+              <section class="card day-card batch-exact-card" id="batchExactCard" aria-label="Kódy jedál a makrá" hidden>
+                <div class="card-top-row">
+                  <h2 class="section-title no-margin">Kódy jedál a makrá</h2>
+                  <span class="value-subtle" id="batchExactHint">voliteľné</span>
+                </div>
+                <div class="meal-slots-grid" role="group" aria-label="Sloty kódov jedál">
+                  <label class="meal-slot-field">
+                    <span class="meal-slot-label">R · Raňajky</span>
+                    <input
+                      class="manual-input meal-slot-input"
+                      id="mealSlotR"
+                      type="text"
+                      maxlength="28"
+                      placeholder="R1-T"
+                      autocomplete="off"
+                      data-meal-slot="r"
+                    >
+                  </label>
+                  <label class="meal-slot-field">
+                    <span class="meal-slot-label">O · Obed</span>
+                    <input
+                      class="manual-input meal-slot-input"
+                      id="mealSlotO"
+                      type="text"
+                      maxlength="28"
+                      placeholder="O2-T"
+                      autocomplete="off"
+                      data-meal-slot="o"
+                    >
+                  </label>
+                  <label class="meal-slot-field">
+                    <span class="meal-slot-label">S · Snack</span>
+                    <input
+                      class="manual-input meal-slot-input"
+                      id="mealSlotS"
+                      type="text"
+                      maxlength="28"
+                      placeholder="S1"
+                      autocomplete="off"
+                      data-meal-slot="s"
+                    >
+                  </label>
+                  <label class="meal-slot-field">
+                    <span class="meal-slot-label">V · Večera</span>
+                    <input
+                      class="manual-input meal-slot-input"
+                      id="mealSlotV"
+                      type="text"
+                      maxlength="28"
+                      placeholder="V3-T"
+                      autocomplete="off"
+                      data-meal-slot="v"
+                    >
+                  </label>
+                </div>
+                <div class="meal-codes-fallback" id="mealCodesFallbackWrap" hidden>
+                  <label class="meal-slot-field">
+                    <span class="meal-slot-label">Kódy jedál (pôvodný zápis)</span>
+                    <input
+                      class="manual-input meal-slot-input"
+                      id="mealCodesRawInput"
+                      type="text"
+                      maxlength="120"
+                      placeholder="R1-T | O2-T | S1 | V3-T"
+                      autocomplete="off"
+                    >
+                  </label>
+                </div>
+                <div class="macro-inputs-grid" role="group" aria-label="Voliteľné makrá dňa">
+                  <label class="macro-field">
+                    <span class="macro-field-label">Kcal</span>
+                    <input
+                      class="manual-input macro-input"
+                      id="batchKcalInput"
+                      type="text"
+                      inputmode="numeric"
+                      maxlength="5"
+                      placeholder="—"
+                      autocomplete="off"
+                      aria-label="Kalórie v kcal (voliteľné)"
+                    >
+                  </label>
+                  <label class="macro-field">
+                    <span class="macro-field-label">Bielkoviny (g)</span>
+                    <input
+                      class="manual-input macro-input"
+                      id="batchProteinInput"
+                      type="text"
+                      inputmode="numeric"
+                      maxlength="3"
+                      placeholder="—"
+                      autocomplete="off"
+                      aria-label="Bielkoviny v gramoch (voliteľné)"
+                    >
+                  </label>
+                  <label class="macro-field">
+                    <span class="macro-field-label">Sacharidy (g)</span>
+                    <input
+                      class="manual-input macro-input"
+                      id="batchCarbsInput"
+                      type="text"
+                      inputmode="numeric"
+                      maxlength="4"
+                      placeholder="—"
+                      autocomplete="off"
+                      aria-label="Sacharidy v gramoch (voliteľné)"
+                    >
+                  </label>
+                  <label class="macro-field">
+                    <span class="macro-field-label">Tuky (g)</span>
+                    <input
+                      class="manual-input macro-input"
+                      id="batchFatInput"
+                      type="text"
+                      inputmode="numeric"
+                      maxlength="3"
+                      placeholder="—"
+                      autocomplete="off"
+                      aria-label="Tuky v gramoch (voliteľné)"
+                    >
+                  </label>
+                </div>
+                <div class="batch-exact-note">Každé pole je voliteľné — prázdne sa vymaže a neblokuje uloženie.</div>
+              </section>
+
               <!-- Príznaky retencie (spoločná karta pre oba režimy) -->
               <section class="card day-card retention-card" id="retentionCard" aria-label="Príznaky retencie">
                 <div class="card-top-row">
@@ -452,20 +689,246 @@
                 </div>
                 <div class="segmented activity-segmented" id="activityRow" role="group" aria-label="Typ aktivity">
                   <button class="seg-btn" type="button" data-activity="Relax" aria-pressed="false">Relax</button>
+                  <button class="seg-btn" type="button" data-activity="Domáci pohyb" aria-pressed="false" hidden>Domáci pohyb</button>
+                  <button class="seg-btn" type="button" data-activity="Iný šport" aria-pressed="false" hidden>Iný šport</button>
                   <button class="seg-btn" type="button" data-activity="Silový trening" aria-pressed="false">Silový</button>
                   <button class="seg-btn" type="button" data-activity="Kardio" aria-pressed="false">Kardio</button>
                 </div>
-                <div class="workout-row" id="workoutRow" role="group" aria-label="Typ silového tréningu" hidden>
-                  <button class="chip-btn" type="button" data-workout="Full Body A" aria-pressed="false">Full Body A</button>
-                  <button class="chip-btn" type="button" data-workout="Full Body B" aria-pressed="false">Full Body B</button>
-                  <button class="chip-btn" type="button" data-workout="Full Body C" aria-pressed="false">Full Body C</button>
-                </div>
+                <div class="workout-row" id="workoutRow" role="group" aria-label="Typ silového tréningu" hidden></div>
               </section>
+
+              <!-- Lokálny výber sledovaných hodnôt -->
+              <div class="day-modules-bar">
+                <button class="day-modules-btn" id="dayModulesBtn" type="button" aria-haspopup="dialog" aria-controls="modulesModalBackdrop">
+                  <span class="day-modules-btn-label">Čo sledovať</span>
+                  <span class="day-modules-btn-meta" id="dayModulesMeta">7/10</span>
+                </button>
+              </div>
 
               <!-- 10. Jednotný stav uloženia (rovnaký zdroj ako horný indikátor, skrytý v kľude) -->
               <div class="day-save-status" id="daySaveStatus" role="status" aria-live="polite" hidden>
                 <span class="dot ok" id="daySaveDot" aria-hidden="true"></span>
                 <span id="daySaveText"></span>
+              </div>
+            </section>
+
+            <!-- OBRAZOVKA: POHYB / TRÉNING -->
+            <section class="tab-panel panel-training" id="panelTraining" data-module="training" aria-label="Pohyb a tréning" hidden>
+              <!-- Jednoduchý formulár pohybu (home_light / other_sport) -->
+              <div class="activity-form-wrap" id="activityFormWrap" hidden>
+                <section class="card training-header-card" aria-label="Záznam pohybu">
+                  <div class="card-top-row">
+                    <h2 class="section-title no-margin">Pohyb</h2>
+                    <span class="value-subtle" id="activityDateLabel"></span>
+                  </div>
+                  <p class="activity-form-sub">Krátky záznam bez sérií a počítania váh.</p>
+
+                  <div class="activity-form-group">
+                    <span class="field-label">Typ aktivity</span>
+                    <div class="segmented activity-type-segmented" id="activityTypeRow" role="group" aria-label="Typ pohybovej aktivity">
+                      <button class="seg-btn" type="button" data-act-type="Domáci pohyb" aria-pressed="false">Domáci pohyb</button>
+                      <button class="seg-btn" type="button" data-act-type="Kardio" aria-pressed="false">Kardio</button>
+                      <button class="seg-btn" type="button" data-act-type="Iný šport" aria-pressed="false">Iný šport</button>
+                    </div>
+                  </div>
+
+                  <div class="activity-form-group">
+                    <label class="field-label" for="activityDurationInput">Trvanie (min)</label>
+                    <div class="activity-duration-row">
+                      <input
+                        class="manual-input activity-duration-input"
+                        id="activityDurationInput"
+                        type="text"
+                        inputmode="numeric"
+                        maxlength="3"
+                        placeholder="Napr. 30"
+                        autocomplete="off"
+                      >
+                      <div class="activity-preset-btns" role="group" aria-label="Rýchly výber trvania">
+                        <button class="mini-step-btn activity-preset-btn" type="button" data-duration-preset="20">20m</button>
+                        <button class="mini-step-btn activity-preset-btn" type="button" data-duration-preset="30">30m</button>
+                        <button class="mini-step-btn activity-preset-btn" type="button" data-duration-preset="45">45m</button>
+                        <button class="mini-step-btn activity-preset-btn" type="button" data-duration-preset="60">60m</button>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div class="activity-form-group">
+                    <div class="card-top-row">
+                      <span class="field-label">Náročnosť (1–5)</span>
+                      <span class="value-subtle" id="activityEffortHint">nevyplnené</span>
+                    </div>
+                    <div class="rating-row" id="activityEffortRow" role="group" aria-label="Náročnosť pohybu od 1 do 5">
+                      <button class="rating-btn activity-effort-btn" type="button" data-effort="1" aria-pressed="false" aria-label="Náročnosť 1 z 5">1</button>
+                      <button class="rating-btn activity-effort-btn" type="button" data-effort="2" aria-pressed="false" aria-label="Náročnosť 2 z 5">2</button>
+                      <button class="rating-btn activity-effort-btn" type="button" data-effort="3" aria-pressed="false" aria-label="Náročnosť 3 z 5">3</button>
+                      <button class="rating-btn activity-effort-btn" type="button" data-effort="4" aria-pressed="false" aria-label="Náročnosť 4 z 5">4</button>
+                      <button class="rating-btn activity-effort-btn" type="button" data-effort="5" aria-pressed="false" aria-label="Náročnosť 5 z 5">5</button>
+                    </div>
+                  </div>
+
+                  <div class="activity-form-group">
+                    <label class="field-label" for="activityPainInput">Bolesť / obmedzenie (voliteľné)</label>
+                    <input
+                      class="manual-input activity-pain-input"
+                      id="activityPainInput"
+                      type="text"
+                      maxlength="200"
+                      placeholder="Napr. mierne koleno alebo všetko ok"
+                      autocomplete="off"
+                    >
+                  </div>
+
+                  <button class="btn-solid activity-save-btn" id="activitySaveBtn" type="button">Uložiť pohyb</button>
+                </section>
+
+                <div class="training-status-box" id="activityStatusBox" role="status" aria-live="polite" hidden>
+                  <span class="training-status-text" id="activityStatusText"></span>
+                </div>
+
+                <section class="card training-summary-card" id="activityCurrentCard" aria-label="Uložený pohyb dňa" hidden>
+                  <div class="card-top-row">
+                    <h2 class="section-title no-margin">Záznam vybraného dňa</h2>
+                  </div>
+                  <div class="activity-saved-summary" id="activitySavedSummary"></div>
+                </section>
+              </div>
+
+              <!-- Plný silový denník (len pre activityProfile === 'gym') -->
+              <div class="gym-training-wrap" id="gymTrainingWrap">
+              <!-- Hlavička jednotky a výber/vlastný názov -->
+              <section class="card training-header-card" aria-label="Tréningová jednotka">
+                <div class="card-top-row training-head-top">
+                  <div class="training-head-title">
+                    <h2 class="section-title no-margin">Silový tréning</h2>
+                    <span class="value-subtle" id="trainingDateLabel"></span>
+                  </div>
+                  <div class="training-head-controls">
+                    <button class="icon-btn training-head-btn" id="trainingViewToggleBtn" type="button" aria-pressed="true" aria-label="Prepnúť zobrazenie po krokoch alebo všetko">Po krokoch</button>
+                    <button class="icon-btn training-head-btn" id="trainingToolsToggleBtn" type="button" aria-expanded="false" aria-controls="trainingToolsPanel" aria-label="Nástroje tréningu">Audio · AOD · ⚙</button>
+                  </div>
+                </div>
+                <div class="training-tools-panel" id="trainingToolsPanel" hidden>
+                  <div class="training-tools-row">
+                    <button class="training-tool-chip" id="trainingSoundToggleBtn" type="button" aria-pressed="true">Audio</button>
+                    <button class="training-tool-chip" id="trainingVibrateToggleBtn" type="button" aria-pressed="true">Vibrácie</button>
+                    <button class="training-tool-chip" id="trainingTestToneBtn" type="button">Test</button>
+                  </div>
+                  <div class="training-tools-slider-row">
+                    <label class="training-tools-label" for="trainingVolumeInput">Hlasitosť</label>
+                    <input class="training-volume-input" id="trainingVolumeInput" type="range" min="0" max="100" value="85" aria-label="Hlasitosť časovača">
+                    <span class="training-volume-val" id="trainingVolumeValue">85 %</span>
+                  </div>
+                  <div class="training-tools-grid">
+                    <div class="training-tools-group">
+                      <span class="training-tools-label">AOD displej</span>
+                      <div class="training-mini-seg" role="group" aria-label="Režim udržania displeja">
+                        <button class="training-mini-seg-btn active" id="trainingAodAutoBtn" type="button" aria-pressed="true">Auto</button>
+                        <button class="training-mini-seg-btn" id="trainingAodOnBtn" type="button" aria-pressed="false">Zap</button>
+                        <button class="training-mini-seg-btn" id="trainingAodOffBtn" type="button" aria-pressed="false">Vyp</button>
+                      </div>
+                    </div>
+                    <div class="training-tools-group">
+                      <span class="training-tools-label">Zaokrúhlenie W</span>
+                      <div class="training-mini-seg is-cols-2" role="group" aria-label="Zaokrúhlenie rozcvičky">
+                        <button class="training-mini-seg-btn active" id="trainingRoundExactBtn" type="button" aria-pressed="true">0,1 kg</button>
+                        <button class="training-mini-seg-btn" id="trainingRoundPlatesBtn" type="button" aria-pressed="false">2,5 kg</button>
+                      </div>
+                    </div>
+                  </div>
+                  <div class="training-tools-footer">
+                    <button class="training-tool-chip" id="trainingWeightStepBtn" type="button" aria-label="Zmeniť krok váhy">Krok: ±2,5 kg</button>
+                    <button class="training-tool-chip is-export" id="trainingExportCsvBtn" type="button">Export CSV</button>
+                  </div>
+                </div>
+                <div class="training-split-meta" id="trainingSplitMeta" hidden></div>
+                <div class="training-workout-chips" id="trainingWorkoutChips" role="group" aria-label="Výber tréningovej jednotky"></div>
+                <div class="training-custom-row" id="trainingCustomRow" hidden>
+                  <input
+                    class="manual-input training-custom-input"
+                    id="trainingCustomInput"
+                    type="text"
+                    maxlength="60"
+                    placeholder="Vlastný názov jednotky"
+                    autocomplete="off"
+                    aria-label="Vlastný názov tréningovej jednotky"
+                  >
+                  <button class="btn-ghost training-custom-apply-btn" id="trainingCustomApplyBtn" type="button">Použiť</button>
+                </div>
+              </section>
+
+              <!-- Navigácia po krokoch a kruhový priebeh -->
+              <section class="card training-step-nav" id="trainingStepNav" aria-label="Postup tréningom" hidden>
+                <div class="training-step-meta">
+                  <div class="training-ring-wrap" aria-hidden="true">
+                    <svg class="training-ring-svg" viewBox="0 0 28 28" width="28" height="28">
+                      <circle class="training-ring-track" cx="14" cy="14" r="11"></circle>
+                      <circle class="training-ring-arc" cx="14" cy="14" r="11" stroke-dasharray="69.115" stroke-dashoffset="69.115" id="trainingRingArc"></circle>
+                    </svg>
+                  </div>
+                  <div class="training-step-counts">
+                    <span class="training-step-counter" id="trainingStepCounter">1 / 1</span>
+                    <span class="training-step-pct" id="trainingStepPctBadge">0%</span>
+                  </div>
+                </div>
+                <div class="training-step-pills" id="trainingStepPills" role="tablist" aria-label="Výber cviku"></div>
+              </section>
+
+              <!-- Stav načítania alebo chyby -->
+              <div class="training-status-box" id="trainingStatusBox" role="status" aria-live="polite" hidden>
+                <span class="training-status-text" id="trainingStatusText"></span>
+                <button class="icon-btn training-retry-btn" id="trainingRetryBtn" type="button" hidden>Skúsiť znova</button>
+              </div>
+
+              <!-- Živý súhrn pracovného objemu (prísne len working série) -->
+              <section class="card training-summary-card" id="trainingSummaryCard" aria-label="Súhrn pracovného objemu">
+                <div class="training-summary-grid">
+                  <div class="training-summary-stat">
+                    <span class="training-summary-label">Prac. série</span>
+                    <span class="training-summary-val" id="trainingWorkingSets">0</span>
+                  </div>
+                  <div class="training-summary-stat">
+                    <span class="training-summary-label">Objem (kg)</span>
+                    <span class="training-summary-val" id="trainingWorkingVolume">0 kg</span>
+                  </div>
+                  <div class="training-summary-stat">
+                    <span class="training-summary-label">Dokončené</span>
+                    <span class="training-summary-val" id="trainingDoneSets">0/0</span>
+                  </div>
+                </div>
+                <div class="training-summary-note" id="trainingSummaryNote">Do objemu sa počítajú len pracovné série (W).</div>
+              </section>
+
+              <!-- Zoznam kariet cvikov -->
+              <div class="training-exercises" id="trainingExercises"></div>
+
+              <!-- Prázdny stav -->
+              <div class="card training-empty-card" id="trainingEmptyState" hidden>
+                <div class="training-empty-title" id="trainingEmptyTitle">Zatiaľ žiadne cviky</div>
+                <p class="training-empty-sub" id="trainingEmptySub">Pridaj cvik ručne alebo vyber inú tréningovú jednotku.</p>
+              </div>
+
+              <!-- Kompaktná lišta prepínania cvikov -->
+              <div class="training-step-bar" id="trainingStepBar" hidden>
+                <button class="btn-ghost training-step-nav-btn" id="trainingStepPrevBtn" type="button">‹ Späť</button>
+                <button class="btn-ghost training-step-timer-btn" id="trainingStepTimerBtn" type="button" aria-label="Časovač pauzy">⏱ Pauza</button>
+                <button class="btn-solid training-step-nav-btn" id="trainingStepNextBtn" type="button">Ďalej ›</button>
+              </div>
+
+              <!-- Hlavné akcie tréningu -->
+              <div class="training-actions-bar">
+                <button class="btn-ghost training-add-ex-btn" id="trainingAddExerciseBtn" type="button">+ Pridať cvik</button>
+                <button class="btn-solid training-save-btn" id="trainingSaveBtn" type="button">Uložiť tréning</button>
+              </div>
+
+              <!-- História posledných sedení -->
+              <section class="card training-history-card" aria-label="Posledné tréningy">
+                <div class="card-top-row">
+                  <h2 class="section-title no-margin">Posledné sedenia</h2>
+                  <span class="value-subtle" id="trainingHistoryMeta"></span>
+                </div>
+                <div class="training-history-list" id="trainingHistory"></div>
+              </section>
               </div>
             </section>
           </div>
@@ -491,6 +954,23 @@
         <button class="btn-solid editor-done-btn" id="editorDoneBtn" type="button">Hotovo</button>
       </section>
 
+      <!-- Neblokujúci rest timer nad spodnou navigáciou (beží aj pri prepnutí záložky) -->
+      <div class="rest-timer-bar" id="restTimerBar" role="region" aria-label="Časovač pauzy" hidden>
+        <progress class="rest-timer-progress" id="restTimerProgress" max="100" value="0" aria-label="Priebeh pauzy"></progress>
+        <div class="rest-timer-row">
+          <div class="rest-timer-main">
+            <span class="rest-timer-label" id="restTimerLabel">Pauza</span>
+            <span class="rest-timer-time" id="restTimerTime">0:00</span>
+          </div>
+          <div class="rest-timer-actions">
+            <button class="rest-timer-btn" id="restTimerMinusBtn" type="button" aria-label="Skrátiť pauzu o 15 sekúnd">−15s</button>
+            <button class="rest-timer-btn" id="restTimerPlusBtn" type="button" aria-label="Predĺžiť pauzu o 15 sekúnd">+15s</button>
+            <button class="rest-timer-btn is-toggle" id="restTimerPauseBtn" type="button" aria-label="Pozastaviť časovač">Pauza</button>
+            <button class="rest-timer-btn is-cancel" id="restTimerCancelBtn" type="button" aria-label="Zrušiť časovač">✕</button>
+          </div>
+        </div>
+      </div>
+
       <!-- Toast + Undo -->
       <div class="toast" id="toast" role="status" aria-live="polite">
         <span id="toastText"></span>
@@ -513,6 +993,16 @@
           </svg>
           <span>Deň</span>
           <span class="nav-dot" id="navDayDot" hidden aria-label="Včera chýbajú údaje"></span>
+        </button>
+        <button class="nav-btn" id="navTraining" type="button" data-module="training">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M6.5 6.5v11"></path>
+            <path d="M17.5 6.5v11"></path>
+            <path d="M3.5 9v6"></path>
+            <path d="M20.5 9v6"></path>
+            <path d="M6.5 12h11"></path>
+          </svg>
+          <span id="navTrainingLabel">Tréning</span>
         </button>
       </div>
     </nav>
@@ -541,7 +1031,121 @@
 
       <div class="report-actions" id="reportActions" hidden>
         <button class="btn-solid" id="reportDownloadBtn" type="button">Stiahnuť HTML</button>
-        <button class="btn-ghost" id="reportOpenBtn" type="button">Otvoriť v novom okne</button>
+        <p class="report-download-hint" id="reportDownloadHint">Stiahnutý súbor .html otvoríš priamo v prehliadači s plnými štýlmi, grafmi aj tlačou do PDF.</p>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modál pre lokálny výber sledovaných hodnôt (klient má prednosť pred Config.enabled_modules) -->
+  <div class="modal-backdrop" id="modulesModalBackdrop" hidden>
+    <div class="modal-sheet modules-modal-sheet" role="dialog" aria-modal="true" aria-labelledby="modulesModalTitle">
+      <div class="report-head">
+        <div class="modal-title no-margin" id="modulesModalTitle">Čo sledovať</div>
+        <button class="icon-btn report-close-btn" id="modulesCloseBtn" type="button" aria-label="Zavrieť výber hodnôt">Zavrieť</button>
+      </div>
+
+      <p class="modules-intro">Lokálny výber iba v tomto zariadení. Nastavenie v tabuľke slúži len ako predvolený štart.</p>
+      <div class="modules-status" id="modulesStatusNote">Predvolené podľa tabuľky</div>
+
+      <div class="modules-presets" role="group" aria-label="Rýchle predvoľby">
+        <button class="modules-preset-btn" id="modulesPresetMinBtn" type="button" aria-label="Minimum: Kroky + Váha">
+          <span class="modules-preset-title">Minimum</span>
+          <span class="modules-preset-sub">Kroky + váha</span>
+        </button>
+        <button class="modules-preset-btn" id="modulesPresetStandardBtn" type="button" aria-label="Štandardný výber">
+          <span class="modules-preset-title">Štandard</span>
+          <span class="modules-preset-sub">Základné</span>
+        </button>
+        <button class="modules-preset-btn" id="modulesPresetAllBtn" type="button" aria-label="Zapnúť všetko">
+          <span class="modules-preset-title">Všetko</span>
+          <span class="modules-preset-sub">10/10</span>
+        </button>
+      </div>
+
+      <div class="modules-list" id="modulesList" role="group" aria-label="Sledované hodnoty">
+        <label class="modules-item" data-track-module="steps">
+          <input class="modules-checkbox" type="checkbox" id="moduleToggle_steps" data-module-toggle="steps">
+          <span class="modules-item-text">
+            <span class="modules-item-title">Kroky</span>
+            <span class="modules-item-sub">Denný cieľ a 7-dňový graf</span>
+          </span>
+        </label>
+        <label class="modules-item" data-track-module="weight">
+          <input class="modules-checkbox" type="checkbox" id="moduleToggle_weight" data-module-toggle="weight">
+          <span class="modules-item-text">
+            <span class="modules-item-title">Hmotnosť</span>
+            <span class="modules-item-sub">Ranná telesná váha (kg)</span>
+          </span>
+        </label>
+        <label class="modules-item" data-track-module="sleep">
+          <input class="modules-checkbox" type="checkbox" id="moduleToggle_sleep" data-module-toggle="sleep">
+          <span class="modules-item-text">
+            <span class="modules-item-title">Spánok</span>
+            <span class="modules-item-sub">Dĺžka a kvalita spánku</span>
+          </span>
+        </label>
+        <label class="modules-item" data-track-module="kcal">
+          <input class="modules-checkbox" type="checkbox" id="moduleToggle_kcal" data-module-toggle="kcal">
+          <span class="modules-item-text">
+            <span class="modules-item-title">Kalórie</span>
+            <span class="modules-item-sub">Denný príjem energie (kcal)</span>
+          </span>
+        </label>
+        <label class="modules-item" data-track-module="protein_g">
+          <input class="modules-checkbox" type="checkbox" id="moduleToggle_protein_g" data-module-toggle="protein_g">
+          <span class="modules-item-text">
+            <span class="modules-item-title">Bielkoviny</span>
+            <span class="modules-item-sub">Denný príjem bielkovín (g)</span>
+          </span>
+        </label>
+        <label class="modules-item" data-track-module="resting_hr">
+          <input class="modules-checkbox" type="checkbox" id="moduleToggle_resting_hr" data-module-toggle="resting_hr">
+          <span class="modules-item-text">
+            <span class="modules-item-title">Pokojový tep</span>
+            <span class="modules-item-sub">Ranný tep (bpm)</span>
+          </span>
+        </label>
+        <label class="modules-item" data-track-module="navel_cm">
+          <input class="modules-checkbox" type="checkbox" id="moduleToggle_navel_cm" data-module-toggle="navel_cm">
+          <span class="modules-item-text">
+            <span class="modules-item-title">Obvod pupka</span>
+            <span class="modules-item-sub">Týždenné meranie (cm)</span>
+          </span>
+        </label>
+        <label class="modules-item" data-track-module="retention_flags">
+          <input class="modules-checkbox" type="checkbox" id="moduleToggle_retention_flags" data-module-toggle="retention_flags">
+          <span class="modules-item-text">
+            <span class="modules-item-title">Príznaky retencie</span>
+            <span class="modules-item-sub">Soľ/sacharidy a alkohol</span>
+          </span>
+        </label>
+        <label class="modules-item" data-track-module="training">
+          <input class="modules-checkbox" type="checkbox" id="moduleToggle_training" data-module-toggle="training">
+          <span class="modules-item-text">
+            <span class="modules-item-title">Aktivita a tréning</span>
+            <span class="modules-item-sub">Denná aktivita, Pohyb alebo Tréning</span>
+          </span>
+        </label>
+        <label class="modules-item" data-track-module="menstruation">
+          <input class="modules-checkbox" type="checkbox" id="moduleToggle_menstruation" data-module-toggle="menstruation">
+          <span class="modules-item-text">
+            <span class="modules-item-title">Cyklus</span>
+            <span class="modules-item-sub">Značka cyklu v karte retencie</span>
+          </span>
+        </label>
+      </div>
+
+      <div class="modules-structure-wrap">
+        <div class="modules-structure-label">Štruktúra jedla (lokálny výber)</div>
+        <div class="segmented modules-structure-seg" id="mealStructureSwitch" role="group" aria-label="Štruktúra jedla">
+          <button class="seg-btn" type="button" data-meal-structure="hybrid_anchors" aria-pressed="false">Kotvy</button>
+          <button class="seg-btn" type="button" data-meal-structure="batch_exact" aria-pressed="false">Presne</button>
+          <button class="seg-btn" type="button" data-meal-structure="family_flexible" aria-pressed="false">Voľné</button>
+        </div>
+      </div>
+
+      <div class="modules-footer">
+        <button class="btn-ghost modules-reset-btn" id="modulesResetBtn" type="button" aria-label="Obnoviť podľa tabuľky">Podľa tabuľky</button>
       </div>
     </div>
   </div>
@@ -566,5 +1170,6 @@
   <div class="celebration-layer" id="celebrationLayer" aria-hidden="true"></div>
 
   <script src="./app.js" defer></script>
+  <script src="./training.js" defer></script>
 </body>
 </html>
