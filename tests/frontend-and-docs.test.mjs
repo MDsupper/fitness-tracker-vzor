@@ -10,25 +10,27 @@ const repoRoot = path.resolve(__dirname, '..');
 
 const read = (rel) => fs.readFileSync(path.join(repoRoot, rel), 'utf8');
 
-test('JS syntax check passes for app.js and sw.js', () => {
+test('JS syntax check passes for app.js, training.js, and sw.js', () => {
   execFileSync(process.execPath, ['--check', path.join(repoRoot, 'app.js')]);
+  execFileSync(process.execPath, ['--check', path.join(repoRoot, 'training.js')]);
   execFileSync(process.execPath, ['--check', path.join(repoRoot, 'sw.js')]);
 });
 
-test('Strict CSP static audit on index.html', () => {
+test('Strict CSP static audit on index.html and v10 report/training markup', () => {
   const html = read('index.html');
+  const appJs = read('app.js');
 
   const cspMatch = html.match(/<meta\s+http-equiv="Content-Security-Policy"\s+content="([^"]+)"/i);
   assert.ok(cspMatch, 'CSP meta tag must exist in index.html');
   assert.ok(!cspMatch[1].includes('unsafe-inline'), 'CSP must NOT allow unsafe-inline');
 
-  // No inline script body
   const scripts = [...html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)];
-  assert.ok(scripts.length >= 1, 'index.html should load app.js');
+  assert.ok(scripts.length >= 2, 'index.html should load app.js and training.js');
   for (const [, attrs, body] of scripts) {
     assert.ok(/\bsrc=/i.test(attrs), 'Every <script> must have external src');
     assert.equal(body.trim(), '', 'No inline <script> body allowed');
   }
+  assert.ok(/src=["']\.\/training\.js["']/i.test(html), 'index.html must load ./training.js');
 
   // No <style> tags, no style="..." attrs, no on*= handlers, no iframe/srcdoc
   assert.ok(!/<style\b/i.test(html), 'No <style> tag allowed in index.html');
@@ -36,11 +38,20 @@ test('Strict CSP static audit on index.html', () => {
   assert.ok(!/\son[a-z]+\s*=/i.test(html), 'No inline on*= handler attribute allowed in index.html');
   assert.ok(!/<iframe\b/i.test(html), 'No <iframe> allowed in index.html');
   assert.ok(!/\bsrcdoc\s*=/i.test(html), 'No srcdoc allowed in index.html');
+
+  // Odstránené #reportOpenBtn / openReportInNewWindow
+  assert.ok(!html.includes('id="reportOpenBtn"'), '#reportOpenBtn must be removed from index.html');
+  assert.ok(!appJs.includes('openReportInNewWindow'), 'openReportInNewWindow must be removed from app.js');
+  assert.ok(!appJs.includes('reportOpenBtn'), 'reportOpenBtn reference must be removed from app.js');
+
+  // Nové v10 prvky
+  assert.ok(html.includes('id="panelTraining"'), '#panelTraining must exist in index.html');
+  assert.ok(html.includes('id="navTraining"'), '#navTraining must exist in index.html');
+  assert.ok(html.includes('id="restTimerBar"'), '#restTimerBar must exist in index.html');
 });
 
 test('CSS guardrail audit on styles.css', () => {
   const rawCss = read('styles.css');
-  // Strip CSS comments so comments explaining forbidden rules do not false-positive
   const css = rawCss.replace(/\/\*[\s\S]*?\*\//g, '');
 
   assert.ok(!/column-reverse/i.test(css), 'column-reverse is forbidden');
@@ -55,23 +66,27 @@ test('CSS guardrail audit on styles.css', () => {
   );
 });
 
-test('DOM IDs referenced by document.getElementById in app.js exist in index.html', () => {
+test('DOM IDs referenced by document.getElementById in app.js and training.js exist in index.html', () => {
   const html = read('index.html');
   const appJs = read('app.js');
+  const trainingJs = read('training.js');
 
   const htmlIds = new Set([...html.matchAll(/\bid="([^"]+)"/g)].map((m) => m[1]));
-  const jsIds = [...new Set([...appJs.matchAll(/document\.getElementById\(['"]([^'"]+)['"]\)/g)].map((m) => m[1]))];
-
-  assert.ok(jsIds.length > 20, 'Expected many getElementById references');
-  const missing = jsIds.filter((id) => !htmlIds.has(id));
-  assert.deepEqual(missing, [], `Missing DOM IDs in index.html: ${missing.join(', ')}`);
+  for (const [fileName, src] of [['app.js', appJs], ['training.js', trainingJs]]) {
+    const jsIds = [...new Set([...src.matchAll(/document\.getElementById\(['"]([^'"]+)['"]\)/g)].map((m) => m[1]))];
+    assert.ok(jsIds.length >= 3, `Expected getElementById references in ${fileName}`);
+    const missing = jsIds.filter((id) => !htmlIds.has(id));
+    assert.deepEqual(missing, [], `Missing DOM IDs referenced in ${fileName}: ${missing.join(', ')}`);
+  }
 });
 
-test('sw.js cache version and reload option, localStorage keys, and no real secrets', () => {
+test('sw.js cache version, training.js precache, localStorage keys, and hygiene audit', () => {
   const swJs = read('sw.js');
   const appJs = read('app.js');
+  const trainingJs = read('training.js');
 
-  assert.ok(swJs.includes("CACHE_NAME = 'kroky-shell-v9'"), 'sw.js must use kroky-shell-v9');
+  assert.ok(swJs.includes("CACHE_NAME = 'kroky-shell-v10'"), 'sw.js must use kroky-shell-v10');
+  assert.ok(swJs.includes("'./training.js'"), 'sw.js must precache ./training.js');
   assert.ok(/cache\s*:\s*'reload'/.test(swJs), "sw.js must use { cache: 'reload' }");
 
   for (const key of [
@@ -80,14 +95,22 @@ test('sw.js cache version and reload option, localStorage keys, and no real secr
     'steps_pwa_queue_v2',
     'steps_pwa_day_mode_v1'
   ]) {
-    assert.ok(appJs.includes(`'${key}'`), `localStorage key ${key} must be preserved verbatim`);
+    assert.ok(appJs.includes(`'${key}'`), `localStorage key ${key} must be preserved verbatim in app.js`);
   }
+  assert.ok(
+    trainingJs.includes("'steps_pwa_training_v1'"),
+    'localStorage key steps_pwa_training_v1 must exist in training.js'
+  );
 
-  // Scan repo text files (excluding tests/ and scratch/) for real deployment URLs or Spreadsheet IDs
+  // Repo hygiene: .impeccable/ nesmie existovať, .nojekyll musí existovať
+  assert.equal(fs.existsSync(path.join(repoRoot, '.impeccable')), false, '.impeccable/ must not exist');
+  assert.equal(fs.existsSync(path.join(repoRoot, '.nojekyll')), true, '.nojekyll must exist for GitHub Pages');
+
   const filesToScan = [
     'index.html',
     'styles.css',
     'app.js',
+    'training.js',
     'sw.js',
     'manifest.json',
     'AGENTS.md',
@@ -101,36 +124,51 @@ test('sw.js cache version and reload option, localStorage keys, and no real secr
 
   for (const rel of filesToScan) {
     const content = read(rel);
-    // Real Apps Script deployment URLs start with AKfycb...
     assert.ok(!/macros\/s\/AKfycb[A-Za-z0-9_-]{10,}\/exec/.test(content), `Real /exec URL found in ${rel}`);
-    // Real Spreadsheet IDs in /spreadsheets/d/...
     assert.ok(!/spreadsheets\/d\/[A-Za-z0-9_-]{25,}/.test(content), `Real Spreadsheet ID found in ${rel}`);
+    assert.ok(!/[CH]:\\/.test(content), `Absolute Windows path found in ${rel}`);
+    assert.ok(!/\bmatrix\b/i.test(content), `Forbidden "Matrix" reference found in ${rel}`);
   }
 });
 
-test('docs/SYSTEM_FEATURES.md parity audit (modules, API actions, screens, config, AGENTS.md)', () => {
+test('docs/SYSTEM_FEATURES.md, SHEET_SCHEMA.md, config example, and AGENTS.md parity audit (v10.0.0)', () => {
   const appJs = read('app.js');
+  const trainingJs = read('training.js');
   const codeGs = read('apps-script/Code.gs');
   const indexHtml = read('index.html');
   const features = read('docs/SYSTEM_FEATURES.md');
+  const sheetSchema = read('docs/SHEET_SCHEMA.md');
   const agents = read('AGENTS.md');
   const exampleCfgRaw = read('config/client-config.example.json');
 
-  // Valid JSON example config
   const exampleCfg = JSON.parse(exampleCfgRaw);
   assert.ok(Array.isArray(exampleCfg.enabledModules));
   assert.ok(exampleCfg.api.webAppUrl.includes('<DEPLOYMENT_ID>'));
   assert.equal(exampleCfg.api.spreadsheetId, '<SPREADSHEET_ID>');
+  assert.ok('coachTone' in exampleCfg, 'client-config.example.json must include coachTone');
+  assert.ok('goalType' in exampleCfg, 'client-config.example.json must include goalType');
+  assert.ok(exampleCfg.training && typeof exampleCfg.training === 'object', 'client-config.example.json must include training block');
+  assert.equal(exampleCfg.report?.enableEmailReport, false, 'report.enableEmailReport must be false');
 
-  // AGENTS.md references docs/SYSTEM_FEATURES.md
   assert.ok(agents.includes('docs/SYSTEM_FEATURES.md'));
+  assert.ok(agents.includes('training.js'));
+  assert.ok(agents.includes('kroky-shell-v10'));
+  assert.ok(agents.includes('steps_pwa_training_v1'));
 
-  // Required sections & F- IDs in docs/SYSTEM_FEATURES.md
   assert.ok(features.includes('Changelog'));
   assert.ok(features.includes('Bezpečnostné'));
   assert.ok(/\|\s*F-\d{3}\s*\|/.test(features));
 
-  // All 10 module IDs across app.js, Code.gs, and docs/SYSTEM_FEATURES.md
+  // 5 kanonických hárkov
+  for (const sheet of ['Config', 'Data', 'Sets', 'Program', 'Body_Measures']) {
+    assert.ok(codeGs.includes(`'${sheet}'`), `Sheet ${sheet} missing in Code.gs`);
+    assert.ok(sheetSchema.includes(sheet), `Sheet ${sheet} missing in docs/SHEET_SCHEMA.md`);
+    assert.ok(features.includes(sheet), `Sheet ${sheet} missing in docs/SYSTEM_FEATURES.md`);
+    assert.ok(agents.includes(sheet), `Sheet ${sheet} missing in AGENTS.md`);
+  }
+  assert.ok(sheetSchema.includes('load_kg'), 'docs/SHEET_SCHEMA.md must document load_kg');
+
+  // 10 modulov
   const modules = [
     'steps',
     'weight',
@@ -149,23 +187,28 @@ test('docs/SYSTEM_FEATURES.md parity audit (modules, API actions, screens, confi
     assert.ok(features.includes(`\`${mod}\``), `Module ${mod} missing in docs/SYSTEM_FEATURES.md`);
   }
 
-  // All 5 API actions across Code.gs, app.js, and docs/SYSTEM_FEATURES.md
-  for (const action of ['get', 'add', 'set', 'setDay', 'report']) {
+  // 7 API akcií
+  for (const action of ['get', 'add', 'set', 'setDay', 'getTraining', 'saveTraining', 'report']) {
     assert.ok(codeGs.includes(`'${action}'`), `Action ${action} missing in Code.gs`);
-    assert.ok(appJs.includes(`'${action}'`) || appJs.includes(`action: '${action}'`), `Action ${action} missing in app.js`);
+    assert.ok(
+      appJs.includes(`'${action}'`) || trainingJs.includes(`'${action}'`),
+      `Action ${action} missing in app.js/training.js`
+    );
     assert.ok(features.includes(`action: '${action}'`), `Action ${action} missing in docs/SYSTEM_FEATURES.md`);
   }
 
-  // Main screens/modes across index.html and docs/SYSTEM_FEATURES.md
+  // Hlavné obrazovky a prvky
   for (const id of [
     'setupView',
     'panelSteps',
     'panelDay',
+    'panelTraining',
     'daySimpleView',
     'dayDetailedView',
     'simpleEditorSheet',
     'reportModalBackdrop',
-    'bottomNav'
+    'bottomNav',
+    'restTimerBar'
   ]) {
     assert.ok(indexHtml.includes(`id="${id}"`), `Screen/element ${id} missing in index.html`);
     assert.ok(features.includes(id), `Screen/element ${id} missing in docs/SYSTEM_FEATURES.md`);

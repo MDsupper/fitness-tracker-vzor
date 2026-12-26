@@ -70,8 +70,8 @@ test('computeRollingWeightAvg: complete 7-day data', () => {
   assert.equal(avg.length, 8);
   assert.equal(avg[0], 80);
   assert.equal(avg[1], 80.5);
-  assert.equal(avg[6], 83); // mean(80..86)
-  assert.equal(avg[7], 84); // mean(81..87)
+  assert.equal(avg[6], 83);
+  assert.equal(avg[7], 84);
 });
 
 test('computeRollingWeightAvg: handles missing weight gaps gracefully', () => {
@@ -89,8 +89,8 @@ test('computeRollingWeightAvg: handles missing weight gaps gracefully', () => {
   assert.equal(avg[0], 80);
   assert.equal(avg[1], 80);
   assert.equal(avg[2], 80.5);
-  assert.equal(avg[5], 81); // mean(80, 81, 82)
-  assert.equal(avg[7], 81.5); // window [1..7] has 81 and 82
+  assert.equal(avg[5], 81);
+  assert.equal(avg[7], 81.5);
 });
 
 test('computeRollingWeightAvg: all-null window returns null', () => {
@@ -110,10 +110,10 @@ test('computeRollingWeightAvg: single entry and empty array', () => {
 test('detectRetentionJumps: strictly > +0.4 kg (+0.4 not flagged, +0.5 flagged)', () => {
   const rows = [
     makeDay('2026-12-01', { weight: 80.0 }),
-    makeDay('2026-12-02', { weight: 80.4 }), // exact +0.4 -> NOT flagged
-    makeDay('2026-12-03', { weight: 80.9 }), // +0.5 -> FLAGGED
-    makeDay('2026-12-04', { weight: 80.5 }), // -0.4 -> NOT flagged
-    makeDay('2026-12-05', { weight: 80.91 }) // +0.41 -> FLAGGED
+    makeDay('2026-12-02', { weight: 80.4 }),
+    makeDay('2026-12-03', { weight: 80.9 }),
+    makeDay('2026-12-04', { weight: 80.5 }),
+    makeDay('2026-12-05', { weight: 80.91 })
   ];
   const jumps = report.detectRetentionJumps(rows, 0.4);
   assert.equal(jumps.length, 2);
@@ -125,7 +125,6 @@ test('detectRetentionJumps: strictly > +0.4 kg (+0.4 not flagged, +0.5 flagged)'
 });
 
 test('detectRetentionJumps: detects all 5 codes S/C/Z/A/M on same-day and prior-day flags', () => {
-  // Same-day flags on jump day
   const sameDayRows = [
     makeDay('2026-12-01', { weight: 70.0 }),
     makeDay('2026-12-02', {
@@ -133,7 +132,7 @@ test('detectRetentionJumps: detects all 5 codes S/C/Z/A/M on same-day and prior-
       training: true,
       activity: 'Silový trening',
       highSaltCarbs: true,
-      sleepDurationMin: 360, // < 390
+      sleepDurationMin: 360,
       alcohol: true,
       menstruation: true
     })
@@ -142,7 +141,6 @@ test('detectRetentionJumps: detects all 5 codes S/C/Z/A/M on same-day and prior-
   assert.equal(sameJumps.length, 1);
   assert.deepEqual(Array.from(sameJumps[0].codes), ['S', 'C', 'Z', 'A', 'M']);
 
-  // Prior-day flags (including sleepQuality <= 2 triggering Z)
   const priorDayRows = [
     makeDay('2026-12-01', {
       weight: 70.0,
@@ -160,7 +158,6 @@ test('detectRetentionJumps: detects all 5 codes S/C/Z/A/M on same-day and prior-
   assert.equal(priorJumps.length, 1);
   assert.deepEqual(Array.from(priorJumps[0].codes), ['S', 'C', 'Z', 'A', 'M']);
 
-  // Non-strength training should NOT trigger S; sleep 390 & quality 3 should NOT trigger Z
   const nonTriggerRows = [
     makeDay('2026-12-01', {
       weight: 70.0,
@@ -178,9 +175,6 @@ test('detectRetentionJumps: detects all 5 codes S/C/Z/A/M on same-day and prior-
 });
 
 test('estimateTdee: realistic 14-day and 30-day datasets', () => {
-  // 14 days: avg kcal 2000, losing 0.5 kg across 7 days between window centers
-  // day 0..6 avg = 80.0, day 7..13 avg = 79.5 -> delta = -0.5 kg over 7 days
-  // rawTdee = 2000 - (-0.5 * 7700 / 7) = 2550 kcal
   const rows14 = makeSequence('2026-12-01', 14, (i) => ({
     weight: i < 7 ? 80.0 : 79.5,
     kcal: 2000
@@ -193,7 +187,6 @@ test('estimateTdee: realistic 14-day and 30-day datasets', () => {
   assert.equal(res14.loggedWeightDays, 14);
   assert.equal(res14.loggedKcalDays, 14);
 
-  // 30 days -> high confidence
   const rows30 = makeSequence('2026-11-20', 30, (i) => ({
     weight: 82.0 - i * 0.05,
     kcal: 2100
@@ -205,58 +198,81 @@ test('estimateTdee: realistic 14-day and 30-day datasets', () => {
 });
 
 test('estimateTdee: handles missing days, insufficient data, zero change, no NaN/Infinity', () => {
-  // < 14 days -> none
   const shortRows = makeSequence('2026-12-01', 13, () => ({ weight: 80, kcal: 2200 }));
   const shortRes = report.estimateTdee(shortRows);
   assert.equal(shortRes.tdeeConfidence, 'none');
   assert.equal(shortRes.estimatedTdeeKcal, null);
 
-  // Empty / all-null -> no NaN/Infinity, zero division safe
   const emptyRes = report.estimateTdee([]);
   assert.equal(emptyRes.tdeeConfidence, 'none');
   assert.equal(emptyRes.estimatedTdeeKcal, null);
   assert.equal(emptyRes.avgKcal, null);
   assert.equal(emptyRes.weightChangeKg, null);
 
-  // 14 days with missing kcal (<7 logged kcal days) -> none
   const fewKcal = makeSequence('2026-12-01', 14, (i) => ({
     weight: 80,
     kcal: i < 5 ? 2000 : null
   }));
   assert.equal(report.estimateTdee(fewKcal).tdeeConfidence, 'none');
 
-  // 14 days with missing weights in last 7 days (<2 weights) -> none
   const fewWeights = makeSequence('2026-12-01', 14, (i) => ({
     weight: i < 7 ? 80 : (i === 13 ? 79.5 : null),
     kcal: 2000
   }));
   assert.equal(report.estimateTdee(fewWeights).tdeeConfidence, 'none');
 
-  // Zero weight change -> TDEE equals avgKcal
   const zeroChange = makeSequence('2026-12-01', 14, () => ({ weight: 75.0, kcal: 2350 }));
   const zeroRes = report.estimateTdee(zeroChange);
   assert.equal(zeroRes.weightChangeKg, 0);
   assert.equal(zeroRes.estimatedTdeeKcal, 2350);
   assert.equal(zeroRes.tdeeConfidence, 'low');
 
-  // Verify no NaN/Infinity anywhere in output
   for (const val of Object.values(zeroRes)) {
     if (typeof val === 'number') assert.ok(Number.isFinite(val));
   }
 });
 
-test('buildWeeklyTable: ISO week grouping, diffs, averages, counts, latest navel cm', () => {
-  // 2026-12-07 is Monday (W50), 2026-12-14 is Monday (W51)
+test('summarizeSets: Working Sets Only (excludes warmup, backoff, drop from workingVolumeLoadKg)', () => {
+  const empty = report.summarizeSets([]);
+  assert.equal(empty.strengthSessionsCount, 0);
+  assert.equal(empty.workingSetsCount, 0);
+  assert.equal(empty.workingVolumeLoadKg, 0);
+  assert.equal(empty.totalSetsCount, 0);
+
+  const nullSummary = report.summarizeSets(null);
+  assert.equal(nullSummary.workingVolumeLoadKg, 0);
+
+  const sets = [
+    { date: '2026-12-07', sessionId: 's1', workoutLabel: 'Full Body A', exerciseName: 'Drep', setType: 'warmup', loadKg: 100, reps: 10 },
+    { date: '2026-12-07', sessionId: 's1', workoutLabel: 'Full Body A', exerciseName: 'Drep', setType: 'working', loadKg: 62.5, reps: 8 },
+    { date: '2026-12-07', sessionId: 's1', workoutLabel: 'Full Body A', exerciseName: 'Drep', setType: 'working', loadKg: 62.5, reps: 8 },
+    { date: '2026-12-07', sessionId: 's1', workoutLabel: 'Full Body A', exerciseName: 'Drep', setType: 'backoff', loadKg: 80, reps: 10 },
+    { date: '2026-12-07', sessionId: 's1', workoutLabel: 'Full Body A', exerciseName: 'Drep', setType: 'drop', loadKg: 50, reps: 12 },
+    { date: '2026-12-14', sessionId: 's2', workoutLabel: 'Full Body B', exerciseName: 'Tlak', setType: 'working', loadKg: 47.5, reps: 10 },
+    { date: '2026-12-14', sessionId: 's2', workoutLabel: 'Full Body B', exerciseName: 'Tlak', setType: 'working', loadKg: null, reps: 10 }
+  ];
+
+  const summary = report.summarizeSets(sets);
+  assert.equal(summary.strengthSessionsCount, 2);
+  assert.equal(summary.workingSetsCount, 4);
+  assert.equal(summary.totalSetsCount, 7);
+  // Only working: (62.5*8) + (62.5*8) + (47.5*10) + 0 = 500 + 500 + 475 = 1475
+  assert.equal(summary.workingVolumeLoadKg, 1475);
+});
+
+test('buildWeeklyTable: ISO week grouping backward-compatible without sets and aggregates working volume with sets', () => {
   const rows = [
     makeDay('2026-12-07', { weight: 80.0, steps: 10000, kcal: 2200, proteinG: 150, training: true, activity: 'Silový trening', highSaltCarbs: true, navelCm: 86.5 }),
     makeDay('2026-12-08', { weight: 79.8, steps: 8000, kcal: 2000, proteinG: 140, sleepDurationMin: 350, alcohol: true, navelCm: 86.0 }),
     makeDay('2026-12-14', { weight: 79.4, steps: 12000, kcal: 2100, proteinG: 160, training: true, activity: 'Kardio', menstruation: true, navelCm: 85.5 }),
     makeDay('2026-12-15', { weight: 79.0, steps: 10000, kcal: 2100, proteinG: 160, sleepQuality: 2 })
   ];
-  const table = report.buildWeeklyTable(rows);
-  assert.equal(table.length, 2);
 
-  const w1 = table[0];
+  // Bez parametra sets (spätná kompatibilita)
+  const tableNoSets = report.buildWeeklyTable(rows);
+  assert.equal(tableNoSets.length, 2);
+
+  const w1 = tableNoSets[0];
   assert.equal(w1.isoWeek, '2026-W50');
   assert.equal(w1.avgWeightKg, 79.9);
   assert.equal(w1.weightDiffKg, null);
@@ -271,7 +287,7 @@ test('buildWeeklyTable: ISO week grouping, diffs, averages, counts, latest navel
   assert.equal(w1.flagCounts.M, 0);
   assert.equal(w1.latestNavelCm, 86.0);
 
-  const w2 = table[1];
+  const w2 = tableNoSets[1];
   assert.equal(w2.isoWeek, '2026-W51');
   assert.equal(w2.avgWeightKg, 79.2);
   assert.equal(w2.weightDiffKg, -0.7);
@@ -283,4 +299,46 @@ test('buildWeeklyTable: ISO week grouping, diffs, averages, counts, latest navel
   assert.equal(w2.flagCounts.Z, 1);
   assert.equal(w2.flagCounts.M, 1);
   assert.equal(w2.latestNavelCm, 85.5);
+
+  // So sets: Working Sets Only po týždňoch
+  const sets = [
+    { date: '2026-12-07', sessionId: 's1', setType: 'warmup', loadKg: 100, reps: 10 },
+    { date: '2026-12-07', sessionId: 's1', setType: 'working', loadKg: 80, reps: 5 },
+    { date: '2026-12-08', sessionId: 's2', setType: 'backoff', loadKg: 60, reps: 10 },
+    { date: '2026-12-14', sessionId: 's3', setType: 'working', loadKg: 50, reps: 10 },
+    { date: '2026-12-15', sessionId: 's4', setType: 'drop', loadKg: 40, reps: 15 }
+  ];
+  const tableWithSets = report.buildWeeklyTable(rows, sets);
+  assert.equal(tableWithSets[0].workingSetsCount, 1);
+  assert.equal(tableWithSets[0].workingVolumeLoadKg, 400);
+  assert.equal(tableWithSets[1].workingSetsCount, 1);
+  assert.equal(tableWithSets[1].workingVolumeLoadKg, 500);
+});
+
+test('_computeNiceAxisTicks: produces evenly spaced nice steps covering [minV, maxV]', () => {
+  const cases = [
+    [79.2, 81.4],
+    [80.0, 80.0],
+    [70.3, 85.7],
+    [60.1, 61.9]
+  ];
+  for (const [minV, maxV] of cases) {
+    const axis = report._computeNiceAxisTicks(minV, maxV);
+    const ticks = Array.from(Array.isArray(axis) ? axis : axis.ticks);
+    assert.ok(ticks.length >= 2, `Expected at least 2 ticks for [${minV}, ${maxV}]`);
+    assert.ok(ticks[0] <= minV + 1e-9, `First tick ${ticks[0]} must be <= minV ${minV}`);
+    assert.ok(ticks[ticks.length - 1] >= maxV - 1e-9, `Last tick ${ticks[ticks.length - 1]} must be >= maxV ${maxV}`);
+    const step = ticks[1] - ticks[0];
+    assert.ok(step > 0 && Number.isFinite(step));
+    assert.ok(
+      [0.5, 1, 2, 5].some((allowed) => Math.abs(step - allowed) < 1e-6),
+      `Expected nice step in {0.5, 1, 2, 5}, got ${step} for [${minV}, ${maxV}]`
+    );
+    for (let i = 1; i < ticks.length; i++) {
+      assert.ok(
+        Math.abs((ticks[i] - ticks[i - 1]) - step) < 1e-6,
+        `Ticks must be evenly spaced, got ${ticks.join(', ')}`
+      );
+    }
+  }
 });

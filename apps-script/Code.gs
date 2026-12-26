@@ -1323,7 +1323,7 @@ function parseSetsRows(rows, headerMap, fromKey, toKey, timezone) {
       equipmentSetting: sanitizeTextForSheet(cell('equipment_setting'), 60),
       setType: setType,
       setNo: setNo !== null ? setNo : 1,
-      loadKg: loadKg !== null ? loadKg : 0,
+      loadKg: loadKg,
       reps: reps !== null ? reps : 0,
       targetReps: _parseTargetRepsCell(cell('target_reps'), timezone),
       rir: rir,
