@@ -230,6 +230,13 @@ const el = {
   simpleNavelHint: document.getElementById('simpleNavelHint'),
   simpleNavelValue: document.getElementById('simpleNavelValue'),
 
+  detailedWeightCard: document.querySelector('#dayDetailedView > [data-module="weight"]'),
+  detailedKcalCard: document.querySelector('#dayDetailedView > [data-module="kcal"]'),
+  detailedSleepCards: Array.from(document.querySelectorAll('#dayDetailedView > [data-module="sleep"]')),
+  detailedProteinCard: document.querySelector('#dayDetailedView > [data-module="protein_g"]'),
+  detailedHrCard: document.querySelector('#dayDetailedView > [data-module="resting_hr"]'),
+  detailedNavelCard: document.querySelector('#dayDetailedView > [data-module="navel_cm"]'),
+
   weightHint: document.getElementById('weightHint'),
   weightValueBtn: document.getElementById('weightValueBtn'),
   weightValue: document.getElementById('weightValue'),
@@ -1379,37 +1386,31 @@ function syncChildOrder(container, desiredNodes, beforeNode) {
   }
 }
 
+function isSharedDayCard(node) {
+  if (!node || !node.classList) return false;
+  return (
+    node.classList.contains('activity-card') ||
+    node.classList.contains('retention-card') ||
+    node.classList.contains('batch-exact-card') ||
+    node.classList.contains('day-kind-card') ||
+    node.classList.contains('meal-anchors-card') ||
+    node.classList.contains('optional-macros-card')
+  );
+}
+
 function applyModuleOrderToDom() {
   const order = normalizeModuleOrder(state.moduleOrder);
   state.moduleOrder = order;
+  const isBatchExact = isBatchExactMealStructure();
+  const isSimple = state.dayMode !== 'detailed';
 
-  if (el.daySimpleGrid) {
-    const simpleNodes = [];
+  if (el.batchPrimaryMacrosGrid) {
+    const primaryNodes = [];
     order.forEach(modId => {
-      if (modId === 'sleep') {
-        simpleNodes.push(el.simpleSleepCard, el.simpleQualityCard);
-      } else if (modId === 'weight') {
-        simpleNodes.push(el.simpleWeightCard);
-      } else if (modId === 'kcal') {
-        simpleNodes.push(el.simpleKcalCard);
-      } else if (modId === 'protein_g') {
-        simpleNodes.push(el.simpleProteinCard);
-      } else if (modId === 'resting_hr') {
-        simpleNodes.push(el.simpleHrCard);
-      } else if (modId === 'navel_cm') {
-        simpleNodes.push(el.simpleNavelCard);
-      }
+      if (modId === 'kcal' && el.batchKcalField) primaryNodes.push(el.batchKcalField);
+      else if (modId === 'protein_g' && el.batchProteinField) primaryNodes.push(el.batchProteinField);
     });
-    syncChildOrder(el.daySimpleGrid, simpleNodes, null);
-  }
-
-  if (el.dayDetailedView) {
-    const detailedNodes = [];
-    order.forEach(modId => {
-      const matches = Array.from(el.dayDetailedView.querySelectorAll(':scope > [data-module="' + modId + '"]'));
-      matches.forEach(node => detailedNodes.push(node));
-    });
-    syncChildOrder(el.dayDetailedView, detailedNodes, null);
+    syncChildOrder(el.batchPrimaryMacrosGrid, primaryNodes, null);
   }
 
   if (el.retentionRow) {
@@ -1424,58 +1425,87 @@ function applyModuleOrderToDom() {
     syncChildOrder(el.retentionRow, flagNodes, null);
   }
 
-  if (el.batchPrimaryMacrosGrid) {
-    const primaryNodes = [];
-    order.forEach(modId => {
-      if (modId === 'kcal' && el.batchKcalField) primaryNodes.push(el.batchKcalField);
-      else if (modId === 'protein_g' && el.batchProteinField) primaryNodes.push(el.batchProteinField);
-    });
-    syncChildOrder(el.batchPrimaryMacrosGrid, primaryNodes, null);
-  }
-
-  if (el.panelDay && el.dayModulesBar) {
-    const isBatchExact = isBatchExactMealStructure();
-    const sectionNodes = [];
-    let metricGridPlaced = false;
+  // Zostav presné 1:1 poradie všetkých kariet záložky Deň (vrátane training/AKTIVITA a navel_cm)
+  function buildDayNodes(mode) {
+    const nodes = [];
     let batchPlaced = false;
     let retentionPlaced = false;
+    let foodHelpersPlaced = false;
+
+    const pushFoodHelpers = () => {
+      if (foodHelpersPlaced) return;
+      if (el.dayKindCard) nodes.push(el.dayKindCard);
+      if (el.mealAnchorsCard) nodes.push(el.mealAnchorsCard);
+      if (el.optionalMacrosCard) nodes.push(el.optionalMacrosCard);
+      foodHelpersPlaced = true;
+    };
 
     order.forEach(modId => {
-      if (isBatchExact && ((modId === 'kcal' && isModuleEnabled('kcal')) || (modId === 'protein_g' && isModuleEnabled('protein_g')))) {
-        if (!batchPlaced && el.batchExactCard) {
-          sectionNodes.push(el.batchExactCard);
-          batchPlaced = true;
+      if (modId === 'weight') {
+        nodes.push(mode === 'simple' ? el.simpleWeightCard : el.detailedWeightCard);
+      } else if (modId === 'sleep') {
+        if (mode === 'simple') nodes.push(el.simpleSleepCard, el.simpleQualityCard);
+        else el.detailedSleepCards.forEach(c => nodes.push(c));
+      } else if (modId === 'resting_hr') {
+        nodes.push(mode === 'simple' ? el.simpleHrCard : el.detailedHrCard);
+      } else if (modId === 'navel_cm') {
+        nodes.push(mode === 'simple' ? el.simpleNavelCard : el.detailedNavelCard);
+      } else if (modId === 'kcal') {
+        if (isBatchExact) {
+          if (isModuleEnabled('kcal') && !batchPlaced && el.batchExactCard) {
+            nodes.push(el.batchExactCard);
+            batchPlaced = true;
+          }
+        } else {
+          nodes.push(mode === 'simple' ? el.simpleKcalCard : el.detailedKcalCard);
+          if (isModuleEnabled('kcal')) pushFoodHelpers();
         }
-        return;
-      }
-      if (
-        isModuleEnabled(modId) &&
-        (modId === 'weight' || modId === 'sleep' || modId === 'resting_hr' || modId === 'navel_cm' || (!isBatchExact && (modId === 'kcal' || modId === 'protein_g'))) &&
-        !metricGridPlaced
-      ) {
-        if (el.daySimpleView) sectionNodes.push(el.daySimpleView);
-        if (el.dayDetailedView) sectionNodes.push(el.dayDetailedView);
-        metricGridPlaced = true;
-      } else if ((modId === 'retention_flags' || modId === 'menstruation') && isModuleEnabled(modId) && !retentionPlaced && el.retentionCard) {
-        sectionNodes.push(el.retentionCard);
-        retentionPlaced = true;
-      } else if (modId === 'training' && isModuleEnabled('training') && el.activityCard) {
-        sectionNodes.push(el.activityCard);
+      } else if (modId === 'protein_g') {
+        if (isBatchExact) {
+          if (isModuleEnabled('protein_g') && !batchPlaced && el.batchExactCard) {
+            nodes.push(el.batchExactCard);
+            batchPlaced = true;
+          }
+        } else {
+          nodes.push(mode === 'simple' ? el.simpleProteinCard : el.detailedProteinCard);
+          if (isModuleEnabled('protein_g')) pushFoodHelpers();
+        }
+      } else if (modId === 'retention_flags' || modId === 'menstruation') {
+        if (isModuleEnabled(modId) && !retentionPlaced && el.retentionCard) {
+          nodes.push(el.retentionCard);
+          retentionPlaced = true;
+        }
+      } else if (modId === 'training') {
+        if (isModuleEnabled('training') && el.activityCard) {
+          nodes.push(el.activityCard);
+        }
       }
     });
 
-    if (!metricGridPlaced) {
-      if (el.daySimpleView) sectionNodes.push(el.daySimpleView);
-      if (el.dayDetailedView) sectionNodes.push(el.dayDetailedView);
-    }
-    if (el.dayKindCard) sectionNodes.push(el.dayKindCard);
-    if (el.mealAnchorsCard) sectionNodes.push(el.mealAnchorsCard);
-    if (el.optionalMacrosCard) sectionNodes.push(el.optionalMacrosCard);
-    if (!batchPlaced && el.batchExactCard) sectionNodes.push(el.batchExactCard);
-    if (!retentionPlaced && el.retentionCard) sectionNodes.push(el.retentionCard);
-    if (el.activityCard && sectionNodes.indexOf(el.activityCard) === -1) sectionNodes.push(el.activityCard);
+    if (!foodHelpersPlaced) pushFoodHelpers();
+    if (!batchPlaced && el.batchExactCard) nodes.push(el.batchExactCard);
+    if (!retentionPlaced && el.retentionCard) nodes.push(el.retentionCard);
+    if (el.activityCard && nodes.indexOf(el.activityCard) === -1) nodes.push(el.activityCard);
+    return nodes.filter(Boolean);
+  }
 
-    syncChildOrder(el.panelDay, sectionNodes, el.dayModulesBar);
+  // Zdieľané karty (activityCard, retentionCard, batchExactCard, dayKindCard, mealAnchorsCard, optionalMacrosCard)
+  // sa presunú priamo do aktívneho kontajnera (daySimpleGrid alebo dayDetailedView),
+  // takže sa training (AKTIVITA) a navel_cm (Obvod pupka) vždy presúvajú presne 1:1 podľa state.moduleOrder.
+  if (isSimple) {
+    if (el.dayDetailedView) {
+      syncChildOrder(el.dayDetailedView, buildDayNodes('detailed').filter(n => !isSharedDayCard(n)), null);
+    }
+    if (el.daySimpleGrid) {
+      syncChildOrder(el.daySimpleGrid, buildDayNodes('simple'), null);
+    }
+  } else {
+    if (el.daySimpleGrid) {
+      syncChildOrder(el.daySimpleGrid, buildDayNodes('simple').filter(n => !isSharedDayCard(n)), null);
+    }
+    if (el.dayDetailedView) {
+      syncChildOrder(el.dayDetailedView, buildDayNodes('detailed'), null);
+    }
   }
 
   if (el.modulesList) {
@@ -1530,11 +1560,7 @@ function applyModuleVisibility() {
   // Deduplikácia kcal a protein_g vs batch_exact blok makier (Kcal / B)
   if (isStandaloneKcalHidden()) {
     if (el.simpleKcalCard) el.simpleKcalCard.hidden = true;
-    if (el.dayDetailedView) {
-      el.dayDetailedView.querySelectorAll('[data-module="kcal"]').forEach(node => {
-        node.hidden = true;
-      });
-    }
+    if (el.detailedKcalCard) el.detailedKcalCard.hidden = true;
     if (state.editorField === 'kcal') {
       closeSimpleEditor(false);
     }
@@ -1542,11 +1568,7 @@ function applyModuleVisibility() {
 
   if (isStandaloneProteinHidden()) {
     if (el.simpleProteinCard) el.simpleProteinCard.hidden = true;
-    if (el.dayDetailedView) {
-      el.dayDetailedView.querySelectorAll('[data-module="protein_g"]').forEach(node => {
-        node.hidden = true;
-      });
-    }
+    if (el.detailedProteinCard) el.detailedProteinCard.hidden = true;
     if (state.editorField === 'proteinG') {
       closeSimpleEditor(false);
     }
@@ -1565,10 +1587,24 @@ function applyModuleVisibility() {
     el.retentionRow.classList.toggle('is-cols-1', visibleFlags === 1);
   }
 
-  const orderedVisibleSimpleCards = Array.from(el.daySimpleGrid ? el.daySimpleGrid.children : el.simpleCards).filter(card => !card.hidden);
-  orderedVisibleSimpleCards.forEach((card, idx) => {
-    card.classList.toggle('is-wide', orderedVisibleSimpleCards.length % 2 === 1 && idx === orderedVisibleSimpleCards.length - 1);
-  });
+  if (el.daySimpleGrid) {
+    let run = [];
+    const flushRun = () => {
+      run.forEach((card, idx) => {
+        card.classList.toggle('is-wide', run.length % 2 === 1 && idx === run.length - 1);
+      });
+      run = [];
+    };
+    Array.from(el.daySimpleGrid.children).forEach(child => {
+      if (child.hidden) return;
+      if (child.classList.contains('simple-metric-card')) {
+        run.push(child);
+      } else {
+        flushRun();
+      }
+    });
+    flushRun();
+  }
 
   if (el.dayModulesMeta) {
     const enabledCount = sanitizeEnabledModulesStrict(state.enabledModules).length;
@@ -2934,7 +2970,7 @@ function switchDayMode(mode) {
   if (state.dayMode === next) return;
   state.dayMode = next;
   saveDayMode(next);
-  renderDayPanel(getEffectiveDay(state.activeKey));
+  render();
 }
 
 // ---------------------------------------------------------------------------

@@ -1299,6 +1299,12 @@ body.setup-open .app-scroll {
   min-width: 0;
 }
 
+.simple-grid > .day-card {
+  grid-column: 1 / -1;
+  width: 100%;
+  min-width: 0;
+}
+
 .simple-metric-card {
   width: 100%;
   min-width: 0;
