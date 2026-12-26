@@ -1,6 +1,17 @@
 {
+  "templateVersion": "10.0.0",
+  "schemaName": "01_Klientsky_Tracker_Vzor_v1",
   "clientLabel": "Klient Ukážka",
   "timezone": "Europe/Bratislava",
+  "coachTone": "vecny",
+  "goalType": "rekompozicia",
+  "profile": {
+    "startWeightKg": null,
+    "targetWeightKg": null,
+    "heightCm": null,
+    "birthYear": null,
+    "sex": ""
+  },
   "enabledModules": [
     "steps",
     "weight",
@@ -21,19 +32,31 @@
     "kcal": 2200,
     "proteinG": 150
   },
+  "training": {
+    "plannedWorkoutsPerWeek": 3,
+    "trainingSplit": "Full Body",
+    "workoutLabels": [
+      "Full Body A",
+      "Full Body B",
+      "Full Body C"
+    ]
+  },
   "report": {
     "defaultPeriodDays": 14,
     "supportedPeriods": [14, 30],
     "scaleJumpThresholdKg": 0.4,
     "folderId": "<REPORT_FOLDER_ID>",
     "email": "<CLIENT_EMAIL>",
+    "enableEmailReport": false,
     "autoWeeklyEnabled": false
   },
   "api": {
+    "apiVersion": "10.0.0",
     "spreadsheetId": "<SPREADSHEET_ID>",
     "webAppUrl": "https://script.google.com/macros/s/<DEPLOYMENT_ID>/exec",
     "tokenPropertyName": "STEPS_API_TOKEN",
     "minTokenLength": 32,
+    "maxPayloadBytes": 65536,
     "opIdHistoryLimit": 300
   }
 }
