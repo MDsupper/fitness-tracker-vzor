@@ -340,6 +340,7 @@ const el = {
   modulesPresetStandardBtn: document.getElementById('modulesPresetStandardBtn'),
   modulesPresetAllBtn: document.getElementById('modulesPresetAllBtn'),
   modulesList: document.getElementById('modulesList'),
+  moduleSubKcal: document.getElementById('moduleSub_kcal'),
   moduleSubProtein: document.getElementById('moduleSub_protein_g'),
   mealStructureBtns: Array.from(document.querySelectorAll('[data-meal-structure]')),
   modulesResetBtn: document.getElementById('modulesResetBtn'),
@@ -478,6 +479,10 @@ function isBatchExactMealStructure() {
   return normalizeMealStructure(state.mealStructure) === 'batch_exact';
 }
 
+function isStandaloneKcalHidden() {
+  return isBatchExactMealStructure();
+}
+
 function isStandaloneProteinHidden() {
   return isBatchExactMealStructure();
 }
@@ -486,14 +491,22 @@ function buildUnifiedMacroDayPatch(rawPatch, currentDay) {
   const patch = Object.assign({}, rawPatch);
   const touchesMacro =
     Object.prototype.hasOwnProperty.call(patch, 'kcal') ||
+    Object.prototype.hasOwnProperty.call(patch, 'proteinG') ||
     Object.prototype.hasOwnProperty.call(patch, 'carbsG') ||
     Object.prototype.hasOwnProperty.call(patch, 'fatG') ||
     Object.prototype.hasOwnProperty.call(patch, 'mealCodes');
-  const hasExplicitProtein = Object.prototype.hasOwnProperty.call(patch, 'proteinG');
-  if (touchesMacro && !hasExplicitProtein && currentDay) {
-    const existingProtein = toFiniteOrNull(currentDay.proteinG);
-    if (existingProtein !== null) {
-      patch.proteinG = Math.round(existingProtein);
+  if (touchesMacro && currentDay) {
+    if (!Object.prototype.hasOwnProperty.call(patch, 'kcal')) {
+      const existingKcal = toFiniteOrNull(currentDay.kcal);
+      if (existingKcal !== null) {
+        patch.kcal = Math.round(existingKcal);
+      }
+    }
+    if (!Object.prototype.hasOwnProperty.call(patch, 'proteinG')) {
+      const existingProtein = toFiniteOrNull(currentDay.proteinG);
+      if (existingProtein !== null) {
+        patch.proteinG = Math.round(existingProtein);
+      }
     }
   }
   return patch;
@@ -1456,7 +1469,19 @@ function applyModuleVisibility() {
     el.optionalMacrosCard.hidden = isBatchExact || !isModuleEnabled('protein_g');
   }
 
-  // Deduplikácia protein_g vs batch_exact blok makier (B)
+  // Deduplikácia kcal a protein_g vs batch_exact blok makier (Kcal / B)
+  if (isStandaloneKcalHidden()) {
+    if (el.simpleKcalCard) el.simpleKcalCard.hidden = true;
+    if (el.dayDetailedView) {
+      el.dayDetailedView.querySelectorAll('[data-module="kcal"]').forEach(node => {
+        node.hidden = true;
+      });
+    }
+    if (state.editorField === 'kcal') {
+      closeSimpleEditor(false);
+    }
+  }
+
   if (isStandaloneProteinHidden()) {
     if (el.simpleProteinCard) el.simpleProteinCard.hidden = true;
     if (el.dayDetailedView) {
@@ -3488,6 +3513,12 @@ function renderModulesModal() {
       btn.classList.toggle('active', isAct);
       btn.setAttribute('aria-pressed', isAct ? 'true' : 'false');
     });
+  }
+
+  if (el.moduleSubKcal) {
+    el.moduleSubKcal.textContent = isBatchExactMealStructure()
+      ? 'V režime Presne sa zapisuje ako Kcal v karte makier'
+      : 'Denný príjem energie (kcal)';
   }
 
   if (el.moduleSubProtein) {
