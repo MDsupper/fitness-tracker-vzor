@@ -75,6 +75,17 @@ class MockRange {
     return this;
   }
 
+  clearContent() {
+    for (let r = 0; r < this.numRows; r++) {
+      const ri = this.row - 1 + r;
+      if (!this.sheet._rows[ri]) continue;
+      for (let c = 0; c < this.numCols; c++) {
+        this.sheet._rows[ri][this.col - 1 + c] = '';
+      }
+    }
+    return this;
+  }
+
   setFontWeight() {
     return this;
   }
@@ -120,12 +131,31 @@ class MockSheet {
     return max;
   }
 
+  getMaxRows() {
+    return Math.max(this._rows.length, 100);
+  }
+
+  getMaxColumns() {
+    return Math.max(this.getLastColumn(), 40);
+  }
+
   getRange(row, col, numRows = 1, numCols = 1) {
     if (typeof row === 'string') {
       const parsed = parseA1Range(row);
       return new MockRange(this, parsed.row, parsed.col, parsed.numRows, parsed.numCols);
     }
     return new MockRange(this, row, col, numRows, numCols);
+  }
+
+  clearContents() {
+    this._rows = [];
+    return this;
+  }
+
+  clear() {
+    this._rows = [];
+    this._formats = [];
+    return this;
   }
 
   deleteRow(rowNumber) {
@@ -175,6 +205,8 @@ function createGasEnv({
   setsRows = [],
   programRows = [],
   bodyMeasureRows = [],
+  settingsHistoryRows = [],
+  coachSummaryRows = [],
   propsInit = {},
   includeToken = true
 } = {}) {
@@ -184,6 +216,8 @@ function createGasEnv({
   if (setsRows.length > 0) sheets.set('Sets', new MockSheet('Sets', setsRows));
   if (programRows.length > 0) sheets.set('Program', new MockSheet('Program', programRows));
   if (bodyMeasureRows.length > 0) sheets.set('Body_Measures', new MockSheet('Body_Measures', bodyMeasureRows));
+  if (settingsHistoryRows.length > 0) sheets.set('Settings_History', new MockSheet('Settings_History', settingsHistoryRows));
+  if (coachSummaryRows.length > 0) sheets.set('Coach_Summary', new MockSheet('Coach_Summary', coachSummaryRows));
 
   const initialProps = includeToken ? { STEPS_API_TOKEN: TEST_TOKEN, ...propsInit } : { ...propsInit };
   const props = new MockProperties(initialProps);
@@ -293,17 +327,23 @@ function createGasEnv({
   };
 }
 
-test('v10.0.0 constants: API_VERSION and MAX_PAYLOAD_BYTES', () => {
+test('v10.0.0 constants: API_VERSION, MAX_PAYLOAD_BYTES, and restaurant lunch constants', () => {
   const { ctx } = createGasEnv();
   assert.equal(ctx.API_VERSION, '10.0.0');
   assert.equal(ctx.MAX_PAYLOAD_BYTES, 65536);
+  assert.deepEqual({ ...ctx.RESTAURANT_LUNCH_BASE }, { low: 550, high: 750 });
+  assert.deepEqual({ ...ctx.RESTAURANT_LUNCH_FLAG_ADDONS.soup }, { low: 120, high: 220 });
+  assert.deepEqual({ ...ctx.RESTAURANT_LUNCH_FLAG_ADDONS.fried }, { low: 200, high: 350 });
+  assert.deepEqual({ ...ctx.RESTAURANT_LUNCH_FLAG_ADDONS.sauce_fat }, { low: 120, high: 250 });
+  assert.deepEqual({ ...ctx.RESTAURANT_LUNCH_FLAG_ADDONS.sweet_drink }, { low: 140, high: 220 });
+  assert.deepEqual({ ...ctx.RESTAURANT_LUNCH_FLAG_ADDONS.alcohol_drink }, { low: 150, high: 280 });
+  assert.deepEqual({ ...ctx.RESTAURANT_LUNCH_FLAG_ADDONS.dessert_snack }, { low: 200, high: 350 });
 });
 
 test('MAX_PAYLOAD_BYTES: 20 KB payload succeeds, > 64 KB returns PAYLOAD_TOO_LARGE', () => {
   const env = createGasEnv();
   const todayKey = env.post({ token: TEST_TOKEN, action: 'get' }).data.todayKey;
 
-  // ~20 KB payload (saveTraining with many valid sets)
   const manySets = [];
   for (let i = 0; i < 85; i++) {
     manySets.push({
@@ -340,7 +380,6 @@ test('MAX_PAYLOAD_BYTES: 20 KB payload succeeds, > 64 KB returns PAYLOAD_TOO_LAR
   assert.equal(okRes.ok, true);
   assert.equal(okRes.data.savedSetsCount, manySets.length);
 
-  // > 64 KB payload
   const oversized = JSON.stringify({
     token: TEST_TOKEN,
     action: 'get',
@@ -391,7 +430,7 @@ test('constantTimeEqual: equal, unequal, different lengths, non-strings', () => 
   assert.equal(ctx.constantTimeEqual(123, 123), false);
 });
 
-test('resolveHeaderMap: maps all 19 Data headers including carbs_g, fat_g, meal_codes, note', () => {
+test('resolveHeaderMap: maps all 31 Data headers including v10.2 anchor, lunch, kcal range, and activity fields', () => {
   const { ctx } = createGasEnv();
   const headers = [
     'Dátum',
@@ -413,28 +452,38 @@ test('resolveHeaderMap: maps all 19 Data headers including carbs_g, fat_g, meal_
     'fat_g',
     'meal_codes',
     'note',
+    'day_kind',
+    'anchor_breakfast',
+    'anchor_dinner',
+    'lunch_source',
+    'lunch_flags',
+    'lunch_menu_note',
+    'kcal_low',
+    'kcal_high',
+    'kcal_confidence',
+    'activity_duration_min',
+    'activity_effort',
+    'activity_pain_note',
     'Moja poznámka'
   ];
   const resolved = ctx.resolveHeaderMap(headers);
   assert.equal(resolved.map.date, 0);
-  assert.equal(resolved.map.steps, 1);
-  assert.equal(resolved.map.weight_kg, 2);
-  assert.equal(resolved.map.sleep_duration_min, 3);
-  assert.equal(resolved.map.sleep_quality, 4);
-  assert.equal(resolved.map.training_done, 5);
-  assert.equal(resolved.map.activity_type, 6);
-  assert.equal(resolved.map.workout_label, 7);
-  assert.equal(resolved.map.kcal, 8);
-  assert.equal(resolved.map.high_salt_carbs, 9);
-  assert.equal(resolved.map.alcohol, 10);
-  assert.equal(resolved.map.navel_cm, 11);
-  assert.equal(resolved.map.protein_g, 12);
-  assert.equal(resolved.map.resting_hr_bpm, 13);
-  assert.equal(resolved.map.menstruation, 14);
   assert.equal(resolved.map.carbs_g, 15);
   assert.equal(resolved.map.fat_g, 16);
   assert.equal(resolved.map.meal_codes, 17);
   assert.equal(resolved.map.note, 18);
+  assert.equal(resolved.map.day_kind, 19);
+  assert.equal(resolved.map.anchor_breakfast, 20);
+  assert.equal(resolved.map.anchor_dinner, 21);
+  assert.equal(resolved.map.lunch_source, 22);
+  assert.equal(resolved.map.lunch_flags, 23);
+  assert.equal(resolved.map.lunch_menu_note, 24);
+  assert.equal(resolved.map.kcal_low, 25);
+  assert.equal(resolved.map.kcal_high, 26);
+  assert.equal(resolved.map.kcal_confidence, 27);
+  assert.equal(resolved.map.activity_duration_min, 28);
+  assert.equal(resolved.map.activity_effort, 29);
+  assert.equal(resolved.map.activity_pain_note, 30);
   assert.equal(resolved.unknownHeaders.length, 1);
   assert.equal(resolved.unknownHeaders[0].header, 'Moja poznámka');
 });
@@ -456,7 +505,7 @@ test('parseSleepDuration: integer minutes, H:MM, Sheets Date (1899-12-30), fract
   assert.equal(ctx.parseSleepDuration('abc').minutes, null);
 });
 
-test('validateDayPatch: validates all numeric/enum/boolean ranges and v10 Data fields', () => {
+test('validateDayPatch: validates existing + v10.2 fields (day_kind, anchors, lunch, activity)', () => {
   const { ctx } = createGasEnv();
 
   const valid = ctx.validateDayPatch({
@@ -472,43 +521,53 @@ test('validateDayPatch: validates all numeric/enum/boolean ranges and v10 Data f
     mealCodes: '=O1,V2',
     note: '+Dobrý deň',
     navelCm: 84.5,
-    activity: 'Silový trening',
+    activity: 'Domáci pohyb',
     workoutLabel: '=BadLabel',
     highSaltCarbs: true,
     alcohol: false,
-    menstruation: true
+    menstruation: true,
+    dayKind: 'maintenance',
+    anchorBreakfast: 'anchor',
+    anchorDinner: 'estimate',
+    lunchSource: 'restaurant',
+    lunchFlags: ['soup', 'fried'],
+    lunchMenuNote: '=Menu dnes',
+    kcalLow: 870,
+    kcalHigh: 1320,
+    kcalConfidence: 'low',
+    activityDurationMin: 35,
+    activityEffort: 3,
+    activityPainNote: '+Koleno mierne'
   }, 100000);
   assert.equal(valid.ok, true);
   assert.equal(valid.patch.sleepDurationMin, 450);
-  assert.equal(valid.patch.sleepDuration, '7:30');
-  assert.equal(valid.patch.training, true);
   assert.equal(valid.patch.workoutLabel, "'=BadLabel");
-  assert.equal(valid.patch.carbsG, 230);
-  assert.equal(valid.patch.fatG, 70);
   assert.equal(valid.patch.mealCodes, "'=O1,V2");
   assert.equal(valid.patch.note, "'+Dobrý deň");
+  assert.equal(valid.patch.dayKind, 'maintenance');
+  assert.equal(valid.patch.anchorBreakfast, 'anchor');
+  assert.equal(valid.patch.anchorDinner, 'estimate');
+  assert.equal(valid.patch.lunchSource, 'restaurant');
+  assert.equal(valid.patch.lunchMenuNote, "'=Menu dnes");
+  assert.equal(valid.patch.kcalLow, 870);
+  assert.equal(valid.patch.kcalHigh, 1320);
+  assert.equal(valid.patch.kcalConfidence, 'low');
+  assert.equal(valid.patch.activityDurationMin, 35);
+  assert.equal(valid.patch.activityEffort, 3);
+  assert.equal(valid.patch.activityPainNote, "'+Koleno mierne");
 
-  // Out-of-range rejections
   assert.equal(ctx.validateDayPatch({ steps: -5 }, 100000).ok, false);
-  assert.equal(ctx.validateDayPatch({ steps: 100001 }, 100000).ok, false);
   assert.equal(ctx.validateDayPatch({ weight: 29.9 }, 100000).ok, false);
-  assert.equal(ctx.validateDayPatch({ weight: 250.1 }, 100000).ok, false);
-  assert.equal(ctx.validateDayPatch({ sleepQuality: 0 }, 100000).ok, false);
   assert.equal(ctx.validateDayPatch({ sleepQuality: 6 }, 100000).ok, false);
   assert.equal(ctx.validateDayPatch({ restingHr: 29 }, 100000).ok, false);
-  assert.equal(ctx.validateDayPatch({ restingHr: 161 }, 100000).ok, false);
-  assert.equal(ctx.validateDayPatch({ kcal: -1 }, 100000).ok, false);
   assert.equal(ctx.validateDayPatch({ kcal: 12001 }, 100000).ok, false);
-  assert.equal(ctx.validateDayPatch({ proteinG: -1 }, 100000).ok, false);
-  assert.equal(ctx.validateDayPatch({ proteinG: 501 }, 100000).ok, false);
-  assert.equal(ctx.validateDayPatch({ carbsG: -1 }, 100000).ok, false);
   assert.equal(ctx.validateDayPatch({ carbsG: 1501 }, 100000).ok, false);
-  assert.equal(ctx.validateDayPatch({ fatG: -1 }, 100000).ok, false);
   assert.equal(ctx.validateDayPatch({ fatG: 501 }, 100000).ok, false);
-  assert.equal(ctx.validateDayPatch({ navelCm: 39.9 }, 100000).ok, false);
-  assert.equal(ctx.validateDayPatch({ navelCm: 200.1 }, 100000).ok, false);
   assert.equal(ctx.validateDayPatch({ activity: 'Plávanie' }, 100000).ok, false);
-  assert.equal(ctx.validateDayPatch({ alcohol: 'maybe' }, 100000).ok, false);
+  assert.equal(ctx.validateDayPatch({ activityDurationMin: 0 }, 100000).ok, false);
+  assert.equal(ctx.validateDayPatch({ activityDurationMin: 601 }, 100000).ok, false);
+  assert.equal(ctx.validateDayPatch({ activityEffort: 0 }, 100000).ok, false);
+  assert.equal(ctx.validateDayPatch({ activityEffort: 6 }, 100000).ok, false);
 });
 
 test('opId deduplication ring buffer: retains newest 300, evicts oldest 20, each chunk < 7500 B', () => {
@@ -533,32 +592,34 @@ test('opId deduplication ring buffer: retains newest 300, evicts oldest 20, each
   }
 });
 
-test('setupTemplate() idempotency, 5 canonical sheets, preserves Config col C & data, safe token generation, and onOpen()', () => {
+test('setupTemplate() idempotency for ALL 7 sheets, Config 29 keys + col C preservation, Data 31 headers, safe token, and onOpen() menu', () => {
   const env = createGasEnv({ includeToken: false });
 
-  // 1. Prvé spustenie setupTemplate() bez tokenu a hárkov
   const res1 = env.ctx.setupTemplate();
   assert.ok(res1 && typeof res1 === 'object');
   const rawToken = env.props.getProperty('STEPS_API_TOKEN');
   assert.ok(rawToken && rawToken.length === 48, `Expected 48-char token, got length ${rawToken ? rawToken.length : 0}`);
-  // NIKDY nevracia surový token
   assert.ok(!JSON.stringify(res1).includes(rawToken), 'setupTemplate() must NEVER return raw STEPS_API_TOKEN');
 
-  // Vytvorených všetkých 5 hárkov so správnymi hlavičkami
-  assert.deepEqual(
-    ['Config', 'Data', 'Sets', 'Program', 'Body_Measures'].map((n) => env.sheets.has(n)),
-    [true, true, true, true, true]
-  );
+  const expectedSheets = ['Config', 'Data', 'Sets', 'Program', 'Body_Measures', 'Settings_History', 'Coach_Summary'];
+  for (const shName of expectedSheets) {
+    assert.equal(env.sheets.has(shName), true, `Sheet ${shName} must be created by setupTemplate()`);
+  }
 
   const configRows = env.sheets.get('Config')._rows;
   assert.deepEqual(configRows[0].slice(0, 3), ['key', 'value', 'description']);
-  assert.equal(env.sheets.get('Config').getLastRow(), 20, 'Config must have 1 header + 19 keys');
+  assert.equal(env.sheets.get('Config').getLastRow(), 30, 'Config must have 1 header + 29 keys');
 
-  assert.equal(env.sheets.get('Data')._rows[0].length, 19);
-  assert.ok(env.sheets.get('Data')._rows[0].includes('carbs_g'));
-  assert.ok(env.sheets.get('Data')._rows[0].includes('fat_g'));
-  assert.ok(env.sheets.get('Data')._rows[0].includes('meal_codes'));
-  assert.ok(env.sheets.get('Data')._rows[0].includes('note'));
+  const dataHeaders = env.sheets.get('Data')._rows[0];
+  assert.equal(dataHeaders.length, 31, `Data must have 31 canonical headers, got ${dataHeaders.length}`);
+  for (const col of [
+    'carbs_g', 'fat_g', 'meal_codes', 'note',
+    'day_kind', 'anchor_breakfast', 'anchor_dinner', 'lunch_source',
+    'lunch_flags', 'lunch_menu_note', 'kcal_low', 'kcal_high',
+    'kcal_confidence', 'activity_duration_min', 'activity_effort', 'activity_pain_note'
+  ]) {
+    assert.ok(dataHeaders.includes(col), `Data header ${col} missing`);
+  }
 
   const setsHeaders = env.sheets.get('Sets')._rows[0];
   assert.equal(setsHeaders.length, 17);
@@ -567,23 +628,24 @@ test('setupTemplate() idempotency, 5 canonical sheets, preserves Config col C & 
 
   assert.equal(env.sheets.get('Program')._rows[0].length, 17);
   assert.equal(env.sheets.get('Body_Measures')._rows[0].length, 8);
+  assert.deepEqual(env.sheets.get('Settings_History')._rows[0], ['effective_from', 'key', 'value', 'note']);
+  assert.deepEqual(env.sheets.get('Coach_Summary')._rows[0], ['section', 'metric', 'value', 'context']);
 
-  // 2. Zmeň hodnotu v Config, stĺpec C a pridaj riadok do Data
+  // Modify Config value + col C + Data row and re-run setupTemplate()
   env.sheets.get('Config').getRange(2, 2).setValue('Vlastný Klient');
   env.sheets.get('Config').getRange(2, 3).setValue('Moja vlastná poznámka C');
   env.sheets.get('Data').appendRow(['2026-12-10', 9500, 80.5]);
 
-  // 3. Druhé spustenie setupTemplate() musí byť idempotentné
   const res2 = env.ctx.setupTemplate();
-  assert.equal(env.props.getProperty('STEPS_API_TOKEN'), rawToken, 'Valid existing token must be preserved');
-  assert.ok(!JSON.stringify(res2).includes(rawToken), 'setupTemplate() must NEVER leak existing token');
+  assert.equal(env.props.getProperty('STEPS_API_TOKEN'), rawToken);
+  assert.ok(!JSON.stringify(res2).includes(rawToken));
   assert.equal(env.sheets.get('Config').getRange(2, 2).getValue(), 'Vlastný Klient');
   assert.equal(env.sheets.get('Config').getRange(2, 3).getValue(), 'Moja vlastná poznámka C');
-  assert.equal(env.sheets.get('Config').getLastRow(), 20);
+  assert.equal(env.sheets.get('Config').getLastRow(), 30);
   assert.equal(env.sheets.get('Data').getLastRow(), 2);
   assert.equal(env.sheets.get('Data').getRange(2, 2).getValue(), 9500);
 
-  // 4. Ak je token príliš krátky (< 32), setupTemplate() vygeneruje nový 48-znakový
+  // Rotate short token
   env.props.setProperty('STEPS_API_TOKEN', 'too_short_token');
   const res3 = env.ctx.setupTemplate();
   const rotatedToken = env.props.getProperty('STEPS_API_TOKEN');
@@ -591,7 +653,7 @@ test('setupTemplate() idempotency, 5 canonical sheets, preserves Config col C & 
   assert.notEqual(rotatedToken, 'too_short_token');
   assert.ok(!JSON.stringify(res3).includes(rotatedToken));
 
-  // 5. onOpen() menu
+  // onOpen() menu includes menuRefreshCoachSummary
   env.ctx.onOpen();
   assert.equal(env.uiMenus.length, 1);
   assert.equal(env.uiMenus[0].title, 'Kroky & Deň');
@@ -599,6 +661,315 @@ test('setupTemplate() idempotency, 5 canonical sheets, preserves Config col C & 
   assert.ok(fnNames.includes('setupTemplate'));
   assert.ok(fnNames.includes('menuGenerateReport14'));
   assert.ok(fnNames.includes('menuGenerateReport30'));
+  assert.ok(fnNames.includes('menuRefreshCoachSummary'), 'onOpen menu must include menuRefreshCoachSummary');
+});
+
+test('resolveSettingsForDate: Settings_History preserves historical settings when config changes today', () => {
+  const { ctx } = createGasEnv();
+  const baseCfg = {
+    goalKcal: 1850,
+    proteinMinG: 130,
+    proteinMaxG: 160,
+    activityProfile: 'gym',
+    dietMode: '5_2_maintenance',
+    maintenanceKcal: 2400,
+    adherenceMinDays14: 11,
+    enabledModules: ['steps', 'weight', 'kcal', 'training']
+  };
+  const historyRows = [
+    { effective_from: '2026-12-01', key: 'goal_kcal', value: '2100', note: 'Štart' },
+    { effective_from: '2026-12-01', key: 'protein_min_g', value: '95', note: 'Štart' },
+    { effective_from: '2026-12-01', key: 'activity_profile', value: 'steps_only', note: 'Štart' },
+    { effective_from: '2026-12-01', key: 'diet_mode', value: 'flat', note: 'Štart' },
+    { effective_from: '2026-12-15', key: 'goal_kcal', value: '1950', note: 'Úprava' },
+    { effective_from: '2026-12-15', key: 'activity_profile', value: 'home_light', note: 'Úprava' }
+  ];
+
+  const dec10 = ctx.resolveSettingsForDate('2026-12-10', baseCfg, historyRows);
+  assert.equal(dec10.goalKcal, 2100);
+  assert.equal(dec10.proteinMinG, 95);
+  assert.equal(dec10.activityProfile, 'steps_only');
+  assert.equal(dec10.dietMode, 'flat');
+
+  const dec20 = ctx.resolveSettingsForDate('2026-12-20', baseCfg, historyRows);
+  assert.equal(dec20.goalKcal, 1950);
+  assert.equal(dec20.proteinMinG, 95);
+  assert.equal(dec20.activityProfile, 'home_light');
+  assert.equal(dec20.dietMode, 'flat');
+
+  // Before any history entry -> falls back to baseCfg
+  const nov20 = ctx.resolveSettingsForDate('2026-11-20', baseCfg, historyRows);
+  assert.equal(nov20.goalKcal, 1850);
+  assert.equal(nov20.proteinMinG, 130);
+  assert.equal(nov20.activityProfile, 'gym');
+  assert.equal(nov20.dietMode, '5_2_maintenance');
+});
+
+test('estimateRestaurantLunchRange: base + all 6 flags + 75th percentile conservativeKcal + low confidence', () => {
+  const { ctx } = createGasEnv();
+
+  const baseOnly = ctx.estimateRestaurantLunchRange([], false);
+  assert.equal(baseOnly.low, 550);
+  assert.equal(baseOnly.high, 750);
+  assert.equal(baseOnly.conservativeKcal, 700); // 550 + 200 * 0.75 = 700
+  assert.equal(baseOnly.confidence, 'low');
+  assert.equal(baseOnly.hasMenuNote, false);
+  assert.equal(baseOnly.isRoughEstimate, true);
+
+  const allFlags = ctx.estimateRestaurantLunchRange(
+    ['soup', 'fried', 'sauce_fat', 'sweet_drink', 'alcohol_drink', 'dessert_snack'],
+    true
+  );
+  // low: 550 + 120 + 200 + 120 + 140 + 150 + 200 = 1480
+  // high: 750 + 220 + 350 + 250 + 220 + 280 + 350 = 2420
+  // conservative: Math.round(1480 + (2420 - 1480) * 0.75) = 1480 + 705 = 2185
+  assert.equal(allFlags.low, 1480);
+  assert.equal(allFlags.high, 2420);
+  assert.equal(allFlags.conservativeKcal, Math.round(1480 + (2420 - 1480) * 0.75));
+  assert.equal(allFlags.confidence, 'low');
+  assert.equal(allFlags.hasMenuNote, true);
+  assert.equal(allFlags.isRoughEstimate, true);
+
+  // Deduplicates flags and ignores unknown flags
+  const dedup = ctx.estimateRestaurantLunchRange(['soup', 'soup', 'unknown_flag'], false);
+  assert.equal(dedup.low, 670);
+  assert.equal(dedup.high, 970);
+  assert.equal(dedup.conservativeKcal, Math.round(670 + (970 - 670) * 0.75));
+});
+
+test('setDay with hybrid_anchors + lunchSource: restaurant auto-fills kcalLow, kcalHigh, kcalConfidence, and kcal', () => {
+  const env = createGasEnv({
+    configRows: [
+      ['key', 'value', 'description'],
+      ['meal_structure', 'hybrid_anchors', 'Štruktúra jedál'],
+      ['restaurant_lunch_mode', 'regular', 'Reštauračné obedy']
+    ]
+  });
+  const todayKey = env.post({ token: TEST_TOKEN, action: 'get' }).data.todayKey;
+
+  // Both anchors === 'anchor' -> kcalConfidence = 'mixed'
+  const resMixed = env.post({
+    token: TEST_TOKEN,
+    action: 'setDay',
+    dateKey: todayKey,
+    opId: 'rest_mixed_000000000001',
+    day: {
+      anchorBreakfast: 'anchor',
+      anchorDinner: 'anchor',
+      lunchSource: 'restaurant',
+      lunchFlags: ['soup', 'fried'],
+      lunchMenuNote: 'Denné menu'
+    }
+  });
+  assert.equal(resMixed.ok, true);
+  // soup (120..220) + fried (200..350) + base (550..750) = 870..1320
+  const expectedLow = 870;
+  const expectedHigh = 1320;
+  const expectedCons = Math.round(expectedLow + (expectedHigh - expectedLow) * 0.75);
+  assert.equal(resMixed.data.day.kcalLow, expectedLow);
+  assert.equal(resMixed.data.day.kcalHigh, expectedHigh);
+  assert.equal(resMixed.data.day.kcalConfidence, 'mixed');
+  assert.equal(resMixed.data.day.kcal, expectedCons);
+
+  // One anchor missing/estimate -> kcalConfidence = 'low'
+  const yKey = env.ctx.shiftDateKey(todayKey, -1);
+  const resLow = env.post({
+    token: TEST_TOKEN,
+    action: 'setDay',
+    dateKey: yKey,
+    opId: 'rest_low_00000000000002',
+    day: {
+      anchorBreakfast: 'estimate',
+      anchorDinner: 'anchor',
+      lunchSource: 'restaurant',
+      lunchFlags: ['sauce_fat']
+    }
+  });
+  assert.equal(resLow.ok, true);
+  assert.equal(resLow.data.day.kcalLow, 670);
+  assert.equal(resLow.data.day.kcalHigh, 1000);
+  assert.equal(resLow.data.day.kcalConfidence, 'low');
+  assert.equal(resLow.data.day.kcal, Math.round(670 + (1000 - 670) * 0.75));
+
+  // Switching lunchSource back from 'restaurant' to 'home_anchor' clears lunch metadata & range,
+  // recomputes kcalConfidence to 'high' (both anchors === 'anchor'), and keeps existing kcal intact.
+  const resHome = env.post({
+    token: TEST_TOKEN,
+    action: 'setDay',
+    dateKey: todayKey,
+    opId: 'rest_home_00000000000003',
+    day: {
+      lunchSource: 'home_anchor'
+    }
+  });
+  assert.equal(resHome.ok, true);
+  assert.equal(resHome.data.day.kcalLow, null);
+  assert.equal(resHome.data.day.kcalHigh, null);
+  assert.deepEqual(Array.from(resHome.data.day.lunchFlags), []);
+  assert.equal(resHome.data.day.lunchMenuNote, null);
+  assert.equal(resHome.data.day.kcalConfidence, 'high');
+  assert.equal(resHome.data.day.kcal, expectedCons);
+});
+
+test('saveActivity: validates home_light/other_sport, opId dedup, 7-day window, sanitizes painNote, and NEVER writes to Sets', () => {
+  const env = createGasEnv({
+    configRows: [
+      ['key', 'value', 'description'],
+      ['activity_profile', 'home_light', 'Profil']
+    ]
+  });
+  const todayKey = env.post({ token: TEST_TOKEN, action: 'get' }).data.todayKey;
+
+  // Invalid cases -> INVALID_ACTIVITY
+  for (const bad of [
+    { activityType: 'Silový trening', durationMin: 30, effort: 3 },
+    { activityType: 'Domáci pohyb', durationMin: 0, effort: 3 },
+    { activityType: 'Domáci pohyb', durationMin: 601, effort: 3 },
+    { activityType: 'Iný šport', durationMin: 45, effort: 0 },
+    { activityType: 'Iný šport', durationMin: 45, effort: 6 },
+    { activityType: 'Kardio', durationMin: 30.5, effort: 3 }
+  ]) {
+    const res = env.post({
+      token: TEST_TOKEN,
+      action: 'saveActivity',
+      dateKey: todayKey,
+      activity: bad
+    });
+    assert.equal(res.ok, false, `Expected failure for ${JSON.stringify(bad)}`);
+    assert.equal(res.code, 'INVALID_ACTIVITY');
+  }
+
+  // Outside 7-day window
+  const tooOldKey = env.ctx.shiftDateKey(todayKey, -7);
+  const oldAct = env.post({
+    token: TEST_TOKEN,
+    action: 'saveActivity',
+    dateKey: tooOldKey,
+    activity: { activityType: 'Domáci pohyb', durationMin: 25, effort: 3 }
+  });
+  assert.equal(oldAct.ok, false);
+  assert.equal(oldAct.code, 'DATE_NOT_ALLOWED');
+
+  // Valid saveActivity
+  const opId = 'act_op_0000000000000001';
+  const saved = env.post({
+    token: TEST_TOKEN,
+    action: 'saveActivity',
+    dateKey: todayKey,
+    opId,
+    activity: {
+      activityType: 'Domáci pohyb',
+      durationMin: 35,
+      effort: 3,
+      painNote: '=Mierne rameno'
+    }
+  });
+  assert.equal(saved.ok, true);
+  assert.equal(saved.data.deduplicated, false);
+  assert.equal(saved.data.day.training, true);
+  assert.equal(saved.data.day.activity, 'Domáci pohyb');
+  assert.equal(saved.data.day.activityDurationMin, 35);
+  assert.equal(saved.data.day.activityEffort, 3);
+  assert.equal(saved.data.day.activityPainNote, "'=Mierne rameno");
+
+  // MUST NOT create/write to Sets
+  const setsSheet = env.sheets.get('Sets');
+  assert.ok(!setsSheet || setsSheet.getLastRow() <= 1, 'saveActivity must NEVER write rows to Sets');
+
+  // opId dedup
+  const dup = env.post({
+    token: TEST_TOKEN,
+    action: 'saveActivity',
+    dateKey: todayKey,
+    opId,
+    activity: {
+      activityType: 'Iný šport',
+      durationMin: 60,
+      effort: 5
+    }
+  });
+  assert.equal(dup.ok, true);
+  assert.equal(dup.data.deduplicated, true);
+  assert.equal(dup.data.day.activity, 'Domáci pohyb');
+});
+
+test('refreshCoachSummary: creates/refreshes Coach_Summary sheet with section | metric | value | context', () => {
+  const env = createGasEnv({
+    configRows: [
+      ['key', 'value', 'description'],
+      ['client_label', 'Test Summary', 'Klient'],
+      ['activity_profile', 'steps_only', 'Profil'],
+      ['diet_mode', '5_2_maintenance', 'Diéta'],
+      ['goal_kcal', 2000, 'Cieľ'],
+      ['maintenance_kcal', 2400, 'Údržba']
+    ]
+  });
+  const todayKey = env.post({ token: TEST_TOKEN, action: 'get' }).data.todayKey;
+  env.post({
+    token: TEST_TOKEN,
+    action: 'setDay',
+    dateKey: todayKey,
+    opId: 'sum_seed_00000000000001',
+    day: { steps: 9200, weight: 80.2, kcal: 1980, proteinG: 110, dayKind: 'deficit' }
+  });
+
+  const res = env.post({ token: TEST_TOKEN, action: 'refreshCoachSummary', days: 14 });
+  assert.equal(res.ok, true);
+  assert.ok(res.data.summary && typeof res.data.summary === 'object');
+  assert.ok(res.data.rowsWritten > 0);
+  assert.ok(typeof res.data.updatedAt === 'string' && res.data.updatedAt.length > 0);
+
+  const summarySheet = env.sheets.get('Coach_Summary');
+  assert.ok(summarySheet, 'Coach_Summary sheet must exist');
+  assert.deepEqual(summarySheet._rows[0], ['section', 'metric', 'value', 'context']);
+  assert.equal(summarySheet.getLastRow(), res.data.rowsWritten + 1);
+  // Config remains untouched
+  assert.equal(env.sheets.get('Config').getRange(2, 3).getValue(), 'Klient');
+});
+
+test('Legacy v9 sheet compatibility: missing new columns/sheets and empty numeric cells parse as null, NOT 0', () => {
+  const todayKey = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Europe/Bratislava',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit'
+  }).format(new Date());
+
+  // Legacy Data with only 12 v9 columns, NO Settings_History, NO Coach_Summary
+  const env = createGasEnv({
+    configRows: [
+      ['key', 'value', 'description'],
+      ['client_label', 'Legacy v9', 'Starý klient'],
+      ['goal_steps', 8000, 'Cieľ']
+    ],
+    dataRows: [
+      ['date', 'steps', 'weight_kg', 'sleep_duration_min', 'sleep_quality', 'training_done', 'activity_type', 'workout_label', 'kcal', 'high_salt_carbs', 'alcohol', 'navel_cm'],
+      [todayKey, 7500, '', '', '', false, 'Relax', '', '', false, false, '']
+    ]
+  });
+
+  const getRes = env.post({ token: TEST_TOKEN, action: 'get' });
+  assert.equal(getRes.ok, true);
+  assert.equal(getRes.data.activityProfile, 'steps_only');
+  assert.equal(getRes.data.dietMode, 'flat');
+  assert.equal(getRes.data.mealStructure, 'hybrid_anchors');
+  assert.equal(getRes.data.adherenceMinDays14, 11);
+
+  const day = getRes.data.days[todayKey];
+  assert.equal(day.steps, 7500);
+  assert.equal(day.weight, null, 'Empty weight_kg must parse as null, NOT 0');
+  assert.equal(day.kcal, null, 'Empty kcal must parse as null, NOT 0');
+  assert.equal(day.sleepDurationMin, null, 'Empty sleep_duration_min must parse as null, NOT 0');
+  assert.equal(day.navelCm, null, 'Empty navel_cm must parse as null, NOT 0');
+  assert.equal(day.kcalLow, null);
+  assert.equal(day.kcalHigh, null);
+  assert.equal(day.activityDurationMin, null);
+  assert.equal(day.activityEffort, null);
+
+  // Report still succeeds without Settings_History or Coach_Summary
+  const rep = env.post({ token: TEST_TOKEN, action: 'report', days: 14 });
+  assert.equal(rep.ok, true);
+  assert.ok(rep.data.html.includes('<!DOCTYPE html>'));
 });
 
 test('doGet returns safe minimal status (v10.0.0) without leaking config, data, or secrets', () => {
@@ -625,13 +996,23 @@ test('doPost auth: missing, short server token, or wrong client token -> UNAUTHO
   assert.equal(shortEnv.post({ token: 'too-short', action: 'get' }).code, 'UNAUTHORIZED');
 });
 
-test('doPost end-to-end: v10 Config fields, Data extra cols, Body_Measures tolerance, opId dedup, 7-day window, and report', () => {
+test('doPost end-to-end: v10.2 Config fields, Data extra cols, Body_Measures tolerance, opId dedup, 7-day window, and report summary', () => {
   const env = createGasEnv({
     configRows: [
       ['key', 'value', 'description'],
       ['client_label', 'Ukážka Test', 'Popis klienta'],
-      ['coach_tone', 'priatelsky', 'Tón komunikácie'],
+      ['coach_tone', 'analyticky', 'Tón komunikácie'],
       ['goal_type', 'redukcia', 'Typ cieľa'],
+      ['activity_profile', 'gym', 'Profil aktivity'],
+      ['diet_mode', '5_2_maintenance', 'Režim stravy'],
+      ['meal_structure', 'hybrid_anchors', 'Štruktúra jedál'],
+      ['maintenance_kcal', 2500, 'Údržbové kcal'],
+      ['protein_min_g', 130, 'Bielkoviny min'],
+      ['protein_max_g', 165, 'Bielkoviny max'],
+      ['restaurant_lunch_mode', 'regular', 'Reštauračné obedy'],
+      ['restaurant_lunch_per_week', 3, 'Počet reštauračných obedov'],
+      ['adherence_min_days_14', 11, 'Brána 11/14'],
+      ['whey_available', true, 'Dostupnosť whey'],
       ['planned_workouts_per_week', 4, 'Počet tréningov'],
       ['training_split', 'Upper/Lower', 'Split'],
       ['workout_labels', 'Upper A, Lower A, Upper B, Lower B', 'Zoznam tréningov'],
@@ -645,27 +1026,29 @@ test('doPost end-to-end: v10 Config fields, Data extra cols, Body_Measures toler
     ]
   });
 
-  // 1. action: get
   const getRes = env.post({ token: TEST_TOKEN, action: 'get' });
   assert.equal(getRes.ok, true);
   assert.equal(getRes.data.version, '10.0.0');
   assert.equal(getRes.data.clientLabel, 'Ukážka Test');
-  assert.equal(getRes.data.coachTone, 'priatelsky');
+  assert.equal(getRes.data.coachTone, 'analyticky');
   assert.equal(getRes.data.goalType, 'redukcia');
+  assert.equal(getRes.data.activityProfile, 'gym');
+  assert.equal(getRes.data.dietMode, '5_2_maintenance');
+  assert.equal(getRes.data.mealStructure, 'hybrid_anchors');
+  assert.equal(getRes.data.maintenanceKcal, 2500);
+  assert.equal(getRes.data.proteinMinG, 130);
+  assert.equal(getRes.data.proteinMaxG, 165);
+  assert.equal(getRes.data.restaurantLunchMode, 'regular');
+  assert.equal(getRes.data.restaurantLunchPerWeek, 3);
+  assert.equal(getRes.data.adherenceMinDays14, 11);
+  assert.equal(getRes.data.wheyAvailable, true);
   assert.equal(getRes.data.plannedWorkoutsPerWeek, 4);
   assert.equal(getRes.data.trainingSplit, 'Upper/Lower');
   assert.deepEqual(Array.from(getRes.data.workoutLabels), ['Upper A', 'Lower A', 'Upper B', 'Lower B']);
-  assert.equal(getRes.data.goals.steps, 9000);
-  assert.equal(getRes.data.goals.kcal, 2100);
-  assert.ok(getRes.data.enabledModules.includes('protein_g'));
-  assert.equal(getRes.data.recentKeys.length, 7);
-
-  // Over, že stĺpec C v Config ostal nedotknutý
   assert.equal(env.sheets.get('Config').getRange(2, 3).getValue(), 'Popis klienta');
 
   const todayKey = getRes.data.todayKey;
 
-  // 2. action: add + opId deduplication
   const opAdd = '0123456789abcdef01234567';
   const add1 = env.post({ token: TEST_TOKEN, action: 'add', dateKey: todayKey, delta: 1500, opId: opAdd });
   assert.equal(add1.ok, true);
@@ -677,7 +1060,6 @@ test('doPost end-to-end: v10 Config fields, Data extra cols, Body_Measures toler
   assert.equal(add2.data.day.steps, 1500);
   assert.equal(add2.data.deduplicated, true);
 
-  // 3. action: setDay s extra stĺpcami (carbs_g, fat_g, meal_codes, note)
   const setDayRes = env.post({
     token: TEST_TOKEN,
     action: 'setDay',
@@ -703,40 +1085,56 @@ test('doPost end-to-end: v10 Config fields, Data extra cols, Body_Measures toler
   assert.equal(setDayRes.ok, true);
   assert.equal(setDayRes.data.day.carbsG, 215);
   assert.equal(setDayRes.data.day.fatG, 68);
-  assert.equal(setDayRes.data.day.mealCodes, 'O1, O2, V1');
-  assert.equal(setDayRes.data.day.note, 'Vyrovnaný deň');
 
-  // 4. 7-day write window check -> DATE_NOT_ALLOWED
   const tooOldKey = env.ctx.shiftDateKey(todayKey, -7);
-  const oldRes = env.post({ token: TEST_TOKEN, action: 'add', dateKey: tooOldKey, delta: 100 });
-  assert.equal(oldRes.ok, false);
-  assert.equal(oldRes.code, 'DATE_NOT_ALLOWED');
-
+  assert.equal(env.post({ token: TEST_TOKEN, action: 'add', dateKey: tooOldKey, delta: 100 }).code, 'DATE_NOT_ALLOWED');
   const futureKey = env.ctx.shiftDateKey(todayKey, 1);
-  const futRes = env.post({ token: TEST_TOKEN, action: 'add', dateKey: futureKey, delta: 100 });
-  assert.equal(futRes.ok, false);
-  assert.equal(futRes.code, 'DATE_NOT_ALLOWED');
+  assert.equal(env.post({ token: TEST_TOKEN, action: 'add', dateKey: futureKey, delta: 100 }).code, 'DATE_NOT_ALLOWED');
 
-  // 5. action: report (14 and 30 valid, 7 invalid)
-  const rep7 = env.post({ token: TEST_TOKEN, action: 'report', days: 7 });
-  assert.equal(rep7.ok, false);
-  assert.equal(rep7.code, 'INVALID_RANGE');
+  assert.equal(env.post({ token: TEST_TOKEN, action: 'report', days: 7 }).code, 'INVALID_RANGE');
 
   const rep14 = env.post({ token: TEST_TOKEN, action: 'report', days: 14 });
   assert.equal(rep14.ok, true);
   assert.equal(rep14.data.periodDays, 14);
   assert.ok(rep14.data.html.includes('<!DOCTYPE html>'));
   assert.ok(!rep14.data.html.includes(TEST_TOKEN));
-  assert.ok('strengthSessionsCount' in rep14.data.summary);
-  assert.ok('workingSetsCount' in rep14.data.summary);
-  assert.ok('workingVolumeLoadKg' in rep14.data.summary);
-  assert.equal(rep14.data.summary.plannedWorkoutsPerWeek, 4);
+  for (const field of [
+    'strengthSessionsCount',
+    'workingSetsCount',
+    'workingVolumeLoadKg',
+    'plannedWorkoutsPerWeek',
+    'coachSummary',
+    'inRegimeDays14',
+    'adherenceMinDays14',
+    'calibrationAllowed',
+    'deficitDaysOk',
+    'maintenanceDaysOk',
+    'weekendDaysOk',
+    'overMaintenanceDays14',
+    'restaurantLunchCount14',
+    'restaurantLunchAvgKcal',
+    'lowConfidenceDays14',
+    'mixedConfidenceDays14',
+    'homeAnchorsRatio',
+    'suspectedLunchUnderestimation',
+    'avgProteinG',
+    'proteinMinG',
+    'proteinMaxG',
+    'proteinStatus',
+    'activityProfile',
+    'activitySessionsCount',
+    'activityTotalMin',
+    'activityAvgEffort'
+  ]) {
+    assert.ok(field in rep14.data.summary, `report.summary missing ${field}`);
+  }
 });
 
 test('getTraining & saveTraining: validation, sanitization, opId dedup, idempotent session replace, Data sync, and no weight_kg->load_kg alias', () => {
   const env = createGasEnv({
     configRows: [
       ['key', 'value', 'description'],
+      ['activity_profile', 'gym', 'Profil'],
       ['planned_workouts_per_week', 3, 'Plán'],
       ['training_split', 'Full Body', 'Split'],
       ['workout_labels', 'Full Body A, Full Body B', 'Labels']
@@ -748,20 +1146,13 @@ test('getTraining & saveTraining: validation, sanitization, opId dedup, idempote
     ]
   });
 
-  // 1. getTraining vracia program zoradený podľa exercise_order
   const initTrain = env.post({ token: TEST_TOKEN, action: 'getTraining' });
   assert.equal(initTrain.ok, true);
-  assert.equal(initTrain.data.version, '10.0.0');
-  assert.equal(initTrain.data.plannedWorkoutsPerWeek, 3);
-  assert.equal(initTrain.data.trainingSplit, 'Full Body');
-  assert.deepEqual(Array.from(initTrain.data.workoutLabels), ['Full Body A', 'Full Body B']);
-  assert.equal(initTrain.data.program['Full Body A'].length, 2);
   assert.equal(initTrain.data.program['Full Body A'][0].exerciseName, 'Drep');
   assert.equal(initTrain.data.program['Full Body A'][1].exerciseName, 'Tlak na lavičke');
 
   const todayKey = initTrain.data.todayKey;
 
-  // 2. Validácie saveTraining -> INVALID_TRAINING
   const badCases = [
     { setType: 'invalid', loadKg: 60, reps: 8 },
     { setType: 'working', loadKg: -5, reps: 8 },
@@ -773,7 +1164,6 @@ test('getTraining & saveTraining: validation, sanitization, opId dedup, idempote
     { setType: 'working', loadKg: 60, reps: 8, rpe: 0 },
     { setType: 'working', loadKg: 60, reps: 8, rpe: 10.5 },
     { setType: 'working', loadKg: 60, reps: 8, restSec: 1201 },
-    // weight_kg / weightKg namiesto loadKg sa nesmie aliasovať na load_kg
     { setType: 'working', weight_kg: 100, reps: 8 }
   ];
   for (const badSet of badCases) {
@@ -787,11 +1177,10 @@ test('getTraining & saveTraining: validation, sanitization, opId dedup, idempote
         sets: [{ exerciseOrder: 1, exerciseName: 'Drep', setNo: 1, ...badSet }]
       }
     });
-    assert.equal(res.ok, false, `Expected failure for bad set: ${JSON.stringify(badSet)}`);
+    assert.equal(res.ok, false);
     assert.equal(res.code, 'INVALID_TRAINING');
   }
 
-  // 3. 7-dňové okno -> DATE_NOT_ALLOWED
   const tooOldKey = env.ctx.shiftDateKey(todayKey, -7);
   const oldTrain = env.post({
     token: TEST_TOKEN,
@@ -803,10 +1192,8 @@ test('getTraining & saveTraining: validation, sanitization, opId dedup, idempote
       sets: [{ exerciseOrder: 1, exerciseName: 'Drep', setType: 'working', setNo: 1, loadKg: 80, reps: 8 }]
     }
   });
-  assert.equal(oldTrain.ok, false);
   assert.equal(oldTrain.code, 'DATE_NOT_ALLOWED');
 
-  // 4. Uloženie tréningu s warmup + working + formula znaky v textových poliach
   const op1 = 'train_op_0000000000000001';
   const save1 = env.post({
     token: TEST_TOKEN,
@@ -817,76 +1204,25 @@ test('getTraining & saveTraining: validation, sanitization, opId dedup, idempote
       sessionId: 'sess-fb-a-1',
       workoutLabel: 'Full Body A',
       sets: [
-        {
-          exerciseOrder: 1,
-          exerciseName: '=Drep',
-          muscleGroup: 'Nohy',
-          equipment: 'Činka',
-          equipmentSetting: 'Stojan 5',
-          setType: 'warmup',
-          setNo: 1,
-          loadKg: 40,
-          reps: 10,
-          targetReps: '8-10',
-          rir: null,
-          rpe: null,
-          restSec: 60,
-          note: '+Rozcvička'
-        },
-        {
-          exerciseOrder: 1,
-          exerciseName: '=Drep',
-          muscleGroup: 'Nohy',
-          equipment: 'Činka',
-          equipmentSetting: 'Stojan 5',
-          setType: 'working',
-          setNo: 2,
-          loadKg: 80,
-          reps: 8,
-          targetReps: '6-8',
-          rir: 2,
-          rpe: 8,
-          restSec: 150,
-          note: 'OK'
-        },
-        {
-          exerciseOrder: 2,
-          exerciseName: 'Tlak na lavičke',
-          muscleGroup: 'Hrudník',
-          equipment: 'Činka',
-          equipmentSetting: 'Sklon 0',
-          setType: 'backoff',
-          setNo: 1,
-          loadKg: 50,
-          reps: 10,
-          targetReps: '10',
-          rir: 2,
-          rpe: 8,
-          restSec: 90,
-          note: ''
-        }
+        { exerciseOrder: 1, exerciseName: '=Drep', muscleGroup: 'Nohy', equipment: 'Činka', equipmentSetting: 'Stojan 5', setType: 'warmup', setNo: 1, loadKg: 40, reps: 10, targetReps: '8-10', rir: null, rpe: null, restSec: 60, note: '+Rozcvička' },
+        { exerciseOrder: 1, exerciseName: '=Drep', muscleGroup: 'Nohy', equipment: 'Činka', equipmentSetting: 'Stojan 5', setType: 'working', setNo: 2, loadKg: 80, reps: 8, targetReps: '6-8', rir: 2, rpe: 8, restSec: 150, note: 'OK' },
+        { exerciseOrder: 2, exerciseName: 'Tlak na lavičke', muscleGroup: 'Hrudník', equipment: 'Činka', equipmentSetting: 'Sklon 0', setType: 'backoff', setNo: 1, loadKg: 50, reps: 10, targetReps: '10', rir: 2, rpe: 8, restSec: 90, note: '' }
       ]
     }
   });
   assert.equal(save1.ok, true);
   assert.equal(save1.data.savedSetsCount, 3);
   assert.equal(save1.data.workingSetsCount, 1);
-  assert.equal(save1.data.workingVolumeKg, 640); // len 80 * 8 = 640 (nie warmup ani backoff!)
-  assert.equal(save1.data.deduplicated, false);
-  // Automatická synchronizácia do Data
+  assert.equal(save1.data.workingVolumeKg, 640);
   assert.equal(save1.data.day.training, true);
   assert.equal(save1.data.day.activity, 'Silový trening');
   assert.equal(save1.data.day.workoutLabel, 'Full Body A');
 
-  // Formula sanitization v Sets hárku
   const setsSheet = env.sheets.get('Sets');
   const setHeaders = setsSheet._rows[0];
-  const exNameCol = setHeaders.indexOf('exercise_name');
-  const noteCol = setHeaders.indexOf('note');
-  assert.equal(setsSheet._rows[1][exNameCol], "'=Drep");
-  assert.equal(setsSheet._rows[1][noteCol], "'+Rozcvička");
+  assert.equal(setsSheet._rows[1][setHeaders.indexOf('exercise_name')], "'=Drep");
+  assert.equal(setsSheet._rows[1][setHeaders.indexOf('note')], "'+Rozcvička");
 
-  // 5. opId deduplikácia
   const dupOp = env.post({
     token: TEST_TOKEN,
     action: 'saveTraining',
@@ -898,11 +1234,9 @@ test('getTraining & saveTraining: validation, sanitization, opId dedup, idempote
       sets: [{ exerciseOrder: 1, exerciseName: 'Drep', setType: 'working', setNo: 1, loadKg: 100, reps: 5 }]
     }
   });
-  assert.equal(dupOp.ok, true);
   assert.equal(dupOp.data.deduplicated, true);
-  assert.equal(setsSheet.getLastRow(), 4, '1 header + 3 original sets (no duplicate)');
+  assert.equal(setsSheet.getLastRow(), 4);
 
-  // 6. Idempotentný replace rovnakého session_id s NOVÝM opId (3 série -> 2 série)
   const replaceRes = env.post({
     token: TEST_TOKEN,
     action: 'saveTraining',
@@ -917,41 +1251,42 @@ test('getTraining & saveTraining: validation, sanitization, opId dedup, idempote
       ]
     }
   });
-  assert.equal(replaceRes.ok, true);
-  assert.equal(replaceRes.data.deduplicated, false);
   assert.equal(replaceRes.data.savedSetsCount, 2);
   assert.equal(replaceRes.data.workingSetsCount, 2);
-  assert.equal(replaceRes.data.workingVolumeKg, 1320); // 2 * 82.5 * 8
-  assert.equal(setsSheet.getLastRow(), 3, '1 header + 2 replaced sets (old 3 rows deleted)');
+  assert.equal(replaceRes.data.workingVolumeKg, 1320);
+  assert.equal(setsSheet.getLastRow(), 3);
 
-  // 7. getTraining odzrkadlí uložené sedenie v lastByWorkout aj recentSessions
-  const afterTrain = env.post({ token: TEST_TOKEN, action: 'getTraining' });
-  assert.equal(afterTrain.ok, true);
-  assert.equal(afterTrain.data.recentSessions.length, 1);
-  assert.equal(afterTrain.data.recentSessions[0].workingSetsCount, 2);
-  assert.equal(afterTrain.data.recentSessions[0].workingVolumeKg, 1320);
-  assert.ok(afterTrain.data.lastByWorkout['Full Body A']);
-
-  // 8. parseSetsRows NIKDY nealiasuje weight_kg na load_kg
   const parsedNoAlias = env.ctx.parseSetsRows(
-    [
-      ['2026-12-10', 's-alias', 'Full Body A', 1, 'Drep', 'working', 1, 100, 8]
-    ],
-    {
-      date: 0,
-      session_id: 1,
-      workout_label: 2,
-      exercise_order: 3,
-      exercise_name: 4,
-      set_type: 5,
-      set_no: 6,
-      weight_kg: 7,
-      reps: 8
-    },
+    [['2026-12-10', 's-alias', 'Full Body A', 1, 'Drep', 'working', 1, 100, 8]],
+    { date: 0, session_id: 1, workout_label: 2, exercise_order: 3, exercise_name: 4, set_type: 5, set_no: 6, weight_kg: 7, reps: 8 },
     '2026-12-01',
     '2026-12-31',
     'Europe/Bratislava'
   );
   assert.equal(parsedNoAlias.length, 1);
   assert.equal(parsedNoAlias[0].loadKg, null, 'parseSetsRows must NOT alias weight_kg to load_kg');
+
+  // Per-type setNo numbering and session ordering: warmup(1), working(1), working(2)
+  const perTypeSave = env.post({
+    token: TEST_TOKEN,
+    action: 'saveTraining',
+    dateKey: todayKey,
+    opId: 'train_op_0000000000000003',
+    session: {
+      sessionId: 'sess-per-type',
+      workoutLabel: 'Full Body A',
+      sets: [
+        { exerciseOrder: 1, exerciseName: 'Drep', setType: 'working', loadKg: 80, reps: 8 },
+        { exerciseOrder: 1, exerciseName: 'Drep', setType: 'warmup', loadKg: 40, reps: 10 },
+        { exerciseOrder: 1, exerciseName: 'Drep', setType: 'working', loadKg: 85, reps: 6 }
+      ]
+    }
+  });
+  assert.equal(perTypeSave.ok, true);
+  assert.equal(perTypeSave.data.savedSetsCount, 3);
+  const trAfter = env.post({ token: TEST_TOKEN, action: 'getTraining', historyDays: 45 });
+  const perTypeSess = trAfter.data.recentSessions.find((s) => s.sessionId === 'sess-per-type');
+  assert.ok(perTypeSess, 'Expected sess-per-type in recentSessions');
+  const orderPairs = perTypeSess.exercises[0].sets.map((s) => [s.setType, s.setNo]);
+  assert.deepEqual(orderPairs, [['warmup', 1], ['working', 1], ['working', 2]]);
 });

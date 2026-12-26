@@ -245,7 +245,7 @@ const el = {
   retentionCard: document.getElementById('retentionCard'),
   retentionHint: document.getElementById('retentionHint'),
   retentionRow: document.getElementById('retentionRow'),
-  flagBtns: Array.from(document.querySelectorAll('.flag-chip')),
+  flagBtns: Array.from(document.querySelectorAll('#retentionRow .flag-chip[data-flag]')),
 
   dayDateLabel: document.getElementById('dayDateLabel'),
   activityBtns: Array.from(document.querySelectorAll('#activityRow .seg-btn')),
@@ -3510,10 +3510,18 @@ el.anchorBtns.forEach(btn => {
     const patch = {};
     patch[field] = next;
     if (field === 'lunchSource' && next !== 'restaurant') {
-      if (current.kcalConfidence === 'low' && next === 'home_anchor') {
+      patch.lunchFlags = '';
+      patch.lunchMenuNote = null;
+      patch.kcalLow = null;
+      patch.kcalHigh = null;
+      if (next === 'home_anchor') {
         const bA = current.anchorBreakfast === 'anchor';
         const dA = current.anchorDinner === 'anchor';
         patch.kcalConfidence = (bA && dA) ? 'high' : 'mixed';
+      } else if (next === 'estimate') {
+        patch.kcalConfidence = 'low';
+      } else {
+        patch.kcalConfidence = null;
       }
     }
     const toastMap = {

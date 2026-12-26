@@ -12,6 +12,21 @@ const HOST = '127.0.0.1';
 const SUBPATH_PREFIX = '/fitness-vzor';
 const MAX_MOCK_BODY_BYTES = 65536;
 
+const ALLOWED_PROFILES = new Set(['gym', 'home_light', 'steps_only', 'other_sport']);
+const ALLOWED_ACTIVITIES = new Set(['Relax', 'Silový trening', 'Kardio', 'Domáci pohyb', 'Iný šport']);
+const ALLOWED_ACTIVITY_TYPES_SAVE = new Set(['Domáci pohyb', 'Kardio', 'Iný šport']);
+
+const RESTAURANT_LUNCH_BASE = { low: 550, high: 750 };
+const RESTAURANT_LUNCH_FLAG_ADDONS = {
+  soup: { low: 120, high: 220 },
+  fried: { low: 200, high: 350 },
+  sauce_fat: { low: 120, high: 250 },
+  sweet_drink: { low: 140, high: 220 },
+  alcohol_drink: { low: 150, high: 280 },
+  dessert_snack: { low: 200, high: 350 }
+};
+const ALLOWED_LUNCH_FLAGS = Object.keys(RESTAURANT_LUNCH_FLAG_ADDONS);
+
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
@@ -23,8 +38,7 @@ const MIME_TYPES = {
   '.ico': 'image/x-icon'
 };
 
-function loadReportEngine() {
-  const code = fs.readFileSync(path.join(repoRoot, 'apps-script', 'Report.gs'), 'utf8');
+function loadEngines() {
   const ctx = vm.createContext({
     console,
     Math,
@@ -37,21 +51,30 @@ function loadReportEngine() {
     RegExp,
     JSON,
     Error,
+    Intl,
     parseInt,
     parseFloat,
     isFinite,
     isNaN
   });
-  vm.runInContext(code, ctx, { filename: 'apps-script/Report.gs' });
+  const codeSrc = fs.readFileSync(path.join(repoRoot, 'apps-script', 'Code.gs'), 'utf8');
+  const reportSrc = fs.readFileSync(path.join(repoRoot, 'apps-script', 'Report.gs'), 'utf8');
+  vm.runInContext(codeSrc, ctx, { filename: 'apps-script/Code.gs' });
+  vm.runInContext(reportSrc, ctx, { filename: 'apps-script/Report.gs' });
   return ctx;
 }
 
-const reportEngine = loadReportEngine();
+const reportEngine = loadEngines();
 
 function shiftDateKey(dateKey, delta) {
   const [y, m, d] = dateKey.split('-').map(Number);
   const dt = new Date(Date.UTC(y, m - 1, d + delta, 12, 0, 0));
   return dt.toISOString().slice(0, 10);
+}
+
+function getIsoWeekday(dateKey) {
+  const [y, m, d] = dateKey.split('-').map(Number);
+  return new Date(Date.UTC(y, m - 1, d, 12, 0, 0)).getUTCDay() || 7;
 }
 
 function getTodayKey() {
@@ -63,12 +86,51 @@ function getTodayKey() {
   }).format(new Date());
 }
 
+function estimateRestaurantLunchRangeLocal(lunchFlags, hasMenuNote) {
+  if (typeof reportEngine.estimateRestaurantLunchRange === 'function') {
+    return reportEngine.estimateRestaurantLunchRange(lunchFlags, hasMenuNote);
+  }
+  const uniqueFlags = [];
+  const rawList = Array.isArray(lunchFlags)
+    ? lunchFlags
+    : String(lunchFlags || '').split(',').map((s) => s.trim()).filter(Boolean);
+  for (const f of rawList) {
+    if (ALLOWED_LUNCH_FLAGS.includes(f) && !uniqueFlags.includes(f)) uniqueFlags.push(f);
+  }
+  let low = RESTAURANT_LUNCH_BASE.low;
+  let high = RESTAURANT_LUNCH_BASE.high;
+  for (const f of uniqueFlags) {
+    low += RESTAURANT_LUNCH_FLAG_ADDONS[f].low;
+    high += RESTAURANT_LUNCH_FLAG_ADDONS[f].high;
+  }
+  return {
+    low,
+    high,
+    conservativeKcal: Math.round(low + (high - low) * 0.75),
+    confidence: 'low',
+    flags: uniqueFlags,
+    hasMenuNote: Boolean(hasMenuNote),
+    isRoughEstimate: true
+  };
+}
+
+function normalizeLunchFlags(raw) {
+  const rawList = Array.isArray(raw)
+    ? raw
+    : String(raw || '').split(',').map((s) => s.trim()).filter(Boolean);
+  const out = [];
+  for (const f of rawList) {
+    if (ALLOWED_LUNCH_FLAGS.includes(f) && !out.includes(f)) out.push(f);
+  }
+  return out;
+}
+
 const DAYS_SK = ['', 'Pondelok', 'Utorok', 'Streda', 'Štvrtok', 'Piatok', 'Sobota', 'Nedeľa'];
 const DAYS_SHORT_SK = ['', 'Po', 'Ut', 'St', 'Št', 'Pi', 'So', 'Ne'];
 
 function makeDayMeta(dateKey, todayKey, overrides = {}) {
   const [y, m, d] = dateKey.split('-').map(Number);
-  const wd = new Date(Date.UTC(y, m - 1, d, 12, 0, 0)).getUTCDay() || 7;
+  const wd = getIsoWeekday(dateKey);
   const sleepMin = overrides.sleepDurationMin !== undefined ? overrides.sleepDurationMin : null;
   const sleepStr = sleepMin !== null
     ? `${Math.floor(sleepMin / 60)}:${String(sleepMin % 60).padStart(2, '0')}`
@@ -102,6 +164,18 @@ function makeDayMeta(dateKey, todayKey, overrides = {}) {
     highSaltCarbs: false,
     alcohol: false,
     menstruation: false,
+    dayKind: wd >= 6 ? 'maintenance' : 'deficit',
+    anchorBreakfast: null,
+    anchorDinner: null,
+    lunchSource: null,
+    lunchFlags: [],
+    lunchMenuNote: null,
+    kcalLow: null,
+    kcalHigh: null,
+    kcalConfidence: null,
+    activityDurationMin: null,
+    activityEffort: null,
+    activityPainNote: null,
     ...overrides
   };
 }
@@ -206,7 +280,7 @@ function buildSeedProgram() {
   ];
 }
 
-function buildSeedDays(todayKey, count = 30) {
+function buildSeedDays(todayKey, profile, count = 30) {
   const days = {};
   const allFourCodesIdx = count - 6; // v rámci 14d aj 30d okna: skok > +0,4 kg a všetky 4 kódy S, C, Z, A
   const secondaryJumpIdx = count - 12;
@@ -214,12 +288,65 @@ function buildSeedDays(todayKey, count = 30) {
   for (let i = count - 1; i >= 0; i--) {
     const k = shiftDateKey(todayKey, -i);
     const idx = count - 1 - i;
+    const wd = getIsoWeekday(k);
+    const isWeekend = wd >= 6;
     const isAllFourJump = idx === allFourCodesIdx;
     const isSecondaryJump = idx === secondaryJumpIdx;
-    const isStrength = isAllFourJump || idx % 3 === 0;
-    const workoutLabel = isStrength ? `Full Body ${['A', 'B', 'C'][idx % 3]}` : null;
-    const baseWeight = 81.2 - idx * 0.05;
+    const baseWeight = (profile === 'steps_only' ? 88.5 : 81.2) - idx * 0.05;
     const jumpBump = isAllFourJump ? 0.9 : (isSecondaryJump ? 0.7 : 0);
+
+    // 5+2 víkend (sobota/nedeľa maintenance)
+    const dayKind = isWeekend ? 'maintenance' : 'deficit';
+
+    // hybrid_anchors + reštauračné obedy (2–3× týždenne)
+    const isRestaurantLunch = !isWeekend && (wd === 2 || wd === 4);
+    const lunchFlags = isRestaurantLunch
+      ? (wd === 4 ? ['soup', 'fried'] : ['soup', 'sauce_fat'])
+      : [];
+    const lunchNote = isRestaurantLunch
+      ? (wd === 4 ? 'Menu: rezeň so zemiakmi' : 'Menu: kuracie na prírodno s ryžou')
+      : null;
+    const est = isRestaurantLunch
+      ? estimateRestaurantLunchRangeLocal(lunchFlags, Boolean(lunchNote))
+      : null;
+
+    const baseKcal = isWeekend ? 2350 : 2050 + (idx % 4) * 60;
+    const kcal = isRestaurantLunch && est ? Math.min(2400, 1250 + est.conservativeKcal) : baseKcal;
+
+    let training = false;
+    let activity = 'Relax';
+    let workoutLabel = null;
+    let activityDurationMin = null;
+    let activityEffort = null;
+    let activityPainNote = null;
+
+    if (profile === 'gym') {
+      const isStrength = isAllFourJump || idx % 3 === 0;
+      training = isStrength;
+      activity = isStrength ? 'Silový trening' : (idx % 5 === 0 ? 'Kardio' : 'Relax');
+      workoutLabel = isStrength ? `Full Body ${['A', 'B', 'C'][idx % 3]}` : null;
+      activityDurationMin = isStrength ? 55 : (activity === 'Kardio' ? 30 : null);
+      activityEffort = isStrength ? 4 : (activity === 'Kardio' ? 3 : null);
+    } else if (profile === 'home_light' || profile === 'other_sport') {
+      const isActive = isAllFourJump || idx % 2 === 0;
+      training = isActive;
+      activity = isActive
+        ? (profile === 'other_sport' ? 'Iný šport' : 'Domáci pohyb')
+        : 'Relax';
+      activityDurationMin = isActive ? (isAllFourJump ? 45 : 25 + (idx % 3) * 10) : null;
+      // Pri dni so všetkými 4 kódmi S/C/Z/A je náročnosť 4 (aktivuje S); inak ľahké 3
+      activityEffort = isActive ? (isAllFourJump ? 4 : 3) : null;
+      activityPainNote = isActive && idx % 6 === 0 ? 'Mierne stuhnuté rameno' : null;
+    } else {
+      // steps_only: žiadne gym tréningy ani Silový trening
+      training = false;
+      activity = isAllFourJump ? 'Domáci pohyb' : 'Relax';
+      if (isAllFourJump) {
+        training = true;
+        activityDurationMin = 40;
+        activityEffort = 4; // aby aj v steps_only bol deň s retenčným kódom S pri > +0,4 kg
+      }
+    }
 
     days[k] = makeDayMeta(k, todayKey, {
       steps: i === 0 ? 6420 : 8200 + (idx % 5) * 950,
@@ -227,19 +354,31 @@ function buildSeedDays(todayKey, count = 30) {
       sleepDurationMin: i === 0 ? 450 : (isAllFourJump ? 355 : (isSecondaryJump ? 370 : 445 + (idx % 4) * 15)),
       sleepQuality: i === 0 ? 4 : (isAllFourJump ? 2 : (isSecondaryJump ? 3 : 4)),
       restingHr: 56 + (idx % 4),
-      training: isStrength,
-      activity: isStrength ? 'Silový trening' : (idx % 5 === 0 ? 'Kardio' : 'Relax'),
+      training,
+      activity,
       workoutLabel,
-      kcal: 2050 + (idx % 5) * 90,
-      proteinG: 145 + (idx % 4) * 8,
-      carbsG: 210 + (idx % 4) * 15,
+      kcal,
+      proteinG: profile === 'steps_only' ? 105 + (idx % 3) * 8 : 145 + (idx % 4) * 8,
+      carbsG: 200 + (idx % 4) * 15,
       fatG: 65 + (idx % 3) * 5,
       mealCodes: idx % 2 === 0 ? 'O1, O2, V1' : 'O1, V2',
       note: isAllFourJump ? 'Náročnejší deň po neskorom jedle a kratšom spánku' : null,
       navelCm: i === 2 || i === 9 || i === 16 || i === 23 ? Number((86.8 - (23 - i) * 0.05).toFixed(1)) : null,
       highSaltCarbs: isAllFourJump || isSecondaryJump,
       alcohol: isAllFourJump,
-      menstruation: false
+      menstruation: false,
+      dayKind,
+      anchorBreakfast: 'anchor',
+      anchorDinner: isWeekend ? 'estimate' : 'anchor',
+      lunchSource: isRestaurantLunch ? 'restaurant' : 'home_anchor',
+      lunchFlags,
+      lunchMenuNote: lunchNote,
+      kcalLow: est ? est.low : null,
+      kcalHigh: est ? est.high : null,
+      kcalConfidence: isRestaurantLunch ? 'mixed' : 'high',
+      activityDurationMin,
+      activityEffort,
+      activityPainNote
     });
   }
   return days;
@@ -341,38 +480,89 @@ function buildSeedSets(daysMap, program) {
 }
 
 const todayKey = getTodayKey();
-const seedProgram = buildSeedProgram();
-const seedDays = buildSeedDays(todayKey, 30);
-const seedSets = buildSeedSets(seedDays, seedProgram);
+const stateByProfile = new Map();
 
-const mockState = {
-  version: '10.0.0',
-  clientLabel: 'Ukážka Klient',
-  timezone: 'Europe/Bratislava',
-  coachTone: 'vecny',
-  goalType: 'rekompozicia',
-  plannedWorkoutsPerWeek: 3,
-  trainingSplit: 'Full Body',
-  workoutLabels: ['Full Body A', 'Full Body B', 'Full Body C'],
-  goalSteps: 10000,
-  maxSteps: 100000,
-  goalKcal: 2200,
-  goalProteinG: 150,
-  enabledModules: [
-    'steps',
-    'weight',
-    'sleep',
-    'training',
-    'kcal',
-    'retention_flags',
-    'navel_cm',
-    'protein_g'
-  ],
-  days: seedDays,
-  program: seedProgram,
-  sets: seedSets,
-  opIds: new Set()
-};
+function createProfileState(profile) {
+  const safeProfile = ALLOWED_PROFILES.has(profile) ? profile : 'gym';
+  const program = safeProfile === 'gym' ? buildSeedProgram() : [];
+  const days = buildSeedDays(todayKey, safeProfile, 30);
+  const sets = safeProfile === 'gym' ? buildSeedSets(days, program) : [];
+  const isStepsOnly = safeProfile === 'steps_only';
+  const isGym = safeProfile === 'gym';
+
+  return {
+    version: '10.0.0',
+    clientLabel: isGym
+      ? 'Ukážka Gym'
+      : (safeProfile === 'home_light' ? 'Ukážka Home' : (safeProfile === 'other_sport' ? 'Ukážka Šport' : 'Ukážka Kroky')),
+    timezone: 'Europe/Bratislava',
+    coachTone: 'kombinovany',
+    goalType: 'redukcia',
+    activityProfile: safeProfile,
+    dietMode: '5_2_maintenance',
+    mealStructure: 'hybrid_anchors',
+    maintenanceKcal: 2500,
+    proteinMinG: isStepsOnly ? 90 : 130,
+    proteinMaxG: isStepsOnly ? 120 : 165,
+    restaurantLunchMode: 'regular',
+    restaurantLunchPerWeek: 3,
+    adherenceMinDays14: 11,
+    wheyAvailable: isGym,
+    plannedWorkoutsPerWeek: isGym ? 3 : (isStepsOnly ? 0 : 2),
+    trainingSplit: isGym ? 'Full Body' : '',
+    workoutLabels: isGym ? ['Full Body A', 'Full Body B', 'Full Body C'] : [],
+    goalSteps: isStepsOnly ? 8000 : 10000,
+    maxSteps: 100000,
+    goalKcal: 2150,
+    goalProteinG: isStepsOnly ? 110 : 150,
+    enabledModules: [
+      'steps',
+      'weight',
+      'sleep',
+      'training',
+      'kcal',
+      'retention_flags',
+      'navel_cm',
+      'protein_g'
+    ],
+    days,
+    program,
+    sets,
+    settingsHistory: [],
+    opIds: new Set()
+  };
+}
+
+function getProfileState(profile) {
+  const safeProfile = ALLOWED_PROFILES.has(profile) ? profile : 'gym';
+  if (!stateByProfile.has(safeProfile)) {
+    stateByProfile.set(safeProfile, createProfileState(safeProfile));
+  }
+  return stateByProfile.get(safeProfile);
+}
+
+function parseCookies(cookieHeader) {
+  const out = {};
+  if (!cookieHeader) return out;
+  for (const part of String(cookieHeader).split(';')) {
+    const idx = part.indexOf('=');
+    if (idx === -1) continue;
+    const k = part.slice(0, idx).trim();
+    const v = part.slice(idx + 1).trim();
+    out[k] = decodeURIComponent(v);
+  }
+  return out;
+}
+
+function resolveRequestProfile(req, reqUrl) {
+  const q = reqUrl.searchParams.get('profile');
+  if (q && ALLOWED_PROFILES.has(q)) return { profile: q, fromQuery: true };
+  const cookies = parseCookies(req.headers.cookie);
+  if (cookies.qa_profile && ALLOWED_PROFILES.has(cookies.qa_profile)) {
+    return { profile: cookies.qa_profile, fromQuery: false };
+  }
+  return { profile: 'gym', fromQuery: false };
+}
 
 function sendJson(res, status, obj) {
   const body = JSON.stringify(obj);
@@ -408,15 +598,42 @@ function summarizeWorkingSetsFallback(sets) {
   };
 }
 
-function buildTrainingPayload(historyDaysRaw) {
+function buildCfgForEngine(state) {
+  return {
+    clientLabel: state.clientLabel,
+    timezone: state.timezone,
+    coachTone: state.coachTone,
+    goalType: state.goalType,
+    activityProfile: state.activityProfile,
+    dietMode: state.dietMode,
+    mealStructure: state.mealStructure,
+    goalSteps: state.goalSteps,
+    maxSteps: state.maxSteps,
+    goalKcal: state.goalKcal,
+    maintenanceKcal: state.maintenanceKcal,
+    proteinMinG: state.proteinMinG,
+    proteinMaxG: state.proteinMaxG,
+    goalProteinG: state.goalProteinG,
+    restaurantLunchMode: state.restaurantLunchMode,
+    restaurantLunchPerWeek: state.restaurantLunchPerWeek,
+    adherenceMinDays14: state.adherenceMinDays14,
+    wheyAvailable: state.wheyAvailable,
+    plannedWorkoutsPerWeek: state.plannedWorkoutsPerWeek,
+    trainingSplit: state.trainingSplit,
+    workoutLabels: state.workoutLabels,
+    enabledModules: state.enabledModules
+  };
+}
+
+function buildTrainingPayload(state, historyDaysRaw) {
   const historyDays = Math.max(7, Math.min(180, Number(historyDaysRaw) || 45));
   const minDate = shiftDateKey(todayKey, -(historyDays - 1));
 
   const programByLabel = {};
-  for (const label of mockState.workoutLabels) {
+  for (const label of state.workoutLabels) {
     programByLabel[label] = [];
   }
-  for (const ex of mockState.program) {
+  for (const ex of state.program) {
     if (!programByLabel[ex.workoutLabel]) programByLabel[ex.workoutLabel] = [];
     programByLabel[ex.workoutLabel].push({ ...ex });
   }
@@ -425,7 +642,7 @@ function buildTrainingPayload(historyDaysRaw) {
   }
 
   const sessionsMap = new Map();
-  for (const s of mockState.sets) {
+  for (const s of state.sets) {
     if (s.date < minDate || s.date > todayKey) continue;
     const key = s.sessionId || `${s.date}::${s.workoutLabel}`;
     if (!sessionsMap.has(key)) {
@@ -473,31 +690,53 @@ function buildTrainingPayload(historyDaysRaw) {
   }
 
   return {
-    version: mockState.version,
+    version: state.version,
     todayKey,
-    plannedWorkoutsPerWeek: mockState.plannedWorkoutsPerWeek,
-    trainingSplit: mockState.trainingSplit,
-    workoutLabels: mockState.workoutLabels,
+    activityProfile: state.activityProfile,
+    plannedWorkoutsPerWeek: state.plannedWorkoutsPerWeek,
+    trainingSplit: state.trainingSplit,
+    workoutLabels: state.workoutLabels,
     program: programByLabel,
     lastByWorkout,
     recentSessions
   };
 }
 
-function buildMockReport(days) {
+function buildRowsForWindow(state, days) {
   const allRows = [];
   for (let i = days + 5; i >= 0; i--) {
     const k = shiftDateKey(todayKey, -i);
-    allRows.push(mockState.days[k] || makeDayMeta(k, todayKey, { exists: false }));
+    allRows.push(state.days[k] || makeDayMeta(k, todayKey, { exists: false }));
   }
-  const rollingAll = reportEngine.computeRollingWeightAvg(allRows, 7);
   const offset = allRows.length - days;
-  const rows = allRows.slice(offset);
+  return { allRows, rows: allRows.slice(offset), offset };
+}
+
+function computeMockCoachSummary(state, days = 14) {
+  const { rows } = buildRowsForWindow(state, days);
+  const fromDate = rows[0].key;
+  const toDate = rows[rows.length - 1].key;
+  const setsInRange = state.sets.filter((s) => s.date >= fromDate && s.date <= toDate);
+  const cfg = buildCfgForEngine(state);
+
+  return reportEngine.computeCoachSummary({
+    rows,
+    sets: setsInRange,
+    cfg,
+    settingsHistory: state.settingsHistory,
+    todayKey,
+    periodDays: days
+  });
+}
+
+function buildMockReport(state, days) {
+  const { allRows, rows, offset } = buildRowsForWindow(state, days);
+  const rollingAll = reportEngine.computeRollingWeightAvg(allRows, 7);
   const rollingAvg = rollingAll.slice(offset);
   const fromDate = rows[0].key;
   const toDate = rows[rows.length - 1].key;
 
-  const setsInRange = mockState.sets.filter((s) => s.date >= fromDate && s.date <= toDate);
+  const setsInRange = state.sets.filter((s) => s.date >= fromDate && s.date <= toDate);
   const setsSummary = typeof reportEngine.summarizeSets === 'function'
     ? reportEngine.summarizeSets(setsInRange)
     : summarizeWorkingSetsFallback(setsInRange);
@@ -505,12 +744,22 @@ function buildMockReport(days) {
   const jumps = reportEngine.detectRetentionJumps(rows, 0.4);
   const tdee = reportEngine.estimateTdee(rows);
   const weeklyTable = reportEngine.buildWeeklyTable(rows, setsInRange);
+  const coachSummary = typeof reportEngine.computeCoachSummary === 'function'
+    ? reportEngine.computeCoachSummary({
+        rows,
+        sets: setsInRange,
+        cfg: buildCfgForEngine(state),
+        settingsHistory: state.settingsHistory,
+        todayKey,
+        periodDays: days
+      })
+    : null;
 
   const weights = rows.map((r) => r.weight).filter((v) => typeof v === 'number');
   const steps = rows.map((r) => r.steps).filter((v) => typeof v === 'number' && v > 0);
   const navels = rows.map((r) => r.navelCm).filter((v) => typeof v === 'number');
   const summary = {
-    clientLabel: mockState.clientLabel,
+    clientLabel: state.clientLabel,
     avgWeightKg: weights.length ? Number((weights.reduce((a, b) => a + b, 0) / weights.length).toFixed(2)) : null,
     weightChangeKg: tdee.weightChangeKg,
     first7AvgWeightKg: tdee.first7AvgWeightKg,
@@ -527,19 +776,46 @@ function buildMockReport(days) {
     strengthSessionsCount: setsSummary.strengthSessionsCount,
     workingSetsCount: setsSummary.workingSetsCount,
     workingVolumeLoadKg: setsSummary.workingVolumeLoadKg,
-    plannedWorkoutsPerWeek: mockState.plannedWorkoutsPerWeek
+    plannedWorkoutsPerWeek: state.plannedWorkoutsPerWeek,
+    activityProfile: state.activityProfile,
+    ...(coachSummary
+      ? {
+          coachSummary,
+          inRegimeDays14: coachSummary.inRegimeDays14,
+          adherenceMinDays14: coachSummary.adherenceMinDays14,
+          calibrationAllowed: coachSummary.calibrationAllowed,
+          deficitDaysOk: coachSummary.deficitDaysOk,
+          maintenanceDaysOk: coachSummary.maintenanceDaysOk,
+          weekendDaysOk: coachSummary.weekendDaysOk,
+          overMaintenanceDays14: coachSummary.overMaintenanceDays14,
+          restaurantLunchCount14: coachSummary.restaurantLunchCount14,
+          restaurantLunchAvgKcal: coachSummary.restaurantLunchAvgKcal,
+          lowConfidenceDays14: coachSummary.lowConfidenceDays14,
+          mixedConfidenceDays14: coachSummary.mixedConfidenceDays14,
+          homeAnchorsRatio: coachSummary.homeAnchorsRatio,
+          suspectedLunchUnderestimation: coachSummary.suspectedLunchUnderestimation,
+          avgProteinG: coachSummary.avgProteinG,
+          proteinMinG: coachSummary.proteinMinG,
+          proteinMaxG: coachSummary.proteinMaxG,
+          proteinStatus: coachSummary.proteinStatus,
+          activitySessionsCount: coachSummary.activitySessionsCount,
+          activityTotalMin: coachSummary.activityTotalMin,
+          activityAvgEffort: coachSummary.activityAvgEffort
+        }
+      : {})
   };
 
   const generatedAt = new Date().toISOString().slice(0, 16).replace('T', ' ');
   const html = reportEngine.buildReportHtml({
-    clientLabel: mockState.clientLabel,
+    clientLabel: state.clientLabel,
     periodDays: days,
     fromDate,
     toDate,
     generatedAt,
-    goalSteps: mockState.goalSteps,
-    goalKcal: mockState.goalKcal,
-    plannedWorkoutsPerWeek: mockState.plannedWorkoutsPerWeek,
+    goalSteps: state.goalSteps,
+    goalKcal: state.goalKcal,
+    plannedWorkoutsPerWeek: state.plannedWorkoutsPerWeek,
+    activityProfile: state.activityProfile,
     rows,
     rollingAvg,
     jumps,
@@ -547,6 +823,7 @@ function buildMockReport(days) {
     weeklyTable,
     sets: setsInRange,
     setsSummary,
+    coachSummary,
     summary
   });
 
@@ -563,7 +840,8 @@ function buildMockReport(days) {
   };
 }
 
-function handleMockApi(payload, res) {
+function handleMockApi(payload, res, profile) {
+  const state = getProfileState(profile);
   const action = payload && typeof payload.action === 'string' ? payload.action : '';
 
   if (action === 'get') {
@@ -572,39 +850,49 @@ function handleMockApi(payload, res) {
     for (let i = -6; i <= 0; i++) {
       const k = shiftDateKey(todayKey, i);
       recentKeys.push(k);
-      days7[k] = mockState.days[k] || makeDayMeta(k, todayKey, { exists: false });
+      days7[k] = state.days[k] || makeDayMeta(k, todayKey, { exists: false });
     }
     return sendJson(res, 200, {
       ok: true,
       data: {
-        version: mockState.version,
-        clientLabel: mockState.clientLabel,
-        timezone: mockState.timezone,
-        coachTone: mockState.coachTone,
-        goalType: mockState.goalType,
-        plannedWorkoutsPerWeek: mockState.plannedWorkoutsPerWeek,
-        trainingSplit: mockState.trainingSplit,
-        workoutLabels: mockState.workoutLabels,
-        goal: mockState.goalSteps,
-        maxSteps: mockState.maxSteps,
+        version: state.version,
+        clientLabel: state.clientLabel,
+        timezone: state.timezone,
+        coachTone: state.coachTone,
+        goalType: state.goalType,
+        activityProfile: state.activityProfile,
+        dietMode: state.dietMode,
+        mealStructure: state.mealStructure,
+        maintenanceKcal: state.maintenanceKcal,
+        proteinMinG: state.proteinMinG,
+        proteinMaxG: state.proteinMaxG,
+        restaurantLunchMode: state.restaurantLunchMode,
+        restaurantLunchPerWeek: state.restaurantLunchPerWeek,
+        adherenceMinDays14: state.adherenceMinDays14,
+        wheyAvailable: state.wheyAvailable,
+        plannedWorkoutsPerWeek: state.plannedWorkoutsPerWeek,
+        trainingSplit: state.trainingSplit,
+        workoutLabels: state.workoutLabels,
+        goal: state.goalSteps,
+        maxSteps: state.maxSteps,
         goals: {
-          steps: mockState.goalSteps,
-          kcal: mockState.goalKcal,
-          proteinG: mockState.goalProteinG
+          steps: state.goalSteps,
+          kcal: state.goalKcal,
+          proteinG: state.goalProteinG
         },
-        enabledModules: mockState.enabledModules,
+        enabledModules: state.enabledModules,
         todayKey,
         yesterdayKey: shiftDateKey(todayKey, -1),
         recentKeys,
         days: days7,
         defaults: {
-          weight: mockState.days[todayKey]?.weight ?? 79.8,
+          weight: state.days[todayKey]?.weight ?? 79.8,
           sleepDuration: '7:30',
           sleepDurationMin: 450,
           sleepQuality: 4,
           restingHr: 57,
-          kcal: 2150,
-          proteinG: 150,
+          kcal: state.goalKcal,
+          proteinG: state.goalProteinG,
           navelCm: 85.8,
           navelLastDate: shiftDateKey(todayKey, -2)
         }
@@ -615,7 +903,7 @@ function handleMockApi(payload, res) {
   if (action === 'getTraining') {
     return sendJson(res, 200, {
       ok: true,
-      data: buildTrainingPayload(payload.historyDays)
+      data: buildTrainingPayload(state, payload.historyDays)
     });
   }
 
@@ -631,8 +919,8 @@ function handleMockApi(payload, res) {
       });
     }
 
-    if (opId && mockState.opIds.has(opId)) {
-      const existing = mockState.sets.filter((s) => s.sessionId === session.sessionId);
+    if (opId && state.opIds.has(opId)) {
+      const existing = state.sets.filter((s) => s.sessionId === session.sessionId);
       const working = existing.filter((s) => s.setType === 'working');
       const vol = working.reduce((sum, s) => sum + (Number(s.loadKg) || 0) * (Number(s.reps) || 0), 0);
       return sendJson(res, 200, {
@@ -644,7 +932,7 @@ function handleMockApi(payload, res) {
           savedSetsCount: existing.length,
           workingSetsCount: working.length,
           workingVolumeKg: Math.round(vol * 10) / 10,
-          day: mockState.days[dateKey] || makeDayMeta(dateKey, todayKey),
+          day: state.days[dateKey] || makeDayMeta(dateKey, todayKey),
           deduplicated: true
         }
       });
@@ -684,17 +972,16 @@ function handleMockApi(payload, res) {
       });
     }
 
-    // Idempotentný replace podľa session_id
-    mockState.sets = mockState.sets.filter((s) => s.sessionId !== session.sessionId);
-    mockState.sets.push(...normalized);
+    state.sets = state.sets.filter((s) => s.sessionId !== session.sessionId);
+    state.sets.push(...normalized);
 
-    const day = { ...(mockState.days[dateKey] || makeDayMeta(dateKey, todayKey)) };
+    const day = { ...(state.days[dateKey] || makeDayMeta(dateKey, todayKey)) };
     day.training = true;
     day.activity = 'Silový trening';
     day.workoutLabel = String(session.workoutLabel || 'Full Body A');
-    mockState.days[dateKey] = day;
+    state.days[dateKey] = day;
 
-    if (opId) mockState.opIds.add(opId);
+    if (opId) state.opIds.add(opId);
 
     const working = normalized.filter((s) => s.setType === 'working');
     const workingVolumeKg = Math.round(
@@ -716,29 +1003,101 @@ function handleMockApi(payload, res) {
     });
   }
 
+  if (action === 'saveActivity') {
+    const dateKey = payload.dateKey || todayKey;
+    const opId = payload.opId || null;
+    if (opId && state.opIds.has(opId)) {
+      return sendJson(res, 200, {
+        ok: true,
+        data: { day: state.days[dateKey] || makeDayMeta(dateKey, todayKey), deduplicated: true }
+      });
+    }
+    const act = payload.activity && typeof payload.activity === 'object' ? payload.activity : null;
+    const activityType = act ? String(act.activityType || '') : '';
+    const durationMin = act ? Number(act.durationMin) : NaN;
+    const effort = act ? Number(act.effort) : NaN;
+    const painNote = act && act.painNote ? String(act.painNote).slice(0, 200) : null;
+    if (
+      !ALLOWED_ACTIVITY_TYPES_SAVE.has(activityType) ||
+      !Number.isInteger(durationMin) || durationMin < 1 || durationMin > 600 ||
+      !Number.isInteger(effort) || effort < 1 || effort > 5
+    ) {
+      return sendJson(res, 200, {
+        ok: false,
+        code: 'INVALID_ACTIVITY',
+        error: 'Neplatné dáta aktivity.'
+      });
+    }
+    const day = { ...(state.days[dateKey] || makeDayMeta(dateKey, todayKey)) };
+    day.training = true;
+    day.activity = activityType;
+    day.activityDurationMin = durationMin;
+    day.activityEffort = effort;
+    day.activityPainNote = painNote;
+    state.days[dateKey] = day;
+    if (opId) state.opIds.add(opId);
+    return sendJson(res, 200, { ok: true, data: { day, deduplicated: false } });
+  }
+
+  if (action === 'refreshCoachSummary') {
+    const days = Number(payload.days) === 30 ? 30 : 14;
+    const summary = computeMockCoachSummary(state, days);
+    const rowsWritten = summary && Array.isArray(summary.sheetRows) ? summary.sheetRows.length : 0;
+    return sendJson(res, 200, {
+      ok: true,
+      data: {
+        summary,
+        rowsWritten,
+        updatedAt: new Date().toISOString()
+      }
+    });
+  }
+
   if (action === 'add' || action === 'set' || action === 'setDay') {
     const dateKey = payload.dateKey || todayKey;
     const opId = payload.opId || null;
-    if (opId && mockState.opIds.has(opId)) {
+    if (opId && state.opIds.has(opId)) {
       return sendJson(res, 200, {
         ok: true,
-        data: { day: mockState.days[dateKey] || makeDayMeta(dateKey, todayKey), deduplicated: true }
+        data: { day: state.days[dateKey] || makeDayMeta(dateKey, todayKey), deduplicated: true }
       });
     }
-    const curr = { ...(mockState.days[dateKey] || makeDayMeta(dateKey, todayKey)) };
+    const curr = { ...(state.days[dateKey] || makeDayMeta(dateKey, todayKey)) };
     if (action === 'add') {
-      curr.steps = Math.max(0, Math.min(mockState.maxSteps, curr.steps + Number(payload.delta || 0)));
+      curr.steps = Math.max(0, Math.min(state.maxSteps, curr.steps + Number(payload.delta || 0)));
     } else if (action === 'set') {
-      curr.steps = Math.max(0, Math.min(mockState.maxSteps, Number(payload.steps || 0)));
+      curr.steps = Math.max(0, Math.min(state.maxSteps, Number(payload.steps || 0)));
     } else if (action === 'setDay' && payload.day && typeof payload.day === 'object') {
-      Object.assign(curr, payload.day);
+      const patch = payload.day;
+      if (patch.activity !== undefined && patch.activity !== null && !ALLOWED_ACTIVITIES.has(patch.activity)) {
+        return sendJson(res, 200, { ok: false, code: 'INVALID_VALUE', error: 'Neplatný typ aktivity.' });
+      }
+      const hadExplicitKcal = Object.prototype.hasOwnProperty.call(patch, 'kcal') && patch.kcal !== undefined && patch.kcal !== null;
+      const hadExplicitLow = Object.prototype.hasOwnProperty.call(patch, 'kcalLow') && patch.kcalLow !== undefined;
+      const hadExplicitHigh = Object.prototype.hasOwnProperty.call(patch, 'kcalHigh') && patch.kcalHigh !== undefined;
+      const hadExplicitConf = Object.prototype.hasOwnProperty.call(patch, 'kcalConfidence') && patch.kcalConfidence !== undefined;
+      Object.assign(curr, patch);
+      if (patch.lunchFlags !== undefined) {
+        curr.lunchFlags = normalizeLunchFlags(patch.lunchFlags);
+      }
+      if (curr.lunchSource === 'restaurant') {
+        const est = estimateRestaurantLunchRangeLocal(curr.lunchFlags, Boolean(curr.lunchMenuNote));
+        if (!hadExplicitLow) curr.kcalLow = est.low;
+        if (!hadExplicitHigh) curr.kcalHigh = est.high;
+        if (!hadExplicitConf) {
+          curr.kcalConfidence = (curr.anchorBreakfast === 'anchor' && curr.anchorDinner === 'anchor') ? 'mixed' : 'low';
+        }
+        if (!hadExplicitKcal && (curr.kcal === null || payload.applyLunchEstimate)) {
+          curr.kcal = est.conservativeKcal;
+        }
+      }
       if (typeof curr.sleepDurationMin === 'number') {
         const m = Math.round(curr.sleepDurationMin);
         curr.sleepDuration = `${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')}`;
       }
     }
-    mockState.days[dateKey] = curr;
-    if (opId) mockState.opIds.add(opId);
+    state.days[dateKey] = curr;
+    if (opId) state.opIds.add(opId);
     return sendJson(res, 200, { ok: true, data: { day: curr, deduplicated: false } });
   }
 
@@ -753,7 +1112,7 @@ function handleMockApi(payload, res) {
     }
     return sendJson(res, 200, {
       ok: true,
-      data: buildMockReport(days)
+      data: buildMockReport(state, days)
     });
   }
 
@@ -781,6 +1140,8 @@ export function createMockServer() {
       return;
     }
 
+    const { profile, fromQuery } = resolveRequestProfile(req, reqUrl);
+
     if (req.method === 'POST' && appPath === '/mock-api') {
       const chunks = [];
       let totalBytes = 0;
@@ -800,7 +1161,7 @@ export function createMockServer() {
         try {
           const body = Buffer.concat(chunks).toString('utf8');
           const payload = body ? JSON.parse(body) : {};
-          handleMockApi(payload, res);
+          handleMockApi(payload, res, profile);
         } catch (_) {
           sendJson(res, 400, { ok: false, code: 'BAD_JSON', error: 'Neplatný JSON.' });
         }
@@ -811,11 +1172,13 @@ export function createMockServer() {
     if (req.method === 'GET' && appPath === '/mock-report-preview') {
       const requested = Number(reqUrl.searchParams.get('days') || '14');
       const days = requested === 30 ? 30 : 14;
-      const report = buildMockReport(days);
-      res.writeHead(200, {
+      const report = buildMockReport(getProfileState(profile), days);
+      const headers = {
         'Content-Type': 'text/html; charset=utf-8',
         'Cache-Control': 'no-store'
-      });
+      };
+      if (fromQuery) headers['Set-Cookie'] = `qa_profile=${profile}; Path=/`;
+      res.writeHead(200, headers);
       res.end(report.html);
       return;
     }
@@ -841,6 +1204,13 @@ export function createMockServer() {
         return;
       }
       const ext = path.extname(fullPath).toLowerCase();
+      const baseHeaders = {
+        'Content-Type': MIME_TYPES[ext] || 'application/octet-stream',
+        'Cache-Control': 'no-cache'
+      };
+      if (appPath === '/' && fromQuery) {
+        baseHeaders['Set-Cookie'] = `qa_profile=${profile}; Path=/`;
+      }
       if (appPath === '/app.js' && process.env.QA_PROXY_MOCK === '1') {
         fs.readFile(fullPath, 'utf8', (readErr, src) => {
           if (readErr) {
@@ -850,6 +1220,7 @@ export function createMockServer() {
           }
           const patched = src
             .replace('fetch(cfg.apiUrl, {', "fetch('./mock-api', {")
+            .replace("credentials: 'omit',", "credentials: 'same-origin',")
             .replace("'serviceWorker' in navigator", 'false');
           res.writeHead(200, {
             'Content-Type': MIME_TYPES[ext] || 'application/javascript; charset=utf-8',
@@ -863,10 +1234,7 @@ export function createMockServer() {
         });
         return;
       }
-      res.writeHead(200, {
-        'Content-Type': MIME_TYPES[ext] || 'application/octet-stream',
-        'Cache-Control': 'no-cache'
-      });
+      res.writeHead(200, baseHeaders);
       if (req.method === 'HEAD') {
         res.end();
         return;

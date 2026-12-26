@@ -1249,7 +1249,7 @@
     (draft.exercises || []).forEach((ex, exIdx) => {
       if (validationError) return;
       const exName = typeof ex.exerciseName === 'string' ? ex.exerciseName.trim().slice(0, 80) : '';
-      let setNo = 0;
+      const setNoByType = {};
       (ex.sets || []).forEach(s => {
         if (validationError) return;
         const loadStr = String(s.loadKg || '').trim();
@@ -1289,7 +1289,8 @@
         }
 
         const setType = SET_TYPES.indexOf(s.setType) !== -1 ? s.setType : 'working';
-        setNo += 1;
+        setNoByType[setType] = (setNoByType[setType] || 0) + 1;
+        const setNo = setNoByType[setType];
 
         payloadSets.push({
           exerciseOrder: Math.max(1, Math.min(99, exIdx + 1)),

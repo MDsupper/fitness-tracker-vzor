@@ -2017,7 +2017,13 @@ function groupSetsIntoSessions(sets) {
     var exercises = [];
     for (var e = 0; e < item._exKeys.length; e++) {
       var ex = item._exMap[item._exKeys[e]];
-      ex.sets.sort(function(a, b) { return a.setNo - b.setNo; });
+      var setTypeOrder = { warmup: 0, working: 1, backoff: 2, drop: 3 };
+      ex.sets.sort(function(a, b) {
+        var oa = setTypeOrder[a.setType] !== undefined ? setTypeOrder[a.setType] : 1;
+        var ob = setTypeOrder[b.setType] !== undefined ? setTypeOrder[b.setType] : 1;
+        if (oa !== ob) return oa - ob;
+        return a.setNo - b.setNo;
+      });
       exercises.push(ex);
     }
     exercises.sort(function(a, b) { return a.exerciseOrder - b.exerciseOrder; });
@@ -2164,7 +2170,7 @@ function validateTrainingSession(session, dateKey) {
       setType = parsedType;
     }
 
-    var counterKey = exerciseOrder + '|' + exerciseName;
+    var counterKey = exerciseOrder + '|' + exerciseName + '|' + setType;
     setNoCounters[counterKey] = (setNoCounters[counterKey] || 0) + 1;
 
     var setNoKey = hasOwn.call(st, 'setNo')
@@ -3092,8 +3098,8 @@ function handleSaveActivity(payload, cfg) {
     ? actObj.activityType
     : (hasOwn.call(actObj, 'activity_type') ? actObj.activity_type : null);
   var activityType = normalizeActivity(actTypeRaw);
-  if (!activityType) {
-    return errResponse('INVALID_ACTIVITY', 'Neplatný typ aktivity.');
+  if (!activityType || activityType === 'Silový trening') {
+    return errResponse('INVALID_ACTIVITY', 'Neplatný typ aktivity (pre silový tréning použi saveTraining).');
   }
 
   var durRaw = hasOwn.call(actObj, 'durationMin')
@@ -3262,9 +3268,9 @@ function handleWriteAction(action, payload, cfg) {
         currentFields[pKeys[i]] = fieldsToWrite[pKeys[i]];
       }
 
+      var hasOwnPatch = Object.prototype.hasOwnProperty;
       if (currentFields.lunchSource === 'restaurant') {
         var est = estimateRestaurantLunchRange(currentFields.lunchFlags, Boolean(currentFields.lunchMenuNote));
-        var hasOwnPatch = Object.prototype.hasOwnProperty;
         if (!hasOwnPatch.call(fieldsToWrite, 'kcalLow')) {
           fieldsToWrite.kcalLow = est.low;
           currentFields.kcalLow = est.low;
@@ -3283,6 +3289,35 @@ function handleWriteAction(action, payload, cfg) {
         if (!hasOwnPatch.call(fieldsToWrite, 'kcal') && (existingKcal === null || payload.applyLunchEstimate === true)) {
           fieldsToWrite.kcal = est.conservativeKcal;
           currentFields.kcal = est.conservativeKcal;
+        }
+      } else if (hasOwnPatch.call(fieldsToWrite, 'lunchSource') && fieldsToWrite.lunchSource !== 'restaurant') {
+        if (!hasOwnPatch.call(fieldsToWrite, 'kcalLow')) {
+          fieldsToWrite.kcalLow = null;
+          currentFields.kcalLow = null;
+        }
+        if (!hasOwnPatch.call(fieldsToWrite, 'kcalHigh')) {
+          fieldsToWrite.kcalHigh = null;
+          currentFields.kcalHigh = null;
+        }
+        if (!hasOwnPatch.call(fieldsToWrite, 'lunchFlags')) {
+          fieldsToWrite.lunchFlags = [];
+          currentFields.lunchFlags = [];
+        }
+        if (!hasOwnPatch.call(fieldsToWrite, 'lunchMenuNote')) {
+          fieldsToWrite.lunchMenuNote = null;
+          currentFields.lunchMenuNote = null;
+        }
+        if (!hasOwnPatch.call(fieldsToWrite, 'kcalConfidence')) {
+          var nonRestConf = null;
+          if (fieldsToWrite.lunchSource === 'home_anchor') {
+            nonRestConf = (currentFields.anchorBreakfast === 'anchor' && currentFields.anchorDinner === 'anchor')
+              ? 'high'
+              : 'mixed';
+          } else if (fieldsToWrite.lunchSource === 'estimate') {
+            nonRestConf = 'low';
+          }
+          fieldsToWrite.kcalConfidence = nonRestConf;
+          currentFields.kcalConfidence = nonRestConf;
         }
       }
     }
@@ -3344,7 +3379,7 @@ function _generateHexToken48() {
 }
 
 /**
- * Idempotent template setup for all 5 canonical sheets (`01_Klientsky_Tracker_Vzor_v1`).
+ * Idempotent template setup for all 7 canonical sheets (`01_Klientsky_Tracker_Vzor_v1`).
  * Never overwrites existing rows or existing Config column C descriptions.
  * Never returns or logs the raw STEPS_API_TOKEN.
  * @return {Object}

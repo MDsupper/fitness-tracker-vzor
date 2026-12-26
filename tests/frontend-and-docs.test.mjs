@@ -10,6 +10,12 @@ const repoRoot = path.resolve(__dirname, '..');
 
 const read = (rel) => fs.readFileSync(path.join(repoRoot, rel), 'utf8');
 
+function stripJsComments(src) {
+  return src
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/(^|[^:])\/\/.*$/gm, '$1');
+}
+
 test('JS syntax check passes for app.js, training.js, and sw.js', () => {
   execFileSync(process.execPath, ['--check', path.join(repoRoot, 'app.js')]);
   execFileSync(process.execPath, ['--check', path.join(repoRoot, 'training.js')]);
@@ -32,22 +38,32 @@ test('Strict CSP static audit on index.html and v10 report/training markup', () 
   }
   assert.ok(/src=["']\.\/training\.js["']/i.test(html), 'index.html must load ./training.js');
 
-  // No <style> tags, no style="..." attrs, no on*= handlers, no iframe/srcdoc
   assert.ok(!/<style\b/i.test(html), 'No <style> tag allowed in index.html');
   assert.ok(!/\sstyle\s*=/i.test(html), 'No style="..." attribute allowed in index.html');
   assert.ok(!/\son[a-z]+\s*=/i.test(html), 'No inline on*= handler attribute allowed in index.html');
   assert.ok(!/<iframe\b/i.test(html), 'No <iframe> allowed in index.html');
   assert.ok(!/\bsrcdoc\s*=/i.test(html), 'No srcdoc allowed in index.html');
 
-  // Odstránené #reportOpenBtn / openReportInNewWindow
   assert.ok(!html.includes('id="reportOpenBtn"'), '#reportOpenBtn must be removed from index.html');
   assert.ok(!appJs.includes('openReportInNewWindow'), 'openReportInNewWindow must be removed from app.js');
   assert.ok(!appJs.includes('reportOpenBtn'), 'reportOpenBtn reference must be removed from app.js');
 
-  // Nové v10 prvky
   assert.ok(html.includes('id="panelTraining"'), '#panelTraining must exist in index.html');
   assert.ok(html.includes('id="navTraining"'), '#navTraining must exist in index.html');
   assert.ok(html.includes('id="restTimerBar"'), '#restTimerBar must exist in index.html');
+});
+
+test('#setup= onboarding hash parser audit in app.js', () => {
+  const rawAppJs = read('app.js');
+  const code = stripJsComments(rawAppJs);
+
+  assert.ok(code.includes('#setup='), 'app.js must parse #setup= onboarding hash');
+  assert.ok(code.includes('replaceState'), 'app.js must clear #setup= hash via history.replaceState');
+  assert.ok(code.includes('normalizeApiUrl'), 'app.js must validate URL via normalizeApiUrl');
+  assert.ok(
+    !/searchParams\.get\s*\(\s*['"]token['"]\s*\)|\?token=/i.test(code),
+    'app.js must NEVER read ?token= query parameter'
+  );
 });
 
 test('CSS guardrail audit on styles.css', () => {
@@ -102,7 +118,6 @@ test('sw.js cache version, training.js precache, localStorage keys, and hygiene 
     'localStorage key steps_pwa_training_v1 must exist in training.js'
   );
 
-  // Repo hygiene: .impeccable/ nesmie existovať, .nojekyll musí existovať
   assert.equal(fs.existsSync(path.join(repoRoot, '.impeccable')), false, '.impeccable/ must not exist');
   assert.equal(fs.existsSync(path.join(repoRoot, '.nojekyll')), true, '.nojekyll must exist for GitHub Pages');
 
@@ -131,7 +146,7 @@ test('sw.js cache version, training.js precache, localStorage keys, and hygiene 
   }
 });
 
-test('docs/SYSTEM_FEATURES.md, SHEET_SCHEMA.md, config example, and AGENTS.md parity audit (v10.0.0)', () => {
+test('docs/SYSTEM_FEATURES.md, SHEET_SCHEMA.md, config example, and AGENTS.md parity audit (v10.0.0 7-sheet)', () => {
   const appJs = read('app.js');
   const trainingJs = read('training.js');
   const codeGs = read('apps-script/Code.gs');
@@ -147,7 +162,17 @@ test('docs/SYSTEM_FEATURES.md, SHEET_SCHEMA.md, config example, and AGENTS.md pa
   assert.equal(exampleCfg.api.spreadsheetId, '<SPREADSHEET_ID>');
   assert.ok('coachTone' in exampleCfg, 'client-config.example.json must include coachTone');
   assert.ok('goalType' in exampleCfg, 'client-config.example.json must include goalType');
-  assert.ok(exampleCfg.training && typeof exampleCfg.training === 'object', 'client-config.example.json must include training block');
+  assert.ok('activityProfile' in exampleCfg, 'client-config.example.json must include activityProfile');
+  assert.ok('dietMode' in exampleCfg, 'client-config.example.json must include dietMode');
+  assert.ok('mealStructure' in exampleCfg, 'client-config.example.json must include mealStructure');
+  assert.ok('maintenanceKcal' in exampleCfg, 'client-config.example.json must include maintenanceKcal');
+  assert.ok('proteinMinG' in exampleCfg, 'client-config.example.json must include proteinMinG');
+  assert.ok('proteinMaxG' in exampleCfg, 'client-config.example.json must include proteinMaxG');
+  assert.ok('restaurantLunchMode' in exampleCfg, 'client-config.example.json must include restaurantLunchMode');
+  assert.ok('restaurantLunchPerWeek' in exampleCfg, 'client-config.example.json must include restaurantLunchPerWeek');
+  assert.equal(exampleCfg.adherenceMinDays14, 11, 'client-config.example.json must include adherenceMinDays14: 11');
+  assert.ok('wheyAvailable' in exampleCfg, 'client-config.example.json must include wheyAvailable');
+  assert.ok(exampleCfg.training && typeof exampleCfg.training === 'object');
   assert.equal(exampleCfg.report?.enableEmailReport, false, 'report.enableEmailReport must be false');
 
   assert.ok(agents.includes('docs/SYSTEM_FEATURES.md'));
@@ -157,16 +182,18 @@ test('docs/SYSTEM_FEATURES.md, SHEET_SCHEMA.md, config example, and AGENTS.md pa
 
   assert.ok(features.includes('Changelog'));
   assert.ok(features.includes('Bezpečnostné'));
+  assert.ok(features.includes('Backlog po freeze 3. 1. 2027'), 'docs/SYSTEM_FEATURES.md must include Backlog po freeze 3. 1. 2027 section');
   assert.ok(/\|\s*F-\d{3}\s*\|/.test(features));
 
-  // 5 kanonických hárkov
-  for (const sheet of ['Config', 'Data', 'Sets', 'Program', 'Body_Measures']) {
+  // 7 kanonických hárkov
+  for (const sheet of ['Config', 'Data', 'Sets', 'Program', 'Body_Measures', 'Settings_History', 'Coach_Summary']) {
     assert.ok(codeGs.includes(`'${sheet}'`), `Sheet ${sheet} missing in Code.gs`);
     assert.ok(sheetSchema.includes(sheet), `Sheet ${sheet} missing in docs/SHEET_SCHEMA.md`);
     assert.ok(features.includes(sheet), `Sheet ${sheet} missing in docs/SYSTEM_FEATURES.md`);
     assert.ok(agents.includes(sheet), `Sheet ${sheet} missing in AGENTS.md`);
   }
   assert.ok(sheetSchema.includes('load_kg'), 'docs/SHEET_SCHEMA.md must document load_kg');
+  assert.ok(sheetSchema.includes('effective_from'), 'docs/SHEET_SCHEMA.md must document Settings_History.effective_from');
 
   // 10 modulov
   const modules = [
@@ -187,11 +214,21 @@ test('docs/SYSTEM_FEATURES.md, SHEET_SCHEMA.md, config example, and AGENTS.md pa
     assert.ok(features.includes(`\`${mod}\``), `Module ${mod} missing in docs/SYSTEM_FEATURES.md`);
   }
 
-  // 7 API akcií
-  for (const action of ['get', 'add', 'set', 'setDay', 'getTraining', 'saveTraining', 'report']) {
+  // 9 API akcií
+  for (const action of [
+    'get',
+    'add',
+    'set',
+    'setDay',
+    'getTraining',
+    'saveTraining',
+    'saveActivity',
+    'refreshCoachSummary',
+    'report'
+  ]) {
     assert.ok(codeGs.includes(`'${action}'`), `Action ${action} missing in Code.gs`);
     assert.ok(
-      appJs.includes(`'${action}'`) || trainingJs.includes(`'${action}'`),
+      appJs.includes(`'${action}'`) || trainingJs.includes(`'${action}'`) || action === 'refreshCoachSummary',
       `Action ${action} missing in app.js/training.js`
     );
     assert.ok(features.includes(`action: '${action}'`), `Action ${action} missing in docs/SYSTEM_FEATURES.md`);

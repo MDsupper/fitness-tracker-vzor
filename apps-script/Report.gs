@@ -8,6 +8,7 @@
 
 // Hard safety switch: while false, NO email may be sent by generateReportData() or generateWeeklyReport().
 var ENABLE_EMAIL_REPORT = false;
+var DEFICIT_TOLERANCE_KCAL = 50;
 
 var RETENTION_CODE_LABELS = {
   S: 'Silový tréning (akútny zápal a retencia svalového glykogénu/vody)',
@@ -932,6 +933,10 @@ function computeCoachSummary(input) {
   var sleepCount = 0;
   var proteinSum = 0;
   var proteinCount = 0;
+  var proteinMinHistSum = 0;
+  var proteinMinHistCount = 0;
+  var proteinMaxHistSum = 0;
+  var proteinMaxHistCount = 0;
   var firstNavel = null;
   var latestNavel = null;
   var flagCounts = { S: 0, C: 0, Z: 0, A: 0, M: 0 };
@@ -957,6 +962,21 @@ function computeCoachSummary(input) {
     if (typeof r.proteinG === 'number' && isFinite(r.proteinG) && r.proteinG > 0) {
       proteinSum += r.proteinG;
       proteinCount += 1;
+      var pDayCfg = _resolveSettingsForDateLocal(dk, cfg, historyRows);
+      var pDayMin = (typeof pDayCfg.proteinMinG === 'number' && isFinite(pDayCfg.proteinMinG))
+        ? pDayCfg.proteinMinG
+        : ((typeof pDayCfg.goalProteinG === 'number' && isFinite(pDayCfg.goalProteinG)) ? pDayCfg.goalProteinG : null);
+      var pDayMax = (typeof pDayCfg.proteinMaxG === 'number' && isFinite(pDayCfg.proteinMaxG))
+        ? pDayCfg.proteinMaxG
+        : ((typeof pDayCfg.goalProteinG === 'number' && isFinite(pDayCfg.goalProteinG)) ? pDayCfg.goalProteinG : null);
+      if (pDayMin !== null) {
+        proteinMinHistSum += pDayMin;
+        proteinMinHistCount += 1;
+      }
+      if (pDayMax !== null) {
+        proteinMaxHistSum += pDayMax;
+        proteinMaxHistCount += 1;
+      }
     }
     if (typeof r.navelCm === 'number' && isFinite(r.navelCm)) {
       if (firstNavel === null) firstNavel = r.navelCm;
@@ -1116,7 +1136,7 @@ function computeCoachSummary(input) {
         if (isWeekend) weekendDaysOk += 1;
       }
     } else {
-      var withinDeficitCap = dayGoalKcal !== null ? dRow.kcal <= dayGoalKcal : true;
+      var withinDeficitCap = dayGoalKcal !== null ? dRow.kcal <= (dayGoalKcal + DEFICIT_TOLERANCE_KCAL) : true;
       if (withinDeficitCap) {
         deficitDaysOk += 1;
         inRegimeDays14 += 1;
@@ -1152,20 +1172,22 @@ function computeCoachSummary(input) {
     navelStalled
   );
 
-  // Protein range evaluation with trend context
+  // Protein range evaluation with historical averages and trend context
   var proteinMinG = (typeof latestCfg.proteinMinG === 'number' && isFinite(latestCfg.proteinMinG))
     ? latestCfg.proteinMinG
     : ((typeof latestCfg.goalProteinG === 'number' && isFinite(latestCfg.goalProteinG)) ? latestCfg.goalProteinG : null);
   var proteinMaxG = (typeof latestCfg.proteinMaxG === 'number' && isFinite(latestCfg.proteinMaxG))
     ? latestCfg.proteinMaxG
     : ((typeof latestCfg.goalProteinG === 'number' && isFinite(latestCfg.goalProteinG)) ? latestCfg.goalProteinG : null);
+  var effectiveProteinMinG = proteinMinHistCount > 0 ? Math.round(proteinMinHistSum / proteinMinHistCount) : proteinMinG;
+  var effectiveProteinMaxG = proteinMaxHistCount > 0 ? Math.round(proteinMaxHistSum / proteinMaxHistCount) : proteinMaxG;
   var trendDown = (weightChange7dVs7d !== null && weightChange7dVs7d <= -0.15) || (navelChangeCm !== null && navelChangeCm <= -0.3);
   var proteinStatus = 'none';
   var trendOkNote = false;
-  if (avgProteinG !== null && proteinMinG !== null) {
-    if (avgProteinG >= proteinMinG && (proteinMaxG === null || avgProteinG <= proteinMaxG)) {
+  if (avgProteinG !== null && effectiveProteinMinG !== null) {
+    if (avgProteinG >= effectiveProteinMinG && (effectiveProteinMaxG === null || avgProteinG <= effectiveProteinMaxG)) {
       proteinStatus = 'in_range';
-    } else if (proteinMaxG !== null && avgProteinG > proteinMaxG) {
+    } else if (effectiveProteinMaxG !== null && avgProteinG > effectiveProteinMaxG) {
       proteinStatus = 'above';
     } else if (trendDown) {
       proteinStatus = 'below_trend_ok';
@@ -1203,12 +1225,12 @@ function computeCoachSummary(input) {
     { section: 'adherence', metric: 'in_regime_days_14', value: String(inRegimeDays14), context: 'Minimum: ' + adherenceMinDays14 + '/14' },
     { section: 'adherence', metric: 'adherence_min_days_14', value: String(adherenceMinDays14), context: 'Prah kalibrácie' },
     { section: 'adherence', metric: 'calibration_allowed', value: calibrationAllowed ? 'true' : 'false', context: calibrationAllowed ? 'Dostatok dát na kalibráciu' : 'Neznižovať kcal, najprv stabilizovať' },
-    { section: 'adherence', metric: 'deficit_days_ok', value: String(deficitDaysOk), context: 'Dni v deficite v strope' },
+    { section: 'adherence', metric: 'deficit_days_ok', value: String(deficitDaysOk), context: 'Dni v deficite v strope (+' + DEFICIT_TOLERANCE_KCAL + ' kcal tolerancia)' },
     { section: 'adherence', metric: 'maintenance_days_ok', value: String(maintenanceDaysOk), context: 'Maintenance dni v strope (5+2 max 2/týždeň)' },
     { section: 'adherence', metric: 'weekend_days_ok', value: String(weekendDaysOk), context: 'Víkendové dni v režime' },
     { section: 'adherence', metric: 'over_maintenance_days_14', value: String(overMaintenanceDays14), context: 'Dni nad maintenance stropom' },
     { section: 'protein', metric: 'avg_protein_g', value: avgProteinG !== null ? String(avgProteinG) : '', context: 'Priemerný príjem bielkovín (g)' },
-    { section: 'protein', metric: 'protein_range_g', value: (proteinMinG !== null || proteinMaxG !== null) ? ((proteinMinG !== null ? proteinMinG : '?') + '-' + (proteinMaxG !== null ? proteinMaxG : '?')) : '', context: 'Cieľový rozsah bielkovín' },
+    { section: 'protein', metric: 'protein_range_g', value: (proteinMinG !== null || proteinMaxG !== null) ? ((proteinMinG !== null ? proteinMinG : '?') + '-' + (proteinMaxG !== null ? proteinMaxG : '?')) : '', context: (effectiveProteinMinG !== proteinMinG || effectiveProteinMaxG !== proteinMaxG) ? ('Cieľový rozsah bielkovín (priemer v období: ' + (effectiveProteinMinG !== null ? effectiveProteinMinG : '?') + '-' + (effectiveProteinMaxG !== null ? effectiveProteinMaxG : '?') + ' g)') : 'Cieľový rozsah bielkovín' },
     { section: 'protein', metric: 'protein_status', value: proteinStatus, context: trendOkNote ? 'Mierne pod rozsahom, ale trend klesá' : '' },
     { section: 'restaurant', metric: 'restaurant_lunch_count_14', value: String(restaurantLunchCount14), context: 'Reštauračné obedy za 14 dní' },
     { section: 'restaurant', metric: 'restaurant_lunch_avg_kcal', value: restaurantLunchAvgKcal !== null ? String(restaurantLunchAvgKcal) : '', context: 'Priemerné kcal v dňoch s reštauračným obedom' },
@@ -1271,6 +1293,8 @@ function computeCoachSummary(input) {
     avgProteinG: avgProteinG,
     proteinMinG: proteinMinG,
     proteinMaxG: proteinMaxG,
+    effectiveProteinMinG: effectiveProteinMinG,
+    effectiveProteinMaxG: effectiveProteinMaxG,
     proteinStatus: proteinStatus,
     trendOkNote: trendOkNote,
     strengthSessionsCount: setsSummary.strengthSessionsCount,
@@ -1999,7 +2023,7 @@ function buildReportHtml(reportInput) {
         '<table>' +
           '<thead>' +
             '<tr>' +
-              '<th>ISO týždeň</th>' +
+              '<th>Týždeň / obdobie</th>' +
               '<th class="num">Telesná váha</th>' +
               '<th class="num">Δ vs. predch.</th>' +
               '<th class="num">Priem. kroky</th>' +
