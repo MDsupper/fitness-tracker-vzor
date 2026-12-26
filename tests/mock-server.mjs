@@ -190,7 +190,7 @@ function buildSeedProgram() {
       muscleGroup: 'Nohy',
       equipment: 'Olympijská činka',
       equipmentSetting: 'Stojan výška 5',
-      warmupRule: '2×8 ľahšia záťaž',
+      warmupRule: 'Full ramp',
       targetSets: 3,
       targetReps: '6-8',
       targetRir: 2,
@@ -209,7 +209,7 @@ function buildSeedProgram() {
       muscleGroup: 'Hrudník',
       equipment: 'Lavička + činka',
       equipmentSetting: 'Sklon 0°',
-      warmupRule: '1×10 s prázdnou tyčou',
+      warmupRule: '2× aklimatizácia',
       targetSets: 3,
       targetReps: '8-10',
       targetRir: 2,
@@ -228,7 +228,7 @@ function buildSeedProgram() {
       muscleGroup: 'Zadný reťazec',
       equipment: 'Olympijská činka',
       equipmentSetting: 'Záchyty úroveň 2',
-      warmupRule: '1×8 rozcvičovacia séria',
+      warmupRule: 'Full ramp',
       targetSets: 3,
       targetReps: '8-10',
       targetRir: 2,
@@ -247,7 +247,7 @@ function buildSeedProgram() {
       muscleGroup: 'Chrbát',
       equipment: 'Spodná kladka',
       equipmentSetting: 'Úzky úchop',
-      warmupRule: '1×12 ľahšia váha',
+      warmupRule: '2× aklimatizácia',
       targetSets: 3,
       targetReps: '10-12',
       targetRir: 1,
@@ -266,7 +266,7 @@ function buildSeedProgram() {
       muscleGroup: 'Nohy',
       equipment: 'Jednoručky',
       equipmentSetting: 'Voľný priestor',
-      warmupRule: '1×10 bez záťaže',
+      warmupRule: '1× aklimatizácia',
       targetSets: 3,
       targetReps: '10-12',
       targetRir: 2,
@@ -641,52 +641,91 @@ function buildTrainingPayload(state, historyDaysRaw) {
     programByLabel[label].sort((a, b) => (a.exerciseOrder || 0) - (b.exerciseOrder || 0));
   }
 
-  const sessionsMap = new Map();
-  for (const s of state.sets) {
-    if (s.date < minDate || s.date > todayKey) continue;
-    const key = s.sessionId || `${s.date}::${s.workoutLabel}`;
-    if (!sessionsMap.has(key)) {
-      sessionsMap.set(key, {
-        sessionId: s.sessionId,
-        dateKey: s.date,
-        workoutLabel: s.workoutLabel,
-        sets: [],
-        workingSetsCount: 0,
-        totalSetsCount: 0,
-        workingVolumeKg: 0
+  const filteredSets = state.sets
+    .filter((s) => s.date >= minDate && s.date <= todayKey)
+    .map((s) => ({ ...s, dateKey: s.date }));
+
+  let recentSessions;
+  if (typeof reportEngine.groupSetsIntoSessions === 'function') {
+    recentSessions = reportEngine.groupSetsIntoSessions(filteredSets);
+  } else {
+    const setTypeOrder = { warmup: 0, working: 1, backoff: 2, drop: 3 };
+    const sessionsMap = new Map();
+    for (const s of filteredSets) {
+      const key = `${s.dateKey}|${s.sessionId || s.workoutLabel}`;
+      if (!sessionsMap.has(key)) {
+        sessionsMap.set(key, {
+          sessionId: s.sessionId,
+          dateKey: s.dateKey,
+          workoutLabel: s.workoutLabel,
+          workingSetsCount: 0,
+          totalSetsCount: 0,
+          workingVolumeKg: 0,
+          _exMap: new Map()
+        });
+      }
+      const sess = sessionsMap.get(key);
+      sess.totalSetsCount += 1;
+      const loadKg = typeof s.loadKg === 'number' && Number.isFinite(s.loadKg) ? s.loadKg : 0;
+      const reps = typeof s.reps === 'number' && Number.isFinite(s.reps) ? s.reps : 0;
+      if (s.setType === 'working') {
+        sess.workingSetsCount += 1;
+        sess.workingVolumeKg += loadKg * reps;
+      }
+      const exOrder = typeof s.exerciseOrder === 'number' && Number.isFinite(s.exerciseOrder) ? s.exerciseOrder : 1;
+      const exKey = `${exOrder}|${s.exerciseName}`;
+      if (!sess._exMap.has(exKey)) {
+        sess._exMap.set(exKey, {
+          exerciseOrder: exOrder,
+          exerciseName: s.exerciseName,
+          muscleGroup: s.muscleGroup || '',
+          equipment: s.equipment || '',
+          equipmentSetting: s.equipmentSetting || '',
+          targetReps: s.targetReps || '',
+          restSec: typeof s.restSec === 'number' && Number.isFinite(s.restSec) ? s.restSec : null,
+          sets: []
+        });
+      }
+      sess._exMap.get(exKey).sets.push({
+        setType: s.setType,
+        setNo: s.setNo,
+        loadKg,
+        reps,
+        targetReps: s.targetReps || '',
+        rir: typeof s.rir === 'number' && Number.isFinite(s.rir) ? s.rir : null,
+        rpe: typeof s.rpe === 'number' && Number.isFinite(s.rpe) ? s.rpe : null,
+        restSec: typeof s.restSec === 'number' && Number.isFinite(s.restSec) ? s.restSec : null,
+        note: s.note || ''
       });
     }
-    const sess = sessionsMap.get(key);
-    sess.sets.push({ ...s });
-    sess.totalSetsCount += 1;
-    if (s.setType === 'working') {
-      sess.workingSetsCount += 1;
-      sess.workingVolumeKg += (Number(s.loadKg) || 0) * (Number(s.reps) || 0);
-    }
+    recentSessions = Array.from(sessionsMap.values())
+      .map((s) => {
+        const exercises = Array.from(s._exMap.values()).sort((a, b) => a.exerciseOrder - b.exerciseOrder);
+        for (const ex of exercises) {
+          ex.sets.sort((a, b) => {
+            const oa = setTypeOrder[a.setType] ?? 1;
+            const ob = setTypeOrder[b.setType] ?? 1;
+            return oa !== ob ? oa - ob : a.setNo - b.setNo;
+          });
+        }
+        return {
+          sessionId: s.sessionId,
+          dateKey: s.dateKey,
+          workoutLabel: s.workoutLabel,
+          workingSetsCount: s.workingSetsCount,
+          totalSetsCount: s.totalSetsCount,
+          workingVolumeKg: Math.round(s.workingVolumeKg * 10) / 10,
+          exercises
+        };
+      })
+      .sort((a, b) => (b.dateKey.localeCompare(a.dateKey) || b.sessionId.localeCompare(a.sessionId)));
   }
-
-  const recentSessions = Array.from(sessionsMap.values())
-    .map((s) => ({
-      ...s,
-      workingVolumeKg: Math.round(s.workingVolumeKg * 10) / 10
-    }))
-    .sort((a, b) => (b.dateKey.localeCompare(a.dateKey) || b.sessionId.localeCompare(a.sessionId)));
 
   const lastByWorkout = {};
   for (const sess of recentSessions) {
-    if (lastByWorkout[sess.workoutLabel]) continue;
-    const byExercise = {};
-    for (const st of sess.sets) {
-      if (!byExercise[st.exerciseName]) byExercise[st.exerciseName] = [];
-      byExercise[st.exerciseName].push({ ...st });
+    if (sess.workoutLabel && !lastByWorkout[sess.workoutLabel]) {
+      lastByWorkout[sess.workoutLabel] = sess;
     }
-    lastByWorkout[sess.workoutLabel] = {
-      sessionId: sess.sessionId,
-      dateKey: sess.dateKey,
-      workoutLabel: sess.workoutLabel,
-      exercises: byExercise,
-      sets: sess.sets
-    };
   }
 
   return {

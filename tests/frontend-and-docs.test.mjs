@@ -134,7 +134,8 @@ test('sw.js cache version, training.js precache, localStorage keys, and hygiene 
     'config/client-config.example.json',
     'docs/SYSTEM_FEATURES.md',
     'docs/SHEET_SCHEMA.md',
-    'docs/CLIENT_SETUP_CHECKLIST.md'
+    'docs/CLIENT_SETUP_CHECKLIST.md',
+    'tests/mock-server.mjs'
   ];
 
   for (const rel of filesToScan) {
@@ -143,6 +144,55 @@ test('sw.js cache version, training.js precache, localStorage keys, and hygiene 
     assert.ok(!/spreadsheets\/d\/[A-Za-z0-9_-]{25,}/.test(content), `Real Spreadsheet ID found in ${rel}`);
     assert.ok(!/[CH]:\\/.test(content), `Absolute Windows path found in ${rel}`);
     assert.ok(!/\bmatrix\b/i.test(content), `Forbidden "Matrix" reference found in ${rel}`);
+    assert.ok(!/\bmcgill\b/i.test(content), `Forbidden "McGill" reference found in ${rel}`);
+    assert.ok(!/lumb[aá]l/i.test(content), `Forbidden "lumbál" reference found in ${rel}`);
+  }
+});
+
+test('v10.0.1 gym UX guards: AudioContext, wakeLock, Array exercises, restTimerProgress, and strict 5 localStorage keys', () => {
+  const html = read('index.html');
+  const appJs = stripJsComments(read('app.js'));
+  const trainingJs = stripJsComments(read('training.js'));
+
+  assert.ok(trainingJs.includes('AudioContext'), 'training.js must support AudioContext timer tones');
+  assert.ok(trainingJs.includes('wakeLock'), 'training.js must support Wake Lock AOD');
+  assert.ok(
+    /Array\.isArray\(\s*[a-zA-Z0-9_.]*exercises\s*\)/.test(trainingJs),
+    'training.js must handle Array.isArray(entry.exercises) from Code.gs'
+  );
+
+  assert.ok(/<progress\b/i.test(html), 'index.html must include native <progress> element');
+  assert.ok(html.includes('id="restTimerProgress"'), 'index.html must include #restTimerProgress');
+
+  const allowedKeys = new Set([
+    'steps_pwa_config_v1',
+    'steps_pwa_snapshot_v2',
+    'steps_pwa_queue_v2',
+    'steps_pwa_day_mode_v1',
+    'steps_pwa_training_v1'
+  ]);
+
+  for (const [fileName, src] of [['app.js', appJs], ['training.js', trainingJs]]) {
+    const constMap = new Map();
+    for (const m of src.matchAll(/\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*['"]([^'"]+)['"]/g)) {
+      constMap.set(m[1], m[2]);
+    }
+
+    const setItemCalls = [...src.matchAll(/localStorage\.setItem\s*\(\s*([^,\)]+)/g)];
+    assert.ok(setItemCalls.length >= 1, `Expected localStorage.setItem calls in ${fileName}`);
+    for (const m of setItemCalls) {
+      const rawArg = m[1].trim();
+      const litMatch = rawArg.match(/^['"]([^'"]+)['"]$/);
+      const resolvedKey = litMatch ? litMatch[1] : constMap.get(rawArg);
+      assert.ok(
+        resolvedKey && allowedKeys.has(resolvedKey),
+        `Unexpected localStorage.setItem key "${rawArg}" (resolved: "${resolvedKey}") in ${fileName}`
+      );
+    }
+
+    for (const m of src.matchAll(/\bsteps_pwa_[a-z0-9_]+/gi)) {
+      assert.ok(allowedKeys.has(m[0]), `Forbidden localStorage key literal "${m[0]}" found in ${fileName}`);
+    }
   }
 });
 
