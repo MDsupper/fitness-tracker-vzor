@@ -25,6 +25,8 @@ const DEFAULT_ENABLED_MODULES = [
   'navel_cm'
 ];
 
+const DEFAULT_WORKOUT_LABELS = ['Full Body A', 'Full Body B', 'Full Body C'];
+
 const MODULE_REGISTRY = {
   steps: { id: 'steps', label: 'Kroky', dailyCore: true },
   weight: { id: 'weight', label: 'Hmotnosť', dailyCore: true },
@@ -56,6 +58,11 @@ class PermanentApiError extends Error {
 const state = {
   config: null,
   clientLabel: '',
+  coachTone: 'vecny',
+  goalType: 'rekompozicia',
+  plannedWorkoutsPerWeek: 3,
+  trainingSplit: 'Full Body',
+  workoutLabels: DEFAULT_WORKOUT_LABELS.slice(),
   goal: 10000,
   maxSteps: 100000,
   goals: { steps: 10000, kcal: null, proteinG: null },
@@ -199,7 +206,8 @@ const el = {
   dayDateLabel: document.getElementById('dayDateLabel'),
   activityBtns: Array.from(document.querySelectorAll('#activityRow .seg-btn')),
   workoutRow: document.getElementById('workoutRow'),
-  workoutBtns: Array.from(document.querySelectorAll('.chip-btn')),
+
+  panelTraining: document.getElementById('panelTraining'),
 
   daySaveStatus: document.getElementById('daySaveStatus'),
   daySaveDot: document.getElementById('daySaveDot'),
@@ -220,6 +228,7 @@ const el = {
   navSteps: document.getElementById('navSteps'),
   navDay: document.getElementById('navDay'),
   navDayDot: document.getElementById('navDayDot'),
+  navTraining: document.getElementById('navTraining'),
 
   reportModalBackdrop: document.getElementById('reportModalBackdrop'),
   reportCloseBtn: document.getElementById('reportCloseBtn'),
@@ -231,7 +240,7 @@ const el = {
   reportNote: document.getElementById('reportNote'),
   reportActions: document.getElementById('reportActions'),
   reportDownloadBtn: document.getElementById('reportDownloadBtn'),
-  reportOpenBtn: document.getElementById('reportOpenBtn'),
+  reportDownloadHint: document.getElementById('reportDownloadHint'),
 
   modalBackdrop: document.getElementById('modalBackdrop'),
   modalTitle: document.getElementById('modalTitle'),
@@ -311,6 +320,33 @@ function normalizeEnabledModules(list) {
     }
   }
   return valid.length > 0 ? valid : DEFAULT_ENABLED_MODULES.slice();
+}
+
+function normalizeWorkoutLabels(raw) {
+  let arr = [];
+  if (Array.isArray(raw)) {
+    arr = raw;
+  } else if (typeof raw === 'string' && raw.trim()) {
+    arr = raw.split(',');
+  }
+  const clean = [];
+  for (let i = 0; i < arr.length; i++) {
+    const val = typeof arr[i] === 'string' ? arr[i].trim().slice(0, 60) : '';
+    if (val && clean.indexOf(val) === -1) {
+      clean.push(val);
+    }
+  }
+  return clean.length > 0 ? clean : DEFAULT_WORKOUT_LABELS.slice();
+}
+
+function getWorkoutLabels() {
+  return normalizeWorkoutLabels(state.workoutLabels);
+}
+
+function normalizePlannedWorkouts(raw) {
+  const num = toFiniteOrNull(raw);
+  if (num === null) return 3;
+  return Math.max(0, Math.min(14, Math.round(num)));
 }
 
 function isModuleEnabled(id) {
@@ -442,11 +478,14 @@ function formatShortDate(dateKey) {
 }
 
 function defaultWorkoutForDate(dateKey) {
+  const labels = getWorkoutLabels();
   const wd = getIsoWeekday(dateKey);
-  if (wd === 3) return 'Full Body A';
-  if (wd === 6) return 'Full Body B';
-  if (wd === 7) return 'Full Body C';
-  return 'Full Body A';
+  if (labels.length === 1) return labels[0];
+  if (labels.length === 2) return (wd === 6 || wd === 7) ? labels[1] : labels[0];
+  if (wd === 3) return labels[0];
+  if (wd === 6) return labels[1 % labels.length];
+  if (wd === 7) return labels[2 % labels.length];
+  return labels[0];
 }
 
 function makeEmptyDay(key, todayKey) {
@@ -620,6 +659,11 @@ function saveSnapshot() {
   try {
     localStorage.setItem(STORAGE_SNAPSHOT_KEY, JSON.stringify({
       clientLabel: state.clientLabel,
+      coachTone: state.coachTone,
+      goalType: state.goalType,
+      plannedWorkoutsPerWeek: state.plannedWorkoutsPerWeek,
+      trainingSplit: state.trainingSplit,
+      workoutLabels: state.workoutLabels,
       goal: state.goal,
       maxSteps: state.maxSteps,
       goals: state.goals,
@@ -640,6 +684,9 @@ function clearConfig() {
   state.reportData = null;
   el.apiUrlInput.value = '';
   el.tokenInput.value = '';
+  if (window.KrokyTraining && typeof window.KrokyTraining.onConfigCleared === 'function') {
+    window.KrokyTraining.onConfigCleared();
+  }
 }
 
 function rebuildDateWindow(serverTodayKey) {
@@ -697,6 +744,13 @@ function getEffectiveDay(dateKey) {
       base.highSaltCarbs = Boolean(base.highSaltCarbs);
       base.alcohol = Boolean(base.alcohol);
       base.menstruation = Boolean(base.menstruation);
+      base.exists = true;
+    } else if (op.action === 'saveTraining') {
+      base.training = true;
+      base.activity = 'Silový trening';
+      if (op.session && typeof op.session.workoutLabel === 'string' && op.session.workoutLabel.trim()) {
+        base.workoutLabel = op.session.workoutLabel.trim();
+      }
       base.exists = true;
     }
   }
@@ -868,25 +922,41 @@ function render() {
   }
 
   const stepsEnabled = isModuleEnabled('steps');
+  const trainingEnabled = isModuleEnabled('training');
   if (!stepsEnabled && state.activeTab === 'steps') {
     state.activeTab = 'day';
   }
+  if (!trainingEnabled && state.activeTab === 'training') {
+    state.activeTab = 'day';
+  }
+
+  const visibleNavCount = (stepsEnabled ? 1 : 0) + 1 + (trainingEnabled ? 1 : 0);
   if (el.bottomNavInner) {
-    el.bottomNavInner.classList.toggle('is-single', !stepsEnabled);
+    el.bottomNavInner.classList.remove('is-cols-1', 'is-cols-2', 'is-cols-3', 'is-single');
+    el.bottomNavInner.classList.add('is-cols-' + visibleNavCount);
   }
 
   const isSteps = stepsEnabled && state.activeTab === 'steps';
+  const isTraining = trainingEnabled && state.activeTab === 'training';
+  const isDay = !isSteps && !isTraining;
+
   el.panelSteps.hidden = !isSteps;
-  el.panelDay.hidden = isSteps;
+  el.panelDay.hidden = !isDay;
+  if (el.panelTraining) el.panelTraining.hidden = !isTraining;
 
   el.navSteps.classList.toggle('active', isSteps);
-  el.navDay.classList.toggle('active', !isSteps);
-  if (isSteps) {
-    el.navSteps.setAttribute('aria-current', 'page');
-    el.navDay.removeAttribute('aria-current');
-  } else {
-    el.navDay.setAttribute('aria-current', 'page');
-    el.navSteps.removeAttribute('aria-current');
+  el.navDay.classList.toggle('active', isDay);
+  if (el.navTraining) el.navTraining.classList.toggle('active', isTraining);
+
+  if (isSteps) el.navSteps.setAttribute('aria-current', 'page');
+  else el.navSteps.removeAttribute('aria-current');
+
+  if (isDay) el.navDay.setAttribute('aria-current', 'page');
+  else el.navDay.removeAttribute('aria-current');
+
+  if (el.navTraining) {
+    if (isTraining) el.navTraining.setAttribute('aria-current', 'page');
+    else el.navTraining.removeAttribute('aria-current');
   }
 
   const isToday = state.activeKey === state.todayKey;
@@ -926,7 +996,7 @@ function render() {
 
   if (isSteps) {
     renderStepsPanel(activeDay);
-  } else {
+  } else if (isDay) {
     renderDayPanel(activeDay);
   }
 
@@ -1068,6 +1138,34 @@ function renderRecentChart() {
   el.recentGrid.appendChild(valsRow);
   el.recentGrid.appendChild(barsBand);
   el.recentGrid.appendChild(daysRow);
+}
+
+function renderWorkoutButtons(selectedLabel) {
+  if (!el.workoutRow) return;
+  const labels = getWorkoutLabels().slice();
+  if (selectedLabel && labels.indexOf(selectedLabel) === -1) {
+    labels.push(selectedLabel);
+  }
+  el.workoutRow.textContent = '';
+  labels.forEach(wLabel => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'chip-btn' + (selectedLabel === wLabel ? ' active' : '');
+    btn.setAttribute('data-workout', wLabel);
+    btn.setAttribute('aria-pressed', selectedLabel === wLabel ? 'true' : 'false');
+    btn.disabled = !state.hasSnapshot;
+    btn.textContent = wLabel;
+    btn.addEventListener('click', () => {
+      if (!state.hasSnapshot) return;
+      vibrate(8);
+      applyDayPatch(
+        { activity: 'Silový trening', training: true, workoutLabel: wLabel },
+        'Tréning: ' + wLabel,
+        'Uložené · tréning'
+      );
+    });
+    el.workoutRow.appendChild(btn);
+  });
 }
 
 function renderDayPanel(activeDay) {
@@ -1292,7 +1390,7 @@ function renderDayPanel(activeDay) {
     btn.disabled = !state.hasSnapshot;
   });
 
-  // Aktivita (spoločná pre oba režimy; Full Body A/B/C len pri silovom tréningu)
+  // Aktivita (spoločná pre oba režimy; dynamické štítky jednotiek len pri silovom tréningu)
   el.dayDateLabel.textContent = day.shortDate + ' · ' + day.dayShort;
   el.activityBtns.forEach(btn => {
     const active = day.activity === btn.dataset.activity;
@@ -1303,12 +1401,9 @@ function renderDayPanel(activeDay) {
 
   const isStrength = day.activity === 'Silový trening';
   el.workoutRow.hidden = !isStrength;
-  el.workoutBtns.forEach(btn => {
-    const active = day.workoutLabel === btn.dataset.workout;
-    btn.classList.toggle('active', active);
-    btn.setAttribute('aria-pressed', active ? 'true' : 'false');
-    btn.disabled = !state.hasSnapshot;
-  });
+  if (isStrength) {
+    renderWorkoutButtons(day.workoutLabel);
+  }
 
   renderDaySaveStatus();
 }
@@ -1902,17 +1997,24 @@ function switchActiveDate(dateKey) {
   }
   state.activeKey = dateKey;
   render();
+  if (window.KrokyTraining && typeof window.KrokyTraining.onDateChanged === 'function') {
+    window.KrokyTraining.onDateChanged(dateKey);
+  }
 }
 
 function switchTab(tab) {
-  if (tab !== 'steps' && tab !== 'day') return;
+  if (tab !== 'steps' && tab !== 'day' && tab !== 'training') return;
   if (tab === 'steps' && !isModuleEnabled('steps')) return;
+  if (tab === 'training' && !isModuleEnabled('training')) return;
   if (state.editorField) {
     closeSimpleEditor(false);
   }
   state.activeTab = tab;
   if (el.appScroll) el.appScroll.scrollTop = 0;
   render();
+  if (tab === 'training' && window.KrokyTraining && typeof window.KrokyTraining.onTabActivated === 'function') {
+    window.KrokyTraining.onTabActivated();
+  }
 }
 
 function switchDayMode(mode) {
@@ -1977,6 +2079,7 @@ async function apiCall(cfg, payload) {
       code === 'INVALID_DELTA' ||
       code === 'INVALID_STEPS' ||
       code === 'INVALID_DAY' ||
+      code === 'INVALID_TRAINING' ||
       code === 'INVALID_RANGE' ||
       code === 'DATE_NOT_ALLOWED' ||
       code === 'OUT_OF_RANGE' ||
@@ -1995,6 +2098,11 @@ async function apiCall(cfg, payload) {
 
 function applyServerSnapshot(data) {
   state.clientLabel = typeof data.clientLabel === 'string' ? data.clientLabel.trim() : '';
+  state.coachTone = typeof data.coachTone === 'string' && data.coachTone.trim() ? data.coachTone.trim() : 'vecny';
+  state.goalType = typeof data.goalType === 'string' && data.goalType.trim() ? data.goalType.trim() : 'rekompozicia';
+  state.plannedWorkoutsPerWeek = normalizePlannedWorkouts(data.plannedWorkoutsPerWeek);
+  state.trainingSplit = typeof data.trainingSplit === 'string' && data.trainingSplit.trim() ? data.trainingSplit.trim() : 'Full Body';
+  state.workoutLabels = normalizeWorkoutLabels(data.workoutLabels);
   state.enabledModules = normalizeEnabledModules(data.enabledModules);
   const serverGoals = data.goals && typeof data.goals === 'object' ? data.goals : {};
   state.goal = toFiniteOrNull(serverGoals.steps) || toFiniteOrNull(data.goal) || 10000;
@@ -2143,6 +2251,26 @@ function enqueueDayOp(dateKey, patch, prevFields, toastMessage) {
   flushQueue();
 }
 
+function enqueueTrainingOp(dateKey, session, toastMessage) {
+  const op = {
+    opId: genOpId(),
+    createdAt: Date.now(),
+    action: 'saveTraining',
+    dateKey: dateKey,
+    session: session
+  };
+  state.queue.push(op);
+  saveQueue();
+  state.retryAttempt = 0;
+
+  if (toastMessage) {
+    showToast(toastMessage, null);
+  }
+  render();
+  flushQueue();
+  return op.opId;
+}
+
 async function flushQueue() {
   if (state.processing || state.queue.length === 0 || !state.config) return;
   if (!navigator.onLine) {
@@ -2160,6 +2288,7 @@ async function flushQueue() {
     if (op.action === 'add') payload.delta = op.delta;
     if (op.action === 'set') payload.steps = op.steps;
     if (op.action === 'setDay') payload.day = op.day;
+    if (op.action === 'saveTraining') payload.session = op.session;
 
     const res = await apiCall(state.config, payload);
     state.queue.shift();
@@ -2170,6 +2299,12 @@ async function flushQueue() {
 
     if (res && res.day) {
       applyDayResult(res.day);
+    }
+
+    if (op.action === 'saveTraining') {
+      try {
+        window.dispatchEvent(new CustomEvent('kroky:training-saved', { detail: res }));
+      } catch (_) {}
     }
 
     if (state.queue.length > 0) {
@@ -2536,6 +2671,28 @@ function renderReportView() {
     jumpCount !== null && jumpCount > 0 ? 'is-warn' : ''
   );
 
+  const wSets = toFiniteOrNull(s.workingSetsCount);
+  const wVol = toFiniteOrNull(s.workingVolumeLoadKg);
+  const sSessions = toFiniteOrNull(s.strengthSessionsCount);
+  const plannedWk = toFiniteOrNull(s.plannedWorkoutsPerWeek);
+  if (wSets !== null || wVol !== null || sSessions !== null) {
+    const trValue = wVol !== null
+      ? formatNum(Math.round(wVol)) + ' kg'
+      : (wSets !== null ? formatNum(wSets) + ' sérií' : formatNum(sSessions || 0) + ' tr.');
+    const subParts = [];
+    if (sSessions !== null) {
+      subParts.push(sSessions + ' tr.' + (plannedWk !== null ? ' (plán ' + plannedWk + '/týž.)' : ''));
+    }
+    if (wSets !== null) subParts.push(wSets + ' prac. sérií');
+    appendReportStatCard(
+      el.reportSummary,
+      'Silový tréning',
+      trValue,
+      subParts.join(' · '),
+      sSessions !== null && sSessions > 0 ? 'is-good' : ''
+    );
+  }
+
   el.reportSummary.hidden = false;
 
   el.reportNote.textContent = '';
@@ -2638,20 +2795,6 @@ function downloadReportHtml() {
   showToast('Report stiahnutý');
 }
 
-function openReportInNewWindow() {
-  const data = state.reportData;
-  if (!data || typeof data.html !== 'string' || !data.html.trim()) return;
-  const blob = new Blob([data.html], { type: 'text/html;charset=utf-8' });
-  const url = URL.createObjectURL(blob);
-  const win = window.open(url, '_blank', 'noopener,noreferrer');
-  if (!win) {
-    URL.revokeObjectURL(url);
-    showToast('Nové okno zablokované — použi Stiahnuť HTML.');
-    return;
-  }
-  setTimeout(() => URL.revokeObjectURL(url), 60000);
-}
-
 function handleShortcuts() {
   try {
     const params = new URLSearchParams(window.location.search);
@@ -2663,6 +2806,9 @@ function handleShortcuts() {
 
     if (tabParam === 'day') {
       state.activeTab = 'day';
+      state.activeKey = state.todayKey;
+    } else if (tabParam === 'training' && isModuleEnabled('training')) {
+      state.activeTab = 'training';
       state.activeKey = state.todayKey;
     }
 
@@ -2735,6 +2881,9 @@ el.settingsBtn.addEventListener('click', () => showSetup('', true));
 el.refreshBtn.addEventListener('click', () => {
   vibrate(8);
   loadData(false);
+  if (window.KrokyTraining && typeof window.KrokyTraining.onRefresh === 'function') {
+    window.KrokyTraining.onRefresh();
+  }
 });
 
 el.reportCloseBtn.addEventListener('click', () => closeReportModal(false));
@@ -2765,10 +2914,6 @@ el.reportDownloadBtn.addEventListener('click', () => {
   vibrate(8);
   downloadReportHtml();
 });
-el.reportOpenBtn.addEventListener('click', () => {
-  vibrate(8);
-  openReportInNewWindow();
-});
 
 el.tabToday.addEventListener('click', () => switchActiveDate(state.todayKey));
 el.tabYesterday.addEventListener('click', () => switchActiveDate(state.yesterdayKey));
@@ -2788,6 +2933,9 @@ el.missingBanner.addEventListener('click', () => {
 
 el.navSteps.addEventListener('click', () => switchTab('steps'));
 el.navDay.addEventListener('click', () => switchTab('day'));
+if (el.navTraining) {
+  el.navTraining.addEventListener('click', () => switchTab('training'));
+}
 
 el.modeSimpleBtn.addEventListener('click', () => {
   vibrate(6);
@@ -2922,19 +3070,6 @@ el.activityBtns.forEach(btn => {
 
     vibrate(10);
     applyDayPatch(patch, label, 'Uložené · aktivita');
-  });
-});
-
-el.workoutBtns.forEach(btn => {
-  btn.addEventListener('click', () => {
-    if (!state.hasSnapshot) return;
-    const wLabel = btn.dataset.workout;
-    vibrate(8);
-    applyDayPatch(
-      { activity: 'Silový trening', training: true, workoutLabel: wLabel },
-      'Tréning: ' + wLabel,
-      'Uložené · tréning'
-    );
   });
 });
 
@@ -3095,6 +3230,25 @@ if ('serviceWorker' in navigator) {
   });
 }
 
+// Bridge pre training.js (a prípadné ďalšie moduly)
+window.KrokyApp = {
+  getState: () => state,
+  getConfig: () => state.config,
+  getActiveDateKey: () => state.activeKey,
+  getTodayKey: () => state.todayKey,
+  getEffectiveDay,
+  isModuleEnabled,
+  getWorkoutLabels,
+  apiCall,
+  enqueueTrainingOp,
+  showToast,
+  vibrate,
+  formatNum,
+  formatWeight,
+  formatShortDate,
+  render
+};
+
 // Init
 state.dayMode = loadDayMode();
 state.config = loadConfig();
@@ -3103,6 +3257,11 @@ state.queue = loadQueue();
 const cached = loadSnapshot();
 if (cached) {
   state.clientLabel = typeof cached.clientLabel === 'string' ? cached.clientLabel.trim() : '';
+  state.coachTone = typeof cached.coachTone === 'string' && cached.coachTone.trim() ? cached.coachTone.trim() : 'vecny';
+  state.goalType = typeof cached.goalType === 'string' && cached.goalType.trim() ? cached.goalType.trim() : 'rekompozicia';
+  state.plannedWorkoutsPerWeek = normalizePlannedWorkouts(cached.plannedWorkoutsPerWeek);
+  state.trainingSplit = typeof cached.trainingSplit === 'string' && cached.trainingSplit.trim() ? cached.trainingSplit.trim() : 'Full Body';
+  state.workoutLabels = normalizeWorkoutLabels(cached.workoutLabels);
   state.enabledModules = normalizeEnabledModules(cached.enabledModules);
   const cachedGoals = cached.goals && typeof cached.goals === 'object' ? cached.goals : {};
   state.goal = toFiniteOrNull(cachedGoals.steps) || toFiniteOrNull(cached.goal) || 10000;
@@ -3130,6 +3289,9 @@ if (state.config) {
   if (state.hasSnapshot) {
     handleShortcuts();
     render();
+    if (state.activeTab === 'training' && window.KrokyTraining && typeof window.KrokyTraining.onTabActivated === 'function') {
+      window.KrokyTraining.onTabActivated();
+    }
   } else {
     rebuildDateWindow(null);
     render();

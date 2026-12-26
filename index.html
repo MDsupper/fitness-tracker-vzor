@@ -455,11 +455,7 @@
                   <button class="seg-btn" type="button" data-activity="Silový trening" aria-pressed="false">Silový</button>
                   <button class="seg-btn" type="button" data-activity="Kardio" aria-pressed="false">Kardio</button>
                 </div>
-                <div class="workout-row" id="workoutRow" role="group" aria-label="Typ silového tréningu" hidden>
-                  <button class="chip-btn" type="button" data-workout="Full Body A" aria-pressed="false">Full Body A</button>
-                  <button class="chip-btn" type="button" data-workout="Full Body B" aria-pressed="false">Full Body B</button>
-                  <button class="chip-btn" type="button" data-workout="Full Body C" aria-pressed="false">Full Body C</button>
-                </div>
+                <div class="workout-row" id="workoutRow" role="group" aria-label="Typ silového tréningu" hidden></div>
               </section>
 
               <!-- 10. Jednotný stav uloženia (rovnaký zdroj ako horný indikátor, skrytý v kľude) -->
@@ -467,6 +463,80 @@
                 <span class="dot ok" id="daySaveDot" aria-hidden="true"></span>
                 <span id="daySaveText"></span>
               </div>
+            </section>
+
+            <!-- OBRAZOVKA: TRÉNING -->
+            <section class="tab-panel panel-training" id="panelTraining" data-module="training" aria-label="Silový tréning" hidden>
+              <!-- Hlavička jednotky a výber/vlastný názov -->
+              <section class="card training-header-card" aria-label="Tréningová jednotka">
+                <div class="card-top-row">
+                  <h2 class="section-title no-margin">Silový tréning</h2>
+                  <span class="value-subtle" id="trainingDateLabel"></span>
+                </div>
+                <div class="training-split-meta" id="trainingSplitMeta" hidden></div>
+                <div class="training-workout-chips" id="trainingWorkoutChips" role="group" aria-label="Výber tréningovej jednotky"></div>
+                <div class="training-custom-row" id="trainingCustomRow" hidden>
+                  <input
+                    class="manual-input training-custom-input"
+                    id="trainingCustomInput"
+                    type="text"
+                    maxlength="60"
+                    placeholder="Vlastný názov jednotky"
+                    autocomplete="off"
+                    aria-label="Vlastný názov tréningovej jednotky"
+                  >
+                  <button class="btn-ghost training-custom-apply-btn" id="trainingCustomApplyBtn" type="button">Použiť</button>
+                </div>
+              </section>
+
+              <!-- Stav načítania alebo chyby -->
+              <div class="training-status-box" id="trainingStatusBox" role="status" aria-live="polite" hidden>
+                <span class="training-status-text" id="trainingStatusText"></span>
+                <button class="icon-btn training-retry-btn" id="trainingRetryBtn" type="button" hidden>Skúsiť znova</button>
+              </div>
+
+              <!-- Živý súhrn pracovného objemu (prísne len working série) -->
+              <section class="card training-summary-card" id="trainingSummaryCard" aria-label="Súhrn pracovného objemu">
+                <div class="training-summary-grid">
+                  <div class="training-summary-stat">
+                    <span class="training-summary-label">Pracovné série</span>
+                    <span class="training-summary-val" id="trainingWorkingSets">0</span>
+                  </div>
+                  <div class="training-summary-stat">
+                    <span class="training-summary-label">Pracovný objem</span>
+                    <span class="training-summary-val" id="trainingWorkingVolume">0 kg</span>
+                  </div>
+                  <div class="training-summary-stat">
+                    <span class="training-summary-label">Dokončené</span>
+                    <span class="training-summary-val" id="trainingDoneSets">0/0</span>
+                  </div>
+                </div>
+                <div class="training-summary-note" id="trainingSummaryNote">Do objemu sa počítajú len pracovné série (W).</div>
+              </section>
+
+              <!-- Zoznam kariet cvikov -->
+              <div class="training-exercises" id="trainingExercises"></div>
+
+              <!-- Prázdny stav -->
+              <div class="card training-empty-card" id="trainingEmptyState" hidden>
+                <div class="training-empty-title" id="trainingEmptyTitle">Zatiaľ žiadne cviky</div>
+                <p class="training-empty-sub" id="trainingEmptySub">Pridaj cvik ručne alebo vyber inú tréningovú jednotku.</p>
+              </div>
+
+              <!-- Hlavné akcie tréningu -->
+              <div class="training-actions-bar">
+                <button class="btn-ghost training-add-ex-btn" id="trainingAddExerciseBtn" type="button">+ Pridať cvik</button>
+                <button class="btn-solid training-save-btn" id="trainingSaveBtn" type="button">Uložiť tréning</button>
+              </div>
+
+              <!-- História posledných sedení -->
+              <section class="card training-history-card" aria-label="Posledné tréningy">
+                <div class="card-top-row">
+                  <h2 class="section-title no-margin">Posledné sedenia</h2>
+                  <span class="value-subtle" id="trainingHistoryMeta"></span>
+                </div>
+                <div class="training-history-list" id="trainingHistory"></div>
+              </section>
             </section>
           </div>
         </main>
@@ -491,6 +561,20 @@
         <button class="btn-solid editor-done-btn" id="editorDoneBtn" type="button">Hotovo</button>
       </section>
 
+      <!-- Neblokujúci rest timer nad spodnou navigáciou (beží aj pri prepnutí záložky) -->
+      <div class="rest-timer-bar" id="restTimerBar" role="region" aria-label="Časovač pauzy" hidden>
+        <div class="rest-timer-main">
+          <span class="rest-timer-label" id="restTimerLabel">Pauza</span>
+          <span class="rest-timer-time" id="restTimerTime">0:00</span>
+        </div>
+        <div class="rest-timer-actions">
+          <button class="rest-timer-btn" id="restTimerMinusBtn" type="button" aria-label="Skrátiť pauzu o 15 sekúnd">−15s</button>
+          <button class="rest-timer-btn" id="restTimerPlusBtn" type="button" aria-label="Predĺžiť pauzu o 15 sekúnd">+15s</button>
+          <button class="rest-timer-btn is-toggle" id="restTimerPauseBtn" type="button" aria-label="Pozastaviť časovač">Pauza</button>
+          <button class="rest-timer-btn is-cancel" id="restTimerCancelBtn" type="button" aria-label="Zrušiť časovač">✕</button>
+        </div>
+      </div>
+
       <!-- Toast + Undo -->
       <div class="toast" id="toast" role="status" aria-live="polite">
         <span id="toastText"></span>
@@ -513,6 +597,16 @@
           </svg>
           <span>Deň</span>
           <span class="nav-dot" id="navDayDot" hidden aria-label="Včera chýbajú údaje"></span>
+        </button>
+        <button class="nav-btn" id="navTraining" type="button" data-module="training">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M6.5 6.5v11"></path>
+            <path d="M17.5 6.5v11"></path>
+            <path d="M3.5 9v6"></path>
+            <path d="M20.5 9v6"></path>
+            <path d="M6.5 12h11"></path>
+          </svg>
+          <span>Tréning</span>
         </button>
       </div>
     </nav>
@@ -541,7 +635,7 @@
 
       <div class="report-actions" id="reportActions" hidden>
         <button class="btn-solid" id="reportDownloadBtn" type="button">Stiahnuť HTML</button>
-        <button class="btn-ghost" id="reportOpenBtn" type="button">Otvoriť v novom okne</button>
+        <p class="report-download-hint" id="reportDownloadHint">Stiahnutý súbor .html otvoríš priamo v prehliadači s plnými štýlmi, grafmi aj tlačou do PDF.</p>
       </div>
     </div>
   </div>
@@ -566,5 +660,6 @@
   <div class="celebration-layer" id="celebrationLayer" aria-hidden="true"></div>
 
   <script src="./app.js" defer></script>
+  <script src="./training.js" defer></script>
 </body>
 </html>
