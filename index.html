@@ -431,6 +431,80 @@
                 </section>
               </div>
 
+              <!-- Režim dňa 5+2 (len pri dietMode === '5_2_maintenance') -->
+              <section class="card day-card day-kind-card" id="dayKindCard" aria-label="Režim dňa" hidden>
+                <div class="card-top-row">
+                  <h2 class="section-title no-margin">Režim dňa</h2>
+                  <span class="value-subtle" id="dayKindHint"></span>
+                </div>
+                <div class="segmented day-kind-segmented" id="dayKindRow" role="group" aria-label="Typ dňa 5+2">
+                  <button class="seg-btn" type="button" data-day-kind="deficit" aria-pressed="false">Deficit</button>
+                  <button class="seg-btn" type="button" data-day-kind="maintenance" aria-pressed="false">Údržba</button>
+                  <button class="seg-btn" type="button" data-day-kind="off_regime" aria-pressed="false">Mimo</button>
+                </div>
+                <div class="day-kind-note" id="dayKindNote" hidden></div>
+              </section>
+
+              <!-- Jedlo a obed — kotvy a rýchly odhad obeda vonku (pri mealStructure === 'hybrid_anchors') -->
+              <section class="card day-card meal-anchors-card" id="mealAnchorsCard" aria-label="Jedlo a obed" hidden>
+                <div class="card-top-row">
+                  <h2 class="section-title no-margin">Jedlo a obed</h2>
+                  <span class="value-subtle" id="mealAnchorsHint"></span>
+                </div>
+                <div class="meal-anchor-list">
+                  <div class="meal-anchor-row" role="group" aria-label="Raňajky">
+                    <span class="meal-anchor-label">Raňajky</span>
+                    <div class="meal-anchor-btns">
+                      <button class="anchor-chip" type="button" data-anchor-field="anchorBreakfast" data-anchor-val="anchor" aria-pressed="false">Kotva</button>
+                      <button class="anchor-chip" type="button" data-anchor-field="anchorBreakfast" data-anchor-val="estimate" aria-pressed="false">Odhad</button>
+                      <button class="anchor-chip is-clear" type="button" data-anchor-field="anchorBreakfast" data-anchor-val="none" aria-label="Vymazať raňajky" aria-pressed="false">✕</button>
+                    </div>
+                  </div>
+                  <div class="meal-anchor-row" role="group" aria-label="Obed">
+                    <span class="meal-anchor-label">Obed</span>
+                    <div class="meal-anchor-btns">
+                      <button class="anchor-chip" type="button" data-anchor-field="lunchSource" data-anchor-val="home_anchor" aria-pressed="false">Doma</button>
+                      <button class="anchor-chip" type="button" data-anchor-field="lunchSource" data-anchor-val="restaurant" aria-pressed="false">Vonku</button>
+                      <button class="anchor-chip" type="button" data-anchor-field="lunchSource" data-anchor-val="estimate" aria-pressed="false">Odhad</button>
+                    </div>
+                  </div>
+                  <div class="meal-anchor-row" role="group" aria-label="Večera">
+                    <span class="meal-anchor-label">Večera</span>
+                    <div class="meal-anchor-btns">
+                      <button class="anchor-chip" type="button" data-anchor-field="anchorDinner" data-anchor-val="anchor" aria-pressed="false">Kotva</button>
+                      <button class="anchor-chip" type="button" data-anchor-field="anchorDinner" data-anchor-val="estimate" aria-pressed="false">Odhad</button>
+                      <button class="anchor-chip is-clear" type="button" data-anchor-field="anchorDinner" data-anchor-val="none" aria-label="Vymazať večeru" aria-pressed="false">✕</button>
+                    </div>
+                  </div>
+                </div>
+                <div class="restaurant-lunch-wrap" id="restaurantLunchWrap" hidden>
+                  <div class="restaurant-lunch-head">Obed vonku · čo bolo na tanieri</div>
+                  <div class="lunch-flags-grid" id="lunchFlagsRow" role="group" aria-label="Zloženie obeda vonku">
+                    <button class="flag-chip lunch-flag-chip" type="button" data-lunch-flag="soup" aria-pressed="false">Polievka</button>
+                    <button class="flag-chip lunch-flag-chip" type="button" data-lunch-flag="fried" aria-pressed="false">Vyprážané</button>
+                    <button class="flag-chip lunch-flag-chip" type="button" data-lunch-flag="sauce_fat" aria-pressed="false">Omáčka / tuk</button>
+                    <button class="flag-chip lunch-flag-chip" type="button" data-lunch-flag="sweet_drink" aria-pressed="false">Sladený nápoj</button>
+                    <button class="flag-chip lunch-flag-chip" type="button" data-lunch-flag="alcohol_drink" aria-pressed="false">Alko nápoj</button>
+                    <button class="flag-chip lunch-flag-chip" type="button" data-lunch-flag="dessert_snack" aria-pressed="false">Dezert / snack</button>
+                  </div>
+                  <label class="lunch-menu-field">
+                    <span class="lunch-menu-label">Názov z menu (voliteľné)</span>
+                    <input
+                      class="manual-input lunch-menu-input"
+                      id="lunchMenuNoteInput"
+                      type="text"
+                      maxlength="120"
+                      placeholder="Napr. denné menu, kuracie s ryžou"
+                      autocomplete="off"
+                    >
+                  </label>
+                  <div class="lunch-estimate-box">
+                    <div class="lunch-estimate-text" id="lunchEstimateText">Odhad obeda: ~550–750 kcal (nízka istota)</div>
+                    <button class="btn-solid lunch-apply-btn" id="applyLunchEstimateBtn" type="button">Započítať odhad (700 kcal)</button>
+                  </div>
+                </div>
+              </section>
+
               <!-- Príznaky retencie (spoločná karta pre oba režimy) -->
               <section class="card day-card retention-card" id="retentionCard" aria-label="Príznaky retencie">
                 <div class="card-top-row">
@@ -452,6 +526,8 @@
                 </div>
                 <div class="segmented activity-segmented" id="activityRow" role="group" aria-label="Typ aktivity">
                   <button class="seg-btn" type="button" data-activity="Relax" aria-pressed="false">Relax</button>
+                  <button class="seg-btn" type="button" data-activity="Domáci pohyb" aria-pressed="false" hidden>Domáci pohyb</button>
+                  <button class="seg-btn" type="button" data-activity="Iný šport" aria-pressed="false" hidden>Iný šport</button>
                   <button class="seg-btn" type="button" data-activity="Silový trening" aria-pressed="false">Silový</button>
                   <button class="seg-btn" type="button" data-activity="Kardio" aria-pressed="false">Kardio</button>
                 </div>
@@ -465,8 +541,90 @@
               </div>
             </section>
 
-            <!-- OBRAZOVKA: TRÉNING -->
-            <section class="tab-panel panel-training" id="panelTraining" data-module="training" aria-label="Silový tréning" hidden>
+            <!-- OBRAZOVKA: POHYB / TRÉNING -->
+            <section class="tab-panel panel-training" id="panelTraining" data-module="training" aria-label="Pohyb a tréning" hidden>
+              <!-- Jednoduchý formulár pohybu (home_light / other_sport) -->
+              <div class="activity-form-wrap" id="activityFormWrap" hidden>
+                <section class="card training-header-card" aria-label="Záznam pohybu">
+                  <div class="card-top-row">
+                    <h2 class="section-title no-margin">Pohyb</h2>
+                    <span class="value-subtle" id="activityDateLabel"></span>
+                  </div>
+                  <p class="activity-form-sub">Krátky záznam bez sérií a počítania váh.</p>
+
+                  <div class="activity-form-group">
+                    <span class="field-label">Typ aktivity</span>
+                    <div class="segmented activity-type-segmented" id="activityTypeRow" role="group" aria-label="Typ pohybovej aktivity">
+                      <button class="seg-btn" type="button" data-act-type="Domáci pohyb" aria-pressed="false">Domáci pohyb</button>
+                      <button class="seg-btn" type="button" data-act-type="Kardio" aria-pressed="false">Kardio</button>
+                      <button class="seg-btn" type="button" data-act-type="Iný šport" aria-pressed="false">Iný šport</button>
+                    </div>
+                  </div>
+
+                  <div class="activity-form-group">
+                    <label class="field-label" for="activityDurationInput">Trvanie (min)</label>
+                    <div class="activity-duration-row">
+                      <input
+                        class="manual-input activity-duration-input"
+                        id="activityDurationInput"
+                        type="text"
+                        inputmode="numeric"
+                        maxlength="3"
+                        placeholder="Napr. 30"
+                        autocomplete="off"
+                      >
+                      <div class="activity-preset-btns" role="group" aria-label="Rýchly výber trvania">
+                        <button class="mini-step-btn activity-preset-btn" type="button" data-duration-preset="20">20m</button>
+                        <button class="mini-step-btn activity-preset-btn" type="button" data-duration-preset="30">30m</button>
+                        <button class="mini-step-btn activity-preset-btn" type="button" data-duration-preset="45">45m</button>
+                        <button class="mini-step-btn activity-preset-btn" type="button" data-duration-preset="60">60m</button>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div class="activity-form-group">
+                    <div class="card-top-row">
+                      <span class="field-label">Náročnosť (1–5)</span>
+                      <span class="value-subtle" id="activityEffortHint">nevyplnené</span>
+                    </div>
+                    <div class="rating-row" id="activityEffortRow" role="group" aria-label="Náročnosť pohybu od 1 do 5">
+                      <button class="rating-btn activity-effort-btn" type="button" data-effort="1" aria-pressed="false" aria-label="Náročnosť 1 z 5">1</button>
+                      <button class="rating-btn activity-effort-btn" type="button" data-effort="2" aria-pressed="false" aria-label="Náročnosť 2 z 5">2</button>
+                      <button class="rating-btn activity-effort-btn" type="button" data-effort="3" aria-pressed="false" aria-label="Náročnosť 3 z 5">3</button>
+                      <button class="rating-btn activity-effort-btn" type="button" data-effort="4" aria-pressed="false" aria-label="Náročnosť 4 z 5">4</button>
+                      <button class="rating-btn activity-effort-btn" type="button" data-effort="5" aria-pressed="false" aria-label="Náročnosť 5 z 5">5</button>
+                    </div>
+                  </div>
+
+                  <div class="activity-form-group">
+                    <label class="field-label" for="activityPainInput">Bolesť / obmedzenie (voliteľné)</label>
+                    <input
+                      class="manual-input activity-pain-input"
+                      id="activityPainInput"
+                      type="text"
+                      maxlength="200"
+                      placeholder="Napr. mierne koleno alebo všetko ok"
+                      autocomplete="off"
+                    >
+                  </div>
+
+                  <button class="btn-solid activity-save-btn" id="activitySaveBtn" type="button">Uložiť pohyb</button>
+                </section>
+
+                <div class="training-status-box" id="activityStatusBox" role="status" aria-live="polite" hidden>
+                  <span class="training-status-text" id="activityStatusText"></span>
+                </div>
+
+                <section class="card training-summary-card" id="activityCurrentCard" aria-label="Uložený pohyb dňa" hidden>
+                  <div class="card-top-row">
+                    <h2 class="section-title no-margin">Záznam vybraného dňa</h2>
+                  </div>
+                  <div class="activity-saved-summary" id="activitySavedSummary"></div>
+                </section>
+              </div>
+
+              <!-- Plný silový denník (len pre activityProfile === 'gym') -->
+              <div class="gym-training-wrap" id="gymTrainingWrap">
               <!-- Hlavička jednotky a výber/vlastný názov -->
               <section class="card training-header-card" aria-label="Tréningová jednotka">
                 <div class="card-top-row">
@@ -499,11 +657,11 @@
               <section class="card training-summary-card" id="trainingSummaryCard" aria-label="Súhrn pracovného objemu">
                 <div class="training-summary-grid">
                   <div class="training-summary-stat">
-                    <span class="training-summary-label">Pracovné série</span>
+                    <span class="training-summary-label">Prac. série</span>
                     <span class="training-summary-val" id="trainingWorkingSets">0</span>
                   </div>
                   <div class="training-summary-stat">
-                    <span class="training-summary-label">Pracovný objem</span>
+                    <span class="training-summary-label">Objem (kg)</span>
                     <span class="training-summary-val" id="trainingWorkingVolume">0 kg</span>
                   </div>
                   <div class="training-summary-stat">
@@ -537,6 +695,7 @@
                 </div>
                 <div class="training-history-list" id="trainingHistory"></div>
               </section>
+              </div>
             </section>
           </div>
         </main>
@@ -606,7 +765,7 @@
             <path d="M20.5 9v6"></path>
             <path d="M6.5 12h11"></path>
           </svg>
-          <span>Tréning</span>
+          <span id="navTrainingLabel">Tréning</span>
         </button>
       </div>
     </nav>
