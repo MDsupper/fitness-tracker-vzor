@@ -1,70 +1,82 @@
-# CLIENT_SETUP_CHECKLIST — Nasadenie pre nového klienta (`v9.0.0`)
+# CLIENT_SETUP_CHECKLIST — Nasadenie pre nového klienta (`v10.0.0`, Variant C)
 
-Reprodukovateľný postup krok-za-krokom na vytvorenie nezávislej kópie **Kroky & Deň** pre nového klienta **bez úpravy jadra kódu**.
+Reprodukovateľný postup krok-za-krokom na vytvorenie nezávislej kópie **Kroky & Deň** (schéma **`01_Klientsky_Tracker_Vzor_v1`**) pre nového klienta **bez úpravy jadra kódu**.
 
-> **Bezpečnostná zásada:** Nikdy nezdieľaj ani neukladaj skutočný `STEPS_API_TOKEN`, `/exec` URL ani Spreadsheet ID do git repozitára. Všetky nižšie uvedené hodnoty ako `<SPREADSHEET_ID>` sú len zástupné značky.
+> **Bezpečnostná zásada:** Nikdy nezdieľaj ani neukladaj skutočný `STEPS_API_TOKEN`, `/exec` URL, Spreadsheet ID ani osobné e-maily do git repozitára. Všetky hodnoty v špicatých zátvorkách (napr. `<SPREADSHEET_ID>`, `<DEPLOYMENT_ID>`) sú len zástupné značky.
 
 ---
 
-## 1. Kópia Google Sheet (`Data` + `Config`)
+## 1. Kópia Google Sheet a automatická príprava 5 hárkov
 
 - [ ] Vytvor novú kópiu Google Sheet pre klienta (napr. `Kroky & Deň — Klient Ukážka`).
 - [ ] Poznač si ID tabuľky z URL: `https://docs.google.com/spreadsheets/d/<SPREADSHEET_ID>/edit`.
-- [ ] Skontroluj hárok **`Data`** (ak je prázdny, `Code.gs` automaticky vytvorí riadok 1 pri prvom volaní). Kanonické stĺpce:
-  - Core: `date`, `steps`, `weight_kg`, `sleep_duration_min`, `sleep_quality`, `training_done`, `activity_type`, `workout_label`, `kcal`, `high_salt_carbs`, `alcohol`, `navel_cm`
-  - Optional: `protein_g`, `resting_hr_bpm`, `menstruation`
-- [ ] Vytvor hárok **`Config`** (`A = kľúč`, `B = hodnota`).
+- [ ] V ďalšom kroku vlož súbory Apps Script — funkcia **`setupTemplate()`** (dostupná aj z vlastného menu Google Sheets **`Kroky & Deň → Pripraviť šablónu hárkov`** cez `onOpen()`) idempotentne vytvorí všetkých **5 kanonických hárkov** bez prepisovania existujúcich dát:
+  - `Config` (19 kľúčov `A:B` + slovenský popis v stĺpci `C`, ktorý backend nikdy neprepisuje)
+  - `Data` (19 stĺpcov vrátane `carbs_g`, `fat_g`, `meal_codes`, `note`)
+  - `Sets` (17 stĺpcov, **stĺpec `load_kg`** pre záťaž — striktne oddelené od `Data.weight_kg`)
+  - `Program` (17 stĺpcov pre šablónu silových tréningov)
+  - `Body_Measures` (8 stĺpcov pre rozšírenú antropometriu)
 
-## 2. Vyplnenie hárku `Config`
+## 2. Vloženie Apps Script súborov a spustenie `setupTemplate()`
 
-Vyplň stĺpce `A` a `B` (pozri aj ukážku v `config/client-config.example.json`):
+- [ ] V kópii Google Sheet otvor **Rozšírenia → Apps Script**.
+- [ ] Vytvor/nahraď súbor `Code.gs` obsahom `apps-script/Code.gs`.
+- [ ] Pridaj/nahraď súbor `Report.gs` obsahom `apps-script/Report.gs`.
+- [ ] Over, že na začiatku `apps-script/Report.gs` ostáva bezpečnostný vypínač **`var ENABLE_EMAIL_REPORT = false;`** (kým je `false`, reporty sa nikdy automaticky neodosielajú e-mailom, ani keď je vyplnené `report_email`).
+- [ ] Ulož projekt (`Ctrl+S`).
+- [ ] Obnov kartu Google Sheet a v hornom menu spusti **`Kroky & Deň → Pripraviť šablónu hárkov`** *(alebo v Apps Script editore spusti funkciu `setupTemplate()`)* a schváľ oprávnenia.
+- [ ] Funkcia idempotentne vytvorí chýbajúce hárky a hlavičky, zachová existujúce riadky aj stĺpec `C` v `Config` a vygeneruje 48-znakový hex **`STEPS_API_TOKEN`** v `ScriptProperties` *(len ak chýba alebo má menej ako 32 znakov; token sa nikdy nevracia v odpovedi ani neloguje)*.
+
+## 3. Vyplnenie hárku `Config` (19 kľúčov)
+
+Vyplň stĺpce `A` (`key`) a `B` (`value`) — podrobný zoznam je v `docs/SHEET_SCHEMA.md` a príklad v `config/client-config.example.json`. Stĺpec `C` (`description`) ostáva nedotknutý.
 
 | Stĺpec A (`key`) | Príklad hodnoty (stĺpec B) | Poznámka |
 | :--- | :--- | :--- |
 | `client_label` | `Klient Ukážka` | Krátky štítok klienta v PWA a reporte |
 | `timezone` | `Europe/Bratislava` | Časové pásmo klienta (IANA) |
+| `coach_tone` | `vecny` | Preferovaný tón koučovského prehľadu |
+| `goal_type` | `rekompozicia` | Typ cieľa klienta |
+| `start_weight_kg` | *(prázdne alebo číslo)* | Východisková hmotnosť (kg) |
+| `target_weight_kg` | *(prázdne alebo číslo)* | Cieľová hmotnosť (kg) |
+| `height_cm` | *(prázdne alebo číslo)* | Výška (cm) |
+| `birth_year` | *(prázdne alebo rok)* | Rok narodenia |
+| `sex` | *(prázdne alebo text)* | Profil pre kontext reportu |
 | `goal_steps` | `10000` | Denný cieľ krokov |
 | `max_steps` | `100000` | Bezpečnostný strop krokov na deň |
 | `goal_kcal` | `2200` | Denný kalorický cieľ pre report a graf |
 | `goal_protein_g` | `150` | Cieľ bielkovín (ak je modul `protein_g` zapnutý) |
-| `enabled_modules` | `steps,weight,sleep,training,kcal,retention_flags,navel_cm` | Pridaj voliteľne `protein_g`, `resting_hr`, `menstruation` |
-| `report_folder_id` | `<REPORT_FOLDER_ID>` | Voliteľné ID priečinka na Google Drive pre týždenné reporty |
-| `report_email` | `<CLIENT_EMAIL>` | Voliteľný e-mail pre automatický týždenný report |
+| `enabled_modules` | `steps,weight,sleep,training,kcal,retention_flags,navel_cm` | Voliteľne pridaj `protein_g`, `resting_hr`, `menstruation` |
+| `planned_workouts_per_week` | `3` | Plánovaný počet silových tréningov týždenne (`0..14`) |
+| `training_split` | `Full Body` | Názov tréningového rozdelenia |
+| `workout_labels` | `Full Body A,Full Body B,Full Body C` | CSV zoznam jednotiek zobrazených v `Deň` aj `Tréning` |
+| `report_folder_id` | `<REPORT_FOLDER_ID>` | Voliteľné ID priečinka na Google Drive pre reporty |
+| `report_email` | `<CLIENT_EMAIL>` | Voliteľný e-mail (neaktívny, kým platí `ENABLE_EMAIL_REPORT = false`) |
 
-## 3. Vloženie Apps Script súborov
+- [ ] *(Voliteľné)* Doplň tréningový plán do hárku **`Program`** (bez zadania plánu umožní PWA pridať vlastný názov jednotky a cviky ručne).
 
-- [ ] V kópii Google Sheet otvor **Rozšírenia → Apps Script**.
-- [ ] Vytvor/nahraď súbor `Code.gs` obsahom `apps-script/Code.gs`.
-- [ ] Pridaj súbor `Report.gs` s obsahom `apps-script/Report.gs`.
-- [ ] Ulož projekt (`Ctrl+S`).
+## 4. Kontrola `STEPS_API_TOKEN` v `ScriptProperties`
 
-## 4. Vygenerovanie a uloženie `STEPS_API_TOKEN`
-
-- [ ] Vygeneruj unikátny náhodný token s dĺžkou aspoň **32 znakov** (napr. v PowerShell/Node):
-  ```powershell
-  node -e "console.log(require('crypto').randomBytes(24).toString('hex'))"
-  ```
-- [ ] V Apps Script otvor **Nastavenia projektu (ozubené koliesko) → Vlastnosti skriptu**.
-- [ ] Pridaj novú vlastnosť:
-  - Kľúč: `STEPS_API_TOKEN`
-  - Hodnota: *(vygenerovaný 48-znakový hex reťazec)*
-- [ ] Token **nikdy** nezapisuj do hárku `Config` ani do `Data`.
+- [ ] V Apps Script otvor **Nastavenia projektu → Vlastnosti skriptu** a over, že kľúč `STEPS_API_TOKEN` existuje a má dĺžku aspoň **32 znakov** *(pri prípadnom ručnom prepise môžeš vygenerovať nový token príkazom `node -e "console.log(require('crypto').randomBytes(24).toString('hex'))"`; backend používa `serverToken.trim()`).*
+- [ ] Token **nikdy** nezapisuj do `Config`, `Data`, repozitára ani HTML reportov.
 
 ## 5. Nasadenie Apps Script Web App (`/exec`)
 
 - [ ] Klikni na **Nasadiť → Nové nasadenie**.
 - [ ] Typ: **Webová aplikácia**.
 - [ ] Spustiť ako: **Ja (vlastník tabuľky)**.
-- [ ] Kto má prístup: **Ktokoľvek** *(prístup chráni `STEPS_API_TOKEN` v `POST` tele)*.
-- [ ] Schváľ oprávnenia a skopíruj výslednú URL v tvare:
+- [ ] Kto má prístup: **Ktokoľvek** *(každé volanie chráni `STEPS_API_TOKEN` v `POST` tele; limit tela je `64 KB`)*.
+- [ ] Schváľ oprávnenia a skopíruj výslednú URL:
   `https://script.google.com/macros/s/<DEPLOYMENT_ID>/exec`
-- [ ] *(Voliteľné)* V sekcii **Spúšťače (Triggers)** pridaj časový spúšťač pre funkciu `generateWeeklyReport` (napr. každú nedeľu ráno), ak máš vyplnené `report_folder_id` alebo `report_email`.
+- [ ] *(Voliteľné)* Ak chceš automaticky ukladať 14-dňové reporty na Google Drive, pridaj v **Spúšťače (Triggers)** týždenný spúšťač pre `generateWeeklyReport` s vyplneným `report_folder_id`. E-maily ostanú vypnuté, kým je `ENABLE_EMAIL_REPORT = false`.
 
-## 6. Nasadenie statickej PWA
+## 6. Nasadenie statickej PWA na GitHub Pages
 
-- [ ] Nahraj statické súbory z koreňa šablóny (`index.html`, `styles.css`, `app.js`, `sw.js`, `manifest.json`, `icon-192.png`, `icon-512.png`) na HTTPS hosting (napr. GitHub Pages, Cloudflare Pages alebo Netlify).
-- [ ] Over, že v `sw.js` je `CACHE_NAME = 'kroky-shell-v9'`.
-- [ ] Hosting môže byť jeden zdieľaný pre všetkých klientov — každý klient sa pripája na vlastnú `/exec` URL a token lokálne v mobile.
+- [ ] Uisti sa, že v koreni repozitára existuje prázdny súbor **`.nojekyll`** (zabráni Jekyll spracovaniu na GitHub Pages).
+- [ ] Nahraj statické súbory (`index.html`, `styles.css`, `app.js`, `training.js`, `sw.js`, `manifest.json`, `icon-192.png`, `icon-512.png`, `.nojekyll`). Všetky cesty v šablóne používajú relatívny prefix `./`, takže fungujú aj v podadresári `https://<uzivatel>.github.io/<nazov-repozitara>/`.
+- [ ] Over, že v `sw.js` je `CACHE_NAME = 'kroky-shell-v10'` a `'./training.js'` je v `CORE_ASSETS`.
+
+> **Dôležité upozornenie (zdieľaný `localStorage` pod GitHub Pages):** Ak je na jednom prehliadačovom profile pod rovnakým originom (`https://<uzivatel>.github.io`) otvorených viac inštancií PWA v rôznych podadresároch, **zdieľajú rovnaký `localStorage`** (všetkých 5 kľúčov: `steps_pwa_config_v1`, `steps_pwa_snapshot_v2`, `steps_pwa_queue_v2`, `steps_pwa_day_mode_v1`, `steps_pwa_training_v1`). Každý klient musí používať vlastné zariadenie, samostatný prehliadačový profil alebo vlastnú doménu/subdoménu.
 
 ## 7. Pripojenie mobilu klienta
 
@@ -72,20 +84,22 @@ Vyplň stĺpce `A` a `B` (pozri aj ukážku v `config/client-config.example.json
 - [ ] Na obrazovke **Pripojenie tabuľky (`setupView`)** zadaj:
   - Apps Script Web App URL končiacu na `/exec`
   - Tajný `STEPS_API_TOKEN` pre tohto klienta
-- [ ] Klikni **Uložiť a pripojiť**.
-- [ ] Nainštaluj aplikáciu na plochu (**Pridať na plochu** / **Inštalovať aplikáciu**).
+- [ ] Klikni **Uložiť a pripojiť** a nainštaluj aplikáciu na plochu (**Pridať na plochu** / **Inštalovať aplikáciu**).
 
-## 8. Dymový test (2 minúty)
+## 8. Dymový test (3 minúty)
 
-- [ ] Horný stavový indikátor prejde na zelené pripojenie bez chyby `UNAUTHORIZED`.
-- [ ] Na obrazovke `Kroky` pridaj `+100`, obnov stránku a skontroluj, že hodnota sa zapísala do hárku `Data` (a potom ju vráť `−100`).
-- [ ] Na obrazovke `Deň` v režime `Jednoduché` skontroluj, že sa zobrazujú iba moduly z `enabled_modules` a všetko sa zmestí bez horizontálneho posuvu.
-- [ ] Otestuj rýchle prepnutie príznaku `Soľ/sacharidy` alebo zápis `kcal` a over, že zápis sedí v správnych stĺpcoch podľa hlavičky.
-- [ ] Klikni na **Report** v hlavičke, vyber **14 dní** → **Načítať** a over zobrazenie súhrnu a stiahnutie `.html` súboru.
-- [ ] Over, že stiahnutý HTML report neobsahuje token, `/exec` URL ani Spreadsheet ID.
+- [ ] Stavový indikátor prejde na zelené pripojenie bez chyby `UNAUTHORIZED`.
+- [ ] **`Kroky` (`panelSteps`):** pridaj `+100`, obnov stránku, over zápis v hárku `Data` a vráť `−100`.
+- [ ] **`Deň` (`panelDay`):** v režime `Jednoduché` over zobrazenie iba povolených modulov z `enabled_modules` bez horizontálneho posuvu na `360×800`.
+- [ ] **`Tréning` (`panelTraining`):** otvor 3. záložku, over lazy-load `Program`, pridaj sériu typu `warmup` a sériu typu `working` — skontroluj, že **pracovný objem** počíta výhradne `working` série (**Working Sets Only**). Spusť a zruš `#restTimerBar`. Po uložení over riadky v `Sets` (stĺpec `load_kg` a textový `target_reps`) a automatickú synchronizáciu v `Data` (`training_done = TRUE`).
+- [ ] **`Report` (`reportModalBackdrop`):** vyber **14 dní** → **Načítať**, over kartu **Silový tréning**, slovenskú verdikt vetu a stiahni súbor cez **`Stiahnuť HTML`** (aplikácia neotvára nové `blob:` okno).
+- [ ] Over, že stiahnutý HTML report neobsahuje token, `/exec` URL, Spreadsheet ID ani osobné e-maily.
 
-## 9. Týždenný HTML report pre Gemini Notebook Fitness Coach
+## 9. Čisté zdroje pre Gemini Notebook (Fitness Coach)
 
-- [ ] Raz týždenne (alebo automaticky cez `generateWeeklyReport`) vygeneruj a stiahni 14- alebo 30-dňový offline `.html` report.
-- [ ] Nahraj stiahnutý súbor `.html` (alebo jeho tlačový PDF export cez `Tlačiť → Uložiť ako PDF`) ako nový zdroj do klientovho **Gemini Notebook** (Fitness Coach).
-- [ ] Report obsahuje čistú týždennú tabuľku, 7-dňový kĺzavý priemer hmotnosti, odhad `TDEE`, grafy krokov/kalórií a vysvetlenia retenčných skokov `> +0,4 kg` so značkami `S/C/Z/A/M`.
+- [ ] Raz týždenne vygeneruj a stiahni 14- alebo 30-dňový offline `.html` report (príp. jeho PDF export cez `Tlačiť → Uložiť ako PDF` v prehliadači).
+- [ ] Over, že exportované reporty ostávajú mimo git repozitára (`.gitignore` blokuje `*-report*.html`, `exports/` a `.impeccable/`).
+- [ ] Nahraj do klientovho **Gemini Notebook** len aktuálny čistý report bez tajomstiev:
+  - Telesná hmotnosť z `Data.weight_kg` a externá záťaž/objem zo `Sets.load_kg` sú v reporte striktne oddelené.
+  - Pracovný objem a počet pracovných sérií vychádzajú z metodiky **Working Sets Only** (`warmup`, `backoff`, `drop` sa nezapočítavajú).
+  - Graf váhy zobrazuje všetky retenčné značky `S/C/Z/A/M` v samostatnom pruhu pod osou X a dátovo podloženú verdikt vetu.

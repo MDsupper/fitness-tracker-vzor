@@ -4,3 +4,7 @@ node_modules/
 .env
 *.local.json
 scratch/
+
+.impeccable/
+*-report*.html
+exports/
