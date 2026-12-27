@@ -1,0 +1,297 @@
+<!DOCTYPE html>
+<html lang="sk">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Tréning — Kroky — MATUS</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config" src="../../tailwind.config.js"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&display=block" rel="stylesheet">
+  <style>
+    .material-symbols-outlined { display: inline-block; width: 1em; height: 1em; line-height: 1 !important; box-sizing: content-box; overflow: hidden; white-space: nowrap; direction: ltr; vertical-align: middle; }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body class="bg-bg-canvas text-text-primary font-body min-h-screen">
+  <div class="max-w-md mx-auto min-h-screen bg-bg-canvas flex flex-col">
+
+    <!-- Shared Top Header -->
+    <header class="sticky top-0 z-20 bg-surface-card border-b border-border-hairline px-outer py-sm flex items-center justify-between gap-sm">
+      <div class="flex flex-col">
+        <h1 data-design-text-token="screen-title" class="font-title text-screen-title text-text-primary">Tréning</h1>
+        <span data-design-text-token="meta" class="font-meta text-meta text-text-muted">MATUS · Nedeľa, 27. 12.</span>
+      </div>
+      <div class="flex items-center gap-sm">
+        <!-- COMPONENT: badge-success -->
+        <span
+          data-component-id="badge-success"
+          data-component-type="badge"
+          data-component-variant="success"
+          role="status"
+          class="inline-flex items-center gap-xs rounded-badge bg-status-ok-bg text-status-ok px-sm py-xs"
+        >
+          <span class="w-2 h-2 rounded-badge bg-status-ok" aria-hidden="true"></span>
+          <span data-design-text-token="badge" class="font-badge text-badge tabular-nums">Synced 27. 12.</span>
+        </span>
+        <!-- COMPONENT: button-icon -->
+        <button
+          data-component-id="button-icon"
+          data-component-type="button"
+          data-component-variant="icon"
+          type="button"
+          aria-label="Obnoviť dáta"
+          class="min-h-tap-min min-w-tap-min rounded-control bg-surface-subtle text-text-primary inline-flex items-center justify-center transition-colors duration-state-change ease-state-change hover:bg-surface-active"
+        >
+          <span class="material-symbols-outlined text-[20px]" aria-hidden="true">sync</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- Main Content -->
+    <main class="flex-1 p-outer pb-28 flex flex-col gap-card-gap">
+
+      <!-- Active Workout Header -->
+      <section aria-label="Aktívny tréning" class="bg-surface-card rounded-card p-card-pad flex items-center justify-between gap-sm">
+        <a
+          href="../kroky/Kroky.html"
+          data-component-id="button-with-icon"
+          data-component-type="button"
+          data-component-variant="with-icon"
+          class="min-h-tap-min px-card-gap py-sm rounded-control bg-surface-subtle text-text-primary font-body text-body-strong inline-flex items-center gap-xs hover:bg-surface-active transition-colors duration-state-change"
+        >
+          <span class="material-symbols-outlined text-[18px]" aria-hidden="true">arrow_back</span>
+          <span data-design-text-token="body-strong">Kroky</span>
+        </a>
+
+        <div class="text-center">
+          <h2 data-design-text-token="card-title" class="font-title text-card-title text-text-primary">Full Body C</h2>
+          <p data-design-text-token="meta" class="font-meta text-meta text-text-muted tabular-nums">2/8 cvikov</p>
+        </div>
+
+        <button
+          type="button"
+          data-component-id="button-secondary"
+          data-component-type="button"
+          data-component-variant="secondary"
+          class="min-h-tap-min px-card-gap py-sm rounded-control bg-surface-subtle text-text-primary font-body text-body-strong hover:bg-surface-active transition-colors duration-state-change"
+        >
+          <span data-design-text-token="meta" class="font-meta text-meta text-text-primary">Import plánu</span>
+        </button>
+      </section>
+
+      <!-- Exercise Card 1: With History -->
+      <article data-component-id="card-action" data-component-type="card" data-component-variant="action" class="bg-surface-card rounded-card p-card-pad flex flex-col gap-card-gap">
+        <header class="flex items-start justify-between gap-sm">
+          <div>
+            <h3 data-design-text-token="card-title" class="font-title text-card-title text-text-primary">1. Matrix Seated Leg Curl</h3>
+            <p data-design-text-token="meta" class="font-meta text-meta text-text-secondary tabular-nums">Nohy (hamstringy) · Cieľ: 3×10–12 · RPE 7,5</p>
+          </div>
+        </header>
+
+        <!-- Compact Memory Line -->
+        <div class="bg-surface-subtle rounded-control px-card-gap py-sm flex items-center justify-between gap-sm">
+          <p data-design-text-token="meta" class="font-meta text-meta text-text-secondary tabular-nums">
+            Posledné: 55 kg × 12 · PR: 55 kg × 12
+          </p>
+        </div>
+
+        <!-- Secondary Action: Použiť poslednú váhu (Enabled) -->
+        <div>
+          <button
+            id="apply-last-btn"
+            type="button"
+            data-component-id="button-secondary"
+            data-component-type="button"
+            data-component-variant="secondary"
+            class="min-h-tap-min w-full px-card-gap py-sm rounded-control bg-surface-subtle text-accent-primary font-body text-body-strong hover:bg-surface-active transition-colors duration-state-change"
+          >
+            <span data-design-text-token="body-strong">Použiť poslednú váhu</span>
+          </button>
+        </div>
+
+        <!-- Working Set Rows -->
+        <div class="flex flex-col gap-sm">
+          <!-- Set 1 -->
+          <div class="grid grid-cols-12 gap-xs items-center">
+            <span data-design-text-token="meta" class="col-span-2 font-meta text-meta text-text-muted tabular-nums">Séria 1</span>
+            <label class="col-span-3 flex flex-col">
+              <span class="sr-only">Váha kg</span>
+              <input type="text" inputmode="decimal" value="55" class="ex1-kg min-h-tap-min w-full rounded-control bg-surface-subtle border border-transparent px-sm text-center font-body text-body-strong text-text-primary tabular-nums focus:border-accent-primary focus:bg-surface-card focus:ring-0">
+            </label>
+            <label class="col-span-3 flex flex-col">
+              <span class="sr-only">Opakovania</span>
+              <input type="text" inputmode="numeric" value="12" class="ex1-reps min-h-tap-min w-full rounded-control bg-surface-subtle border border-transparent px-sm text-center font-body text-body-strong text-text-primary tabular-nums focus:border-accent-primary focus:bg-surface-card focus:ring-0">
+            </label>
+            <label class="col-span-4 flex flex-col">
+              <span class="sr-only">Voliteľné RPE</span>
+              <select aria-label="RPE séria 1" class="min-h-tap-min w-full rounded-control bg-surface-subtle border border-transparent px-sm font-meta text-meta text-text-secondary tabular-nums focus:border-accent-primary focus:bg-surface-card focus:ring-0">
+                <option value="">RPE —</option>
+                <option value="6">RPE 6</option>
+                <option value="7">RPE 7</option>
+                <option value="7.5" selected>RPE 7,5</option>
+                <option value="8">RPE 8</option>
+                <option value="9">RPE 9</option>
+                <option value="10">RPE 10</option>
+              </select>
+            </label>
+          </div>
+
+          <!-- Set 2 -->
+          <div class="grid grid-cols-12 gap-xs items-center">
+            <span data-design-text-token="meta" class="col-span-2 font-meta text-meta text-text-muted tabular-nums">Séria 2</span>
+            <label class="col-span-3 flex flex-col">
+              <span class="sr-only">Váha kg</span>
+              <input type="text" inputmode="decimal" value="55" class="ex1-kg min-h-tap-min w-full rounded-control bg-surface-subtle border border-transparent px-sm text-center font-body text-body-strong text-text-primary tabular-nums focus:border-accent-primary focus:bg-surface-card focus:ring-0">
+            </label>
+            <label class="col-span-3 flex flex-col">
+              <span class="sr-only">Opakovania</span>
+              <input type="text" inputmode="numeric" value="12" class="ex1-reps min-h-tap-min w-full rounded-control bg-surface-subtle border border-transparent px-sm text-center font-body text-body-strong text-text-primary tabular-nums focus:border-accent-primary focus:bg-surface-card focus:ring-0">
+            </label>
+            <label class="col-span-4 flex flex-col">
+              <span class="sr-only">Voliteľné RPE</span>
+              <select aria-label="RPE séria 2" class="min-h-tap-min w-full rounded-control bg-surface-subtle border border-transparent px-sm font-meta text-meta text-text-secondary tabular-nums focus:border-accent-primary focus:bg-surface-card focus:ring-0">
+                <option value="">RPE —</option>
+                <option value="6">RPE 6</option>
+                <option value="7">RPE 7</option>
+                <option value="7.5" selected>RPE 7,5</option>
+                <option value="8">RPE 8</option>
+                <option value="9">RPE 9</option>
+                <option value="10">RPE 10</option>
+              </select>
+            </label>
+          </div>
+
+          <!-- Set 3 -->
+          <div class="grid grid-cols-12 gap-xs items-center">
+            <span data-design-text-token="meta" class="col-span-2 font-meta text-meta text-text-muted tabular-nums">Séria 3</span>
+            <label class="col-span-3 flex flex-col">
+              <span class="sr-only">Váha kg</span>
+              <input type="text" inputmode="decimal" value="55" class="ex1-kg min-h-tap-min w-full rounded-control bg-surface-subtle border border-transparent px-sm text-center font-body text-body-strong text-text-primary tabular-nums focus:border-accent-primary focus:bg-surface-card focus:ring-0">
+            </label>
+            <label class="col-span-3 flex flex-col">
+              <span class="sr-only">Opakovania</span>
+              <input type="text" inputmode="numeric" value="12" class="ex1-reps min-h-tap-min w-full rounded-control bg-surface-subtle border border-transparent px-sm text-center font-body text-body-strong text-text-primary tabular-nums focus:border-accent-primary focus:bg-surface-card focus:ring-0">
+            </label>
+            <label class="col-span-4 flex flex-col">
+              <span class="sr-only">Voliteľné RPE</span>
+              <select aria-label="RPE séria 3" class="min-h-tap-min w-full rounded-control bg-surface-subtle border border-transparent px-sm font-meta text-meta text-text-secondary tabular-nums focus:border-accent-primary focus:bg-surface-card focus:ring-0">
+                <option value="">RPE —</option>
+                <option value="6">RPE 6</option>
+                <option value="7">RPE 7</option>
+                <option value="7.5" selected>RPE 7,5</option>
+                <option value="8">RPE 8</option>
+                <option value="9">RPE 9</option>
+                <option value="10">RPE 10</option>
+              </select>
+            </label>
+          </div>
+        </div>
+      </article>
+
+      <!-- Exercise Card 2: Empty / Disabled History State -->
+      <article data-component-id="card-action" data-component-type="card" data-component-variant="action" class="bg-surface-card rounded-card p-card-pad flex flex-col gap-card-gap">
+        <header class="flex items-start justify-between gap-sm">
+          <div>
+            <h3 data-design-text-token="card-title" class="font-title text-card-title text-text-primary">2. Incline Dumbbell Press</h3>
+            <p data-design-text-token="meta" class="font-meta text-meta text-text-secondary tabular-nums">Hrudník · Cieľ: 3×8–10 · RPE 8</p>
+          </div>
+        </header>
+
+        <!-- Neutral Empty Memory Line -->
+        <div class="bg-surface-subtle rounded-control px-card-gap py-sm">
+          <p data-design-text-token="meta" class="font-meta text-meta text-text-secondary">Bez histórie</p>
+        </div>
+
+        <!-- Secondary Action: Disabled when no history -->
+        <div>
+          <button
+            type="button"
+            disabled
+            aria-disabled="true"
+            data-component-id="button-secondary"
+            data-component-type="button"
+            data-component-variant="secondary"
+            class="min-h-tap-min w-full px-card-gap py-sm rounded-control bg-surface-subtle text-text-muted border border-border-hairline font-body text-body-strong opacity-60 cursor-not-allowed"
+          >
+            <span data-design-text-token="body-strong">Použiť poslednú váhu</span>
+          </button>
+        </div>
+
+        <!-- Working Set Row -->
+        <div class="grid grid-cols-12 gap-xs items-center">
+          <span data-design-text-token="meta" class="col-span-2 font-meta text-meta text-text-muted tabular-nums">Séria 1</span>
+          <label class="col-span-3 flex flex-col">
+            <span class="sr-only">Váha kg</span>
+            <input type="text" inputmode="decimal" placeholder="kg" class="min-h-tap-min w-full rounded-control bg-surface-subtle border border-transparent px-sm text-center font-body text-body-strong text-text-primary tabular-nums placeholder:text-text-muted focus:border-accent-primary focus:bg-surface-card focus:ring-0">
+          </label>
+          <label class="col-span-3 flex flex-col">
+            <span class="sr-only">Opakovania</span>
+            <input type="text" inputmode="numeric" placeholder="reps" class="min-h-tap-min w-full rounded-control bg-surface-subtle border border-transparent px-sm text-center font-body text-body-strong text-text-primary tabular-nums placeholder:text-text-muted focus:border-accent-primary focus:bg-surface-card focus:ring-0">
+          </label>
+          <label class="col-span-4 flex flex-col">
+            <span class="sr-only">Voliteľné RPE</span>
+            <select aria-label="RPE séria 1" class="min-h-tap-min w-full rounded-control bg-surface-subtle border border-transparent px-sm font-meta text-meta text-text-secondary tabular-nums focus:border-accent-primary focus:bg-surface-card focus:ring-0">
+              <option value="">RPE —</option>
+              <option value="6">RPE 6</option>
+              <option value="7">RPE 7</option>
+              <option value="8" selected>RPE 8</option>
+              <option value="9">RPE 9</option>
+              <option value="10">RPE 10</option>
+            </select>
+          </label>
+        </div>
+      </article>
+
+      <!-- ONE Primary CTA with >= 24px breathing room -->
+      <div class="mt-footer-gap">
+        <button
+          data-component-id="button-primary"
+          data-component-type="button"
+          data-component-variant="primary"
+          type="button"
+          class="w-full min-h-tap-min px-outer py-sm rounded-control bg-accent-primary text-on-accent-primary font-body text-body-strong inline-flex items-center justify-center gap-sm transition-colors duration-state-change ease-state-change hover:opacity-95"
+        >
+          <span data-design-text-token="body-strong">Uložiť tréning</span>
+        </button>
+      </div>
+
+    </main>
+
+    <!-- Shared Bottom Navigation -->
+    <nav aria-label="Hlavná navigácia" class="fixed bottom-0 left-0 right-0 z-30">
+      <div class="max-w-md mx-auto bg-surface-card border-t border-border-hairline px-sm py-xs grid grid-cols-4 gap-xs">
+        <a href="../kroky/Kroky.html" class="min-h-tap-min rounded-control text-text-secondary hover:bg-surface-subtle flex flex-col items-center justify-center gap-xs py-xs transition-colors duration-state-change">
+          <span class="material-symbols-outlined text-[20px]" aria-hidden="true">trending_up</span>
+          <span data-design-text-token="meta" class="font-meta text-meta text-text-secondary">Kroky</span>
+        </a>
+        <a href="../den/Den.html" class="min-h-tap-min rounded-control text-text-secondary hover:bg-surface-subtle flex flex-col items-center justify-center gap-xs py-xs transition-colors duration-state-change">
+          <span class="material-symbols-outlined text-[20px]" aria-hidden="true">calendar_today</span>
+          <span data-design-text-token="meta" class="font-meta text-meta text-text-secondary">Deň</span>
+        </a>
+        <a href="../trening/Trening.html" aria-current="page" class="min-h-tap-min rounded-control bg-surface-active text-accent-primary flex flex-col items-center justify-center gap-xs py-xs">
+          <span class="material-symbols-outlined text-[20px]" aria-hidden="true">fitness_center</span>
+          <span data-design-text-token="meta" class="font-meta text-meta text-accent-primary">Tréning</span>
+        </a>
+        <a href="../nastavenia/Nastavenia.html" class="min-h-tap-min rounded-control text-text-secondary hover:bg-surface-subtle flex flex-col items-center justify-center gap-xs py-xs transition-colors duration-state-change">
+          <span class="material-symbols-outlined text-[20px]" aria-hidden="true">settings</span>
+          <span data-design-text-token="meta" class="font-meta text-meta text-text-secondary">Nastavenia</span>
+        </a>
+      </div>
+    </nav>
+
+  </div>
+
+  <script>
+    (function () {
+      const applyBtn = document.getElementById('apply-last-btn');
+      if (applyBtn) {
+        applyBtn.addEventListener('click', function () {
+          document.querySelectorAll('.ex1-kg').forEach(function (el) { el.value = '55'; });
+          document.querySelectorAll('.ex1-reps').forEach(function (el) { el.value = '12'; });
+        });
+      }
+    })();
+  </script>
+</body>
+</html>

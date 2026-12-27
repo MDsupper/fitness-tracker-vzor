@@ -2350,7 +2350,10 @@ body.setup-open .app-scroll {
 
 .meal-slot-input.manual-input,
 .macro-input.manual-input,
-.day-note-input.manual-input {
+.day-note-input.manual-input,
+.exercise-name-input.manual-input,
+.exercise-setting-input.manual-input,
+.exercise-note-input.manual-input {
   border-color: transparent;
   background: var(--surface-subtle);
   border-radius: var(--radius-sm);
@@ -2359,7 +2362,10 @@ body.setup-open .app-scroll {
 
 .meal-slot-input.manual-input:focus,
 .macro-input.manual-input:focus,
-.day-note-input.manual-input:focus {
+.day-note-input.manual-input:focus,
+.exercise-name-input.manual-input:focus,
+.exercise-setting-input.manual-input:focus,
+.exercise-note-input.manual-input:focus {
   border-color: var(--accent);
   background: var(--surface);
 }
@@ -2819,15 +2825,15 @@ body.setup-open .app-scroll {
 }
 
 .training-step-pill.active {
-  background: var(--ink);
-  border-color: var(--ink);
-  color: #FFFFFF;
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--on-accent);
 }
 
 .training-step-pill.is-done.active {
   background: var(--accent);
   border-color: var(--accent);
-  color: #FFFFFF;
+  color: var(--on-accent);
 }
 
 .training-step-bar {
@@ -2857,9 +2863,9 @@ body.setup-open .app-scroll {
 }
 
 .training-step-timer-btn.is-active {
-  background: var(--ink);
-  border-color: var(--ink);
-  color: #FFFFFF;
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--on-accent);
 }
 
 .training-step-timer-btn.is-warning {
@@ -2869,9 +2875,9 @@ body.setup-open .app-scroll {
 }
 
 .training-step-timer-btn.is-done {
-  background: var(--accent-soft);
-  border-color: var(--accent);
-  color: var(--accent);
+  background: var(--status-ok-bg);
+  border-color: var(--status-ok-border);
+  color: var(--status-ok);
 }
 
 .training-split-meta {
@@ -2904,13 +2910,13 @@ body.setup-open .app-scroll {
   overflow: hidden;
   text-overflow: ellipsis;
   max-width: 100%;
-  transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+  transition: background 120ms ease-out, border-color 120ms ease-out, color 120ms ease-out;
 }
 
 .training-chip-btn.active {
-  background: var(--ink);
-  border-color: var(--ink);
-  color: #FFFFFF;
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--on-accent);
 }
 
 .training-chip-btn.is-custom {
@@ -2920,8 +2926,9 @@ body.setup-open .app-scroll {
 
 .training-chip-btn.is-custom.active {
   border-style: solid;
-  background: var(--ink);
-  color: #FFFFFF;
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--on-accent);
 }
 
 .training-chip-btn:active {
@@ -3053,7 +3060,7 @@ body.setup-open .app-scroll {
   min-width: 0;
   background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: 16px;
+  border-radius: var(--radius-lg);
   padding: 11px 11px 10px;
   display: flex;
   flex-direction: column;
@@ -3143,9 +3150,9 @@ body.setup-open .app-scroll {
   min-width: 0;
   font-size: 11.5px;
   line-height: 1.3;
-  color: var(--accent);
-  background: var(--accent-soft);
-  border-radius: 8px;
+  color: var(--ink-secondary);
+  background: var(--surface-subtle);
+  border-radius: var(--radius-sm);
   padding: 5px 8px;
   font-weight: 500;
   font-variant-numeric: tabular-nums;
@@ -3159,25 +3166,28 @@ body.setup-open .app-scroll {
 .exercise-use-last-btn {
   flex: 0 0 auto;
   min-height: 30px;
-  border: 1px solid var(--border);
-  background: var(--surface);
-  color: var(--ink);
-  border-radius: 8px;
+  border: 1px solid transparent;
+  background: var(--surface-subtle);
+  color: var(--accent);
+  border-radius: var(--radius-sm);
   padding: 4px 9px;
   font-size: 11.5px;
   font-weight: 600;
   cursor: pointer;
   touch-action: manipulation;
   white-space: nowrap;
+  transition: background 120ms ease-out, border-color 120ms ease-out, color 120ms ease-out;
 }
 
 .exercise-use-last-btn:active:not(:disabled) {
   transform: scale(0.96);
-  background: var(--surface-subtle);
+  background: var(--surface-active);
 }
 
 .exercise-use-last-btn:disabled {
-  opacity: 0.45;
+  color: var(--ink-muted);
+  border-color: var(--border);
+  opacity: 0.55;
   cursor: not-allowed;
 }
 
@@ -3488,10 +3498,10 @@ body.setup-open .app-scroll {
   width: 100%;
   min-width: 0;
   min-height: 38px;
-  border: 1px solid var(--border);
-  background: var(--surface);
+  border: 1px solid transparent;
+  background: var(--surface-subtle);
   color: var(--ink);
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
   padding: 4px 2px;
   font-size: 11.5px;
   font-weight: 600;
@@ -3499,10 +3509,12 @@ body.setup-open .app-scroll {
   text-align: center;
   outline: none;
   cursor: pointer;
+  transition: background 120ms ease-out, border-color 120ms ease-out;
 }
 
 .set-rpe-select:focus {
-  border-color: var(--ink);
+  border-color: var(--accent);
+  background: var(--surface);
 }
 
 .set-stepper {
@@ -3580,20 +3592,21 @@ body.setup-open .app-scroll {
   width: 100%;
   min-width: 0;
   min-height: 38px;
-  border: 1px solid var(--border);
-  background: var(--surface);
+  border: 1px solid transparent;
+  background: var(--surface-subtle);
   color: var(--ink);
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
   padding: 4px 2px;
   font-size: 14px;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
   text-align: center;
   outline: none;
+  transition: background 120ms ease-out, border-color 120ms ease-out;
 }
 
 .set-input:focus {
-  border-color: var(--ink);
+  border-color: var(--accent);
   background: var(--surface);
 }
 
