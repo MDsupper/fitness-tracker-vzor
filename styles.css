@@ -836,8 +836,8 @@ body.setup-open .app-scroll {
 }
 
 .setup-card {
-  margin-top: 24px;
-  padding: 22px 20px;
+  margin-top: var(--space-card-gap);
+  padding: var(--space-card-pad);
 }
 
 .setup-head h1 {
@@ -881,9 +881,11 @@ body.setup-open .app-scroll {
 }
 
 .setup-backup-section {
-  margin-top: 20px;
-  padding-top: 18px;
-  border-top: 1px solid var(--border);
+  margin-top: 16px;
+  padding: var(--space-card-pad);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -978,12 +980,59 @@ body.setup-open .app-scroll {
   border: 1px solid var(--border);
   background: var(--surface);
   color: var(--ink);
+  transition: background 120ms ease-out, border-color 120ms ease-out, color 120ms ease-out;
+}
+
+.btn-ghost:active {
+  background: var(--surface-subtle);
+}
+
+.setup-action-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  min-height: 44px;
+  padding: 11px 14px;
+  text-align: left;
+  border-color: transparent;
+  background: var(--surface-subtle);
+  border-radius: var(--radius-sm);
+}
+
+.setup-action-row:hover,
+.setup-action-row:active {
+  background: var(--surface-active);
+  color: var(--accent);
+}
+
+.setup-row-chevron {
+  flex-shrink: 0;
+  color: var(--ink-muted);
+}
+
+.setup-action-row:hover .setup-row-chevron,
+.setup-action-row:active .setup-row-chevron {
+  color: var(--accent);
+}
+
+.setup-cancel-btn {
+  min-height: 44px;
+  border-radius: var(--radius-sm);
 }
 
 .btn-danger-ghost {
   border: 1px solid var(--danger-border);
   background: var(--danger-bg);
   color: var(--danger);
+  min-height: 44px;
+  border-radius: var(--radius-sm);
+  transition: background 120ms ease-out, border-color 120ms ease-out;
+}
+
+.btn-danger-ghost:active {
+  opacity: 0.88;
 }
 
 /* Karta krokov */
@@ -2459,7 +2508,10 @@ body.setup-open .app-scroll {
 .day-note-input.manual-input,
 .exercise-name-input.manual-input,
 .exercise-setting-input.manual-input,
-.exercise-note-input.manual-input {
+.exercise-note-input.manual-input,
+.setup-form .manual-input,
+.setup-backup-textarea.manual-input,
+.onb-input.manual-input {
   border-color: transparent;
   background: var(--surface-subtle);
   border-radius: var(--radius-sm);
@@ -2471,7 +2523,10 @@ body.setup-open .app-scroll {
 .day-note-input.manual-input:focus,
 .exercise-name-input.manual-input:focus,
 .exercise-setting-input.manual-input:focus,
-.exercise-note-input.manual-input:focus {
+.exercise-note-input.manual-input:focus,
+.setup-form .manual-input:focus,
+.setup-backup-textarea.manual-input:focus,
+.onb-input.manual-input:focus {
   border-color: var(--accent);
   background: var(--surface);
 }
@@ -4452,17 +4507,17 @@ body.editor-open .toast.show {
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 4px;
   background: var(--surface-subtle);
-  border-radius: 11px;
+  border-radius: var(--radius-sm);
   padding: 3px;
 }
 
 .onb-step-tab {
-  min-height: 36px;
+  min-height: 44px;
   min-width: 0;
   border: none;
   background: transparent;
   color: var(--ink-muted);
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
   padding: 0 6px;
   font-size: 12.5px;
   font-weight: 600;
@@ -4471,11 +4526,12 @@ body.editor-open .toast.show {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+  transition: background 120ms ease-out, color 120ms ease-out;
 }
 
 .onb-step-tab.active {
   background: var(--surface);
-  color: var(--ink);
+  color: var(--accent);
   box-shadow: 0 1px 2px rgba(17, 24, 39, 0.08);
 }
 
@@ -4538,9 +4594,10 @@ body.editor-open .toast.show {
 }
 
 .onb-input {
-  min-height: 42px;
+  min-height: 44px;
   padding: 8px 10px;
   font-size: 15px;
+  font-variant-numeric: tabular-nums;
   width: 100%;
   min-width: 0;
   box-sizing: border-box;
@@ -4593,7 +4650,7 @@ body.editor-open .toast.show {
   flex-direction: column;
   justify-content: center;
   gap: 2px;
-  transition: background 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+  transition: background 120ms ease-out, border-color 120ms ease-out, color 120ms ease-out;
 }
 
 .onb-choice-btn:active {
@@ -4601,9 +4658,9 @@ body.editor-open .toast.show {
 }
 
 .onb-choice-btn.active {
-  background: var(--ink);
-  border-color: var(--ink);
-  color: #FFFFFF;
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--on-accent);
 }
 
 .onb-choice-title {
@@ -4657,7 +4714,7 @@ body.editor-open .toast.show {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  min-height: 28px;
+  min-height: 44px;
 }
 
 .onb-advanced-summary::-webkit-details-marker {
