@@ -57,6 +57,7 @@
               <p class="setup-error" id="setupError" hidden></p>
 
               <button class="btn-solid" id="setupSaveBtn" type="submit">Uložiť a pripojiť</button>
+              <button class="btn-ghost" id="setupOnboardingBtn" type="button" aria-haspopup="dialog" aria-controls="onboardingModalBackdrop">Upraviť dotazník / profil</button>
               <button class="btn-ghost" id="setupModulesBtn" type="button" aria-haspopup="dialog" aria-controls="modulesModalBackdrop">Čo sledovať</button>
               <button class="btn-ghost" id="setupCancelBtn" type="button" hidden>Späť</button>
               <button class="btn-danger-ghost" id="setupClearBtn" type="button" hidden>Vymazať uložený token z mobilu</button>
@@ -1213,6 +1214,298 @@
       <div class="modules-footer">
         <button class="btn-ghost modules-reset-btn" id="modulesResetBtn" type="button" aria-label="Obnoviť podľa tabuľky">Podľa tabuľky</button>
       </div>
+    </div>
+  </div>
+
+  <!-- Jednotný 3-krokový dotazník (úvodný onboarding aj úprava profilu z Nastavení) -->
+  <div class="modal-backdrop" id="onboardingModalBackdrop" hidden>
+    <div class="modal-sheet onboarding-modal-sheet" role="dialog" aria-modal="true" aria-labelledby="onboardingModalTitle">
+      <div class="report-head">
+        <div class="onb-head-text">
+          <div class="modal-title no-margin" id="onboardingModalTitle">Úvodný dotazník</div>
+          <p class="onb-subtitle" id="onboardingModalSubtitle">3 krátke kroky · všetky polia sú voliteľné</p>
+        </div>
+        <button class="icon-btn report-close-btn" id="onboardingCloseBtn" type="button" aria-label="Zavrieť dotazník">Zavrieť</button>
+      </div>
+
+      <div class="onb-stepper" role="tablist" aria-label="Kroky dotazníka">
+        <button class="onb-step-tab active" id="onboardingStepTab1" type="button" role="tab" aria-selected="true" aria-controls="onboardingStep1" data-onb-step="1">1. Cieľ</button>
+        <button class="onb-step-tab" id="onboardingStepTab2" type="button" role="tab" aria-selected="false" aria-controls="onboardingStep2" data-onb-step="2">2. Moduly</button>
+        <button class="onb-step-tab" id="onboardingStepTab3" type="button" role="tab" aria-selected="false" aria-controls="onboardingStep3" data-onb-step="3">3. Režim</button>
+      </div>
+
+      <form class="onb-form" id="onboardingForm" novalidate autocomplete="off">
+        <div class="onb-body">
+          <!-- KROK 1: Cieľ a základné údaje -->
+          <section class="onb-panel" id="onboardingStep1" role="tabpanel" aria-labelledby="onboardingStepTab1" data-onb-panel="1">
+            <label class="onb-field">
+              <span class="onb-label">Meno alebo oslovenie (voliteľné)</span>
+              <input class="manual-input onb-input" id="onbClientLabel" type="text" maxlength="60" placeholder="Napr. Alex" autocomplete="off">
+            </label>
+
+            <div class="onb-section">
+              <span class="onb-label">Hlavný cieľ</span>
+              <div class="onb-choice-grid" id="onbGoalTypeGroup" role="group" aria-label="Hlavný cieľ">
+                <button class="onb-choice-btn" type="button" data-onb-goal-type="redukcia" aria-pressed="false">Redukcia</button>
+                <button class="onb-choice-btn" type="button" data-onb-goal-type="rekompozicia" aria-pressed="false">Rekompozícia</button>
+                <button class="onb-choice-btn" type="button" data-onb-goal-type="udrzanie" aria-pressed="false">Udržanie</button>
+                <button class="onb-choice-btn" type="button" data-onb-goal-type="objem" aria-pressed="false">Objem</button>
+              </div>
+            </div>
+
+            <div class="onb-section">
+              <span class="onb-label">Denné ciele (voliteľné)</span>
+              <div class="onb-grid-2">
+                <label class="onb-field">
+                  <span class="onb-field-sub">Kroky / deň</span>
+                  <input class="manual-input onb-input" id="onbGoalSteps" type="text" inputmode="numeric" maxlength="6" placeholder="10000" autocomplete="off">
+                  <span class="onb-field-error" id="onbValGoalSteps" hidden></span>
+                </label>
+                <label class="onb-field">
+                  <span class="onb-field-sub">Kalórie (kcal)</span>
+                  <input class="manual-input onb-input" id="onbGoalKcal" type="text" inputmode="numeric" maxlength="5" placeholder="2200" autocomplete="off">
+                  <span class="onb-field-error" id="onbValGoalKcal" hidden></span>
+                </label>
+                <label class="onb-field">
+                  <span class="onb-field-sub">Bielkoviny (g)</span>
+                  <input class="manual-input onb-input" id="onbGoalProtein" type="text" inputmode="numeric" maxlength="3" placeholder="150" autocomplete="off">
+                  <span class="onb-field-error" id="onbValGoalProtein" hidden></span>
+                </label>
+                <label class="onb-field">
+                  <span class="onb-field-sub">Údržba (kcal)</span>
+                  <input class="manual-input onb-input" id="onbMaintenanceKcal" type="text" inputmode="numeric" maxlength="5" placeholder="voliteľné" autocomplete="off">
+                  <span class="onb-field-error" id="onbValMaintenanceKcal" hidden></span>
+                </label>
+              </div>
+            </div>
+
+            <div class="onb-section">
+              <span class="onb-label">Základné údaje (voliteľné)</span>
+              <div class="onb-grid-3">
+                <label class="onb-field">
+                  <span class="onb-field-sub">Váha (kg)</span>
+                  <input class="manual-input onb-input" id="onbStartWeight" type="text" inputmode="decimal" maxlength="5" placeholder="82,0" autocomplete="off">
+                  <span class="onb-field-error" id="onbValStartWeight" hidden></span>
+                </label>
+                <label class="onb-field">
+                  <span class="onb-field-sub">Cieľ (kg)</span>
+                  <input class="manual-input onb-input" id="onbTargetWeight" type="text" inputmode="decimal" maxlength="5" placeholder="76,0" autocomplete="off">
+                  <span class="onb-field-error" id="onbValTargetWeight" hidden></span>
+                </label>
+                <label class="onb-field">
+                  <span class="onb-field-sub">Výška (cm)</span>
+                  <input class="manual-input onb-input" id="onbHeightCm" type="text" inputmode="numeric" maxlength="3" placeholder="178" autocomplete="off">
+                  <span class="onb-field-error" id="onbValHeightCm" hidden></span>
+                </label>
+              </div>
+            </div>
+          </section>
+
+          <!-- KROK 2: Sledované moduly + poradie + režim jedla -->
+          <section class="onb-panel" id="onboardingStep2" role="tabpanel" aria-labelledby="onboardingStepTab2" data-onb-panel="2" hidden>
+            <div class="onb-section">
+              <span class="onb-label">Sledované moduly a poradie v Deň</span>
+              <div class="modules-presets" role="group" aria-label="Rýchle predvoľby modulov">
+                <button class="modules-preset-btn" id="onbPresetMinBtn" type="button">
+                  <span class="modules-preset-title">Minimum</span>
+                  <span class="modules-preset-sub">Kroky + váha</span>
+                </button>
+                <button class="modules-preset-btn" id="onbPresetStandardBtn" type="button">
+                  <span class="modules-preset-title">Štandard</span>
+                  <span class="modules-preset-sub">Základné</span>
+                </button>
+                <button class="modules-preset-btn" id="onbPresetAllBtn" type="button">
+                  <span class="modules-preset-title">Všetko</span>
+                  <span class="modules-preset-sub">10/10</span>
+                </button>
+              </div>
+
+              <div class="modules-list onb-modules-list" id="onbModulesList" role="group" aria-label="Výber a poradie modulov">
+                <div class="modules-item" data-onb-track-module="steps">
+                  <label class="modules-item-main">
+                    <input class="modules-checkbox" type="checkbox" id="onbModToggle_steps" data-onb-module-toggle="steps">
+                    <span class="modules-item-text"><span class="modules-item-title">Kroky</span></span>
+                  </label>
+                  <div class="modules-order-controls">
+                    <button class="modules-order-btn" type="button" data-onb-module-move="steps" data-onb-move-dir="-1" aria-label="Posunúť Kroky vyššie">↑</button>
+                    <button class="modules-order-btn" type="button" data-onb-module-move="steps" data-onb-move-dir="1" aria-label="Posunúť Kroky nižšie">↓</button>
+                  </div>
+                </div>
+                <div class="modules-item" data-onb-track-module="weight">
+                  <label class="modules-item-main">
+                    <input class="modules-checkbox" type="checkbox" id="onbModToggle_weight" data-onb-module-toggle="weight">
+                    <span class="modules-item-text"><span class="modules-item-title">Hmotnosť</span></span>
+                  </label>
+                  <div class="modules-order-controls">
+                    <button class="modules-order-btn" type="button" data-onb-module-move="weight" data-onb-move-dir="-1" aria-label="Posunúť Hmotnosť vyššie">↑</button>
+                    <button class="modules-order-btn" type="button" data-onb-module-move="weight" data-onb-move-dir="1" aria-label="Posunúť Hmotnosť nižšie">↓</button>
+                  </div>
+                </div>
+                <div class="modules-item" data-onb-track-module="kcal">
+                  <label class="modules-item-main">
+                    <input class="modules-checkbox" type="checkbox" id="onbModToggle_kcal" data-onb-module-toggle="kcal">
+                    <span class="modules-item-text"><span class="modules-item-title">Kalórie</span></span>
+                  </label>
+                  <div class="modules-order-controls">
+                    <button class="modules-order-btn" type="button" data-onb-module-move="kcal" data-onb-move-dir="-1" aria-label="Posunúť Kalórie vyššie">↑</button>
+                    <button class="modules-order-btn" type="button" data-onb-module-move="kcal" data-onb-move-dir="1" aria-label="Posunúť Kalórie nižšie">↓</button>
+                  </div>
+                </div>
+                <div class="modules-item" data-onb-track-module="sleep">
+                  <label class="modules-item-main">
+                    <input class="modules-checkbox" type="checkbox" id="onbModToggle_sleep" data-onb-module-toggle="sleep">
+                    <span class="modules-item-text"><span class="modules-item-title">Spánok</span></span>
+                  </label>
+                  <div class="modules-order-controls">
+                    <button class="modules-order-btn" type="button" data-onb-module-move="sleep" data-onb-move-dir="-1" aria-label="Posunúť Spánok vyššie">↑</button>
+                    <button class="modules-order-btn" type="button" data-onb-module-move="sleep" data-onb-move-dir="1" aria-label="Posunúť Spánok nižšie">↓</button>
+                  </div>
+                </div>
+                <div class="modules-item" data-onb-track-module="protein_g">
+                  <label class="modules-item-main">
+                    <input class="modules-checkbox" type="checkbox" id="onbModToggle_protein_g" data-onb-module-toggle="protein_g">
+                    <span class="modules-item-text"><span class="modules-item-title">Bielkoviny</span></span>
+                  </label>
+                  <div class="modules-order-controls">
+                    <button class="modules-order-btn" type="button" data-onb-module-move="protein_g" data-onb-move-dir="-1" aria-label="Posunúť Bielkoviny vyššie">↑</button>
+                    <button class="modules-order-btn" type="button" data-onb-module-move="protein_g" data-onb-move-dir="1" aria-label="Posunúť Bielkoviny nižšie">↓</button>
+                  </div>
+                </div>
+                <div class="modules-item" data-onb-track-module="resting_hr">
+                  <label class="modules-item-main">
+                    <input class="modules-checkbox" type="checkbox" id="onbModToggle_resting_hr" data-onb-module-toggle="resting_hr">
+                    <span class="modules-item-text"><span class="modules-item-title">Pokojový tep</span></span>
+                  </label>
+                  <div class="modules-order-controls">
+                    <button class="modules-order-btn" type="button" data-onb-module-move="resting_hr" data-onb-move-dir="-1" aria-label="Posunúť Pokojový tep vyššie">↑</button>
+                    <button class="modules-order-btn" type="button" data-onb-module-move="resting_hr" data-onb-move-dir="1" aria-label="Posunúť Pokojový tep nižšie">↓</button>
+                  </div>
+                </div>
+                <div class="modules-item" data-onb-track-module="navel_cm">
+                  <label class="modules-item-main">
+                    <input class="modules-checkbox" type="checkbox" id="onbModToggle_navel_cm" data-onb-module-toggle="navel_cm">
+                    <span class="modules-item-text"><span class="modules-item-title">Obvod pupka</span></span>
+                  </label>
+                  <div class="modules-order-controls">
+                    <button class="modules-order-btn" type="button" data-onb-module-move="navel_cm" data-onb-move-dir="-1" aria-label="Posunúť Obvod pupka vyššie">↑</button>
+                    <button class="modules-order-btn" type="button" data-onb-module-move="navel_cm" data-onb-move-dir="1" aria-label="Posunúť Obvod pupka nižšie">↓</button>
+                  </div>
+                </div>
+                <div class="modules-item" data-onb-track-module="retention_flags">
+                  <label class="modules-item-main">
+                    <input class="modules-checkbox" type="checkbox" id="onbModToggle_retention_flags" data-onb-module-toggle="retention_flags">
+                    <span class="modules-item-text"><span class="modules-item-title">Príznaky retencie</span></span>
+                  </label>
+                  <div class="modules-order-controls">
+                    <button class="modules-order-btn" type="button" data-onb-module-move="retention_flags" data-onb-move-dir="-1" aria-label="Posunúť Príznaky retencie vyššie">↑</button>
+                    <button class="modules-order-btn" type="button" data-onb-module-move="retention_flags" data-onb-move-dir="1" aria-label="Posunúť Príznaky retencie nižšie">↓</button>
+                  </div>
+                </div>
+                <div class="modules-item" data-onb-track-module="training">
+                  <label class="modules-item-main">
+                    <input class="modules-checkbox" type="checkbox" id="onbModToggle_training" data-onb-module-toggle="training">
+                    <span class="modules-item-text"><span class="modules-item-title">Aktivita a tréning</span></span>
+                  </label>
+                  <div class="modules-order-controls">
+                    <button class="modules-order-btn" type="button" data-onb-module-move="training" data-onb-move-dir="-1" aria-label="Posunúť Aktivitu vyššie">↑</button>
+                    <button class="modules-order-btn" type="button" data-onb-module-move="training" data-onb-move-dir="1" aria-label="Posunúť Aktivitu nižšie">↓</button>
+                  </div>
+                </div>
+                <div class="modules-item" data-onb-track-module="menstruation">
+                  <label class="modules-item-main">
+                    <input class="modules-checkbox" type="checkbox" id="onbModToggle_menstruation" data-onb-module-toggle="menstruation">
+                    <span class="modules-item-text"><span class="modules-item-title">Cyklus</span></span>
+                  </label>
+                  <div class="modules-order-controls">
+                    <button class="modules-order-btn" type="button" data-onb-module-move="menstruation" data-onb-move-dir="-1" aria-label="Posunúť Cyklus vyššie">↑</button>
+                    <button class="modules-order-btn" type="button" data-onb-module-move="menstruation" data-onb-move-dir="1" aria-label="Posunúť Cyklus nižšie">↓</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="onb-section">
+              <span class="onb-label">Režim jedla</span>
+              <div class="segmented modules-structure-seg" id="onbMealModeGroup" role="group" aria-label="Režim jedla">
+                <button class="seg-btn" type="button" data-onb-meal-mode="hybrid_anchors" aria-pressed="false">Kotvy</button>
+                <button class="seg-btn" type="button" data-onb-meal-mode="batch_exact" aria-pressed="false">Presne</button>
+                <button class="seg-btn" type="button" data-onb-meal-mode="family_flexible" aria-pressed="false">Voľné</button>
+              </div>
+            </div>
+
+            <div class="onb-section">
+              <span class="onb-label">Stravovací režim</span>
+              <div class="segmented modules-structure-seg" id="onbDietModeGroup" role="group" aria-label="Stravovací režim">
+                <button class="seg-btn" type="button" data-onb-diet-mode="flat" aria-pressed="false">Rovnaký</button>
+                <button class="seg-btn" type="button" data-onb-diet-mode="5_2_maintenance" aria-pressed="false">5+2</button>
+                <button class="seg-btn" type="button" data-onb-diet-mode="carb_cycling" aria-pressed="false">Cyklovanie</button>
+              </div>
+            </div>
+          </section>
+
+          <!-- KROK 3: Tréningový režim a tón kouča -->
+          <section class="onb-panel" id="onboardingStep3" role="tabpanel" aria-labelledby="onboardingStepTab3" data-onb-panel="3" hidden>
+            <div class="onb-section">
+              <span class="onb-label">Tréningový / pohybový režim</span>
+              <div class="onb-choice-grid" id="onbActivityProfileGroup" role="group" aria-label="Tréningový režim">
+                <button class="onb-choice-btn" type="button" data-onb-activity-profile="steps_only" aria-pressed="false">
+                  <span class="onb-choice-title">Len kroky</span>
+                  <span class="onb-choice-sub">Bez záložky tréningu</span>
+                </button>
+                <button class="onb-choice-btn" type="button" data-onb-activity-profile="home_light" aria-pressed="false">
+                  <span class="onb-choice-title">Domáci pohyb</span>
+                  <span class="onb-choice-sub">Krátky záznam pohybu</span>
+                </button>
+                <button class="onb-choice-btn" type="button" data-onb-activity-profile="other_sport" aria-pressed="false">
+                  <span class="onb-choice-title">Iný šport</span>
+                  <span class="onb-choice-sub">Beh, bicykel, plávanie</span>
+                </button>
+                <button class="onb-choice-btn" type="button" data-onb-activity-profile="gym" aria-pressed="false">
+                  <span class="onb-choice-title">Posilňovňa</span>
+                  <span class="onb-choice-sub">Plný silový denník</span>
+                </button>
+              </div>
+            </div>
+
+            <label class="onb-field">
+              <span class="onb-label">Plánované tréningy za týždeň (voliteľné)</span>
+              <input class="manual-input onb-input" id="onbPlannedWorkouts" type="text" inputmode="numeric" maxlength="2" placeholder="3" autocomplete="off">
+              <span class="onb-field-error" id="onbValPlannedWorkouts" hidden></span>
+            </label>
+
+            <div class="onb-section">
+              <span class="onb-label">Tón kouča</span>
+              <div class="onb-choice-grid" id="onbCoachToneGroup" role="group" aria-label="Tón kouča">
+                <button class="onb-choice-btn" type="button" data-onb-coach-tone="kombinovany" aria-pressed="false">
+                  <span class="onb-choice-title">Kombinovaný</span>
+                  <span class="onb-choice-sub">Vecný aj podporný</span>
+                </button>
+                <button class="onb-choice-btn" type="button" data-onb-coach-tone="podporny" aria-pressed="false">
+                  <span class="onb-choice-title">Podporný</span>
+                  <span class="onb-choice-sub">Jemný a povzbudivý</span>
+                </button>
+                <button class="onb-choice-btn" type="button" data-onb-coach-tone="analyticky" aria-pressed="false">
+                  <span class="onb-choice-title">Analytický</span>
+                  <span class="onb-choice-sub">Dáta a trendy</span>
+                </button>
+                <button class="onb-choice-btn" type="button" data-onb-coach-tone="ultra_prisny" aria-pressed="false">
+                  <span class="onb-choice-title">Prísny</span>
+                  <span class="onb-choice-sub">Priamočiary bez obalu</span>
+                </button>
+              </div>
+            </div>
+          </section>
+        </div>
+
+        <div class="onb-validation-summary" id="onboardingValidationSummary" role="alert" hidden></div>
+        <div class="onb-sync-status" id="onboardingSyncStatus" role="status" aria-live="polite" hidden></div>
+
+        <div class="onb-footer-actions">
+          <button class="btn-ghost onb-nav-btn" id="onboardingBackBtn" type="button" hidden>Späť</button>
+          <button class="btn-ghost onb-nav-btn" id="onboardingNextBtn" type="button">Ďalej</button>
+          <button class="btn-solid onb-save-btn" id="onboardingSaveBtn" type="submit">Uložiť profil</button>
+        </div>
+      </form>
     </div>
   </div>
 

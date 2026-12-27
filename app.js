@@ -45,6 +45,41 @@ const DEFAULT_WORKOUT_LABELS = ['Full Body A', 'Full Body B', 'Full Body C'];
 const ALLOWED_ACTIVITY_PROFILES = ['steps_only', 'home_light', 'other_sport', 'gym'];
 const ALLOWED_DIET_MODES = ['flat', 'carb_cycling', '5_2_maintenance'];
 const ALLOWED_MEAL_STRUCTURES = ['batch_exact', 'hybrid_anchors', 'family_flexible'];
+const ALLOWED_GOAL_TYPES = ['redukcia', 'rekompozicia', 'objem', 'udrzanie'];
+const ALLOWED_COACH_TONES = ['kombinovany', 'podporny', 'analyticky', 'ultra_prisny'];
+const ALLOWED_CLIENT_CONFIG_KEYS = [
+  'client_label',
+  'goal_type',
+  'start_weight_kg',
+  'target_weight_kg',
+  'height_cm',
+  'goal_steps',
+  'goal_kcal',
+  'maintenance_kcal',
+  'goal_protein_g',
+  'protein_min_g',
+  'protein_max_g',
+  'enabled_modules',
+  'moduleOrder',
+  'meal_mode',
+  'diet_mode',
+  'activity_profile',
+  'planned_workouts_per_week',
+  'coach_tone'
+];
+const FORBIDDEN_CONFIG_KEYS = [
+  'token',
+  'STEPS_API_TOKEN',
+  'api_token',
+  'schema_version',
+  'api_version',
+  'version',
+  'cycle_start',
+  'report_folder_id',
+  'report_email',
+  'timezone',
+  'max_steps'
+];
 const ALLOWED_RESTAURANT_LUNCH_MODES = ['none', 'occasional', 'regular'];
 const ALLOWED_DAY_KINDS = ['deficit', 'maintenance', 'off_regime'];
 const ALLOWED_ANCHOR_MODES = ['anchor', 'estimate', 'none'];
@@ -95,6 +130,19 @@ const state = {
   clientLabel: '',
   coachTone: 'kombinovany',
   goalType: 'rekompozicia',
+  startWeightKg: null,
+  targetWeightKg: null,
+  heightCm: null,
+  configPopulated: true,
+  onboardingCompleted: false,
+  onboardingDismissed: false,
+  onboardingOpen: false,
+  onboardingStep: 1,
+  onboardingMode: 'settings',
+  onboardingSaving: false,
+  onboardingDraft: null,
+  onboardingOpenedFromSetup: false,
+  pendingAutoOnboarding: false,
   activityProfile: 'steps_only',
   dietMode: 'flat',
   serverMealStructure: 'hybrid_anchors',
@@ -166,6 +214,7 @@ const el = {
   tokenInput: document.getElementById('tokenInput'),
   setupError: document.getElementById('setupError'),
   setupSaveBtn: document.getElementById('setupSaveBtn'),
+  setupOnboardingBtn: document.getElementById('setupOnboardingBtn'),
   setupModulesBtn: document.getElementById('setupModulesBtn'),
   setupCancelBtn: document.getElementById('setupCancelBtn'),
   setupClearBtn: document.getElementById('setupClearBtn'),
@@ -358,6 +407,55 @@ const el = {
   modulesResetBtn: document.getElementById('modulesResetBtn'),
   moduleToggleInputs: Array.from(document.querySelectorAll('[data-module-toggle]')),
   moduleMoveBtns: Array.from(document.querySelectorAll('[data-module-move]')),
+
+  onboardingModalBackdrop: document.getElementById('onboardingModalBackdrop'),
+  onboardingModalTitle: document.getElementById('onboardingModalTitle'),
+  onboardingModalSubtitle: document.getElementById('onboardingModalSubtitle'),
+  onboardingCloseBtn: document.getElementById('onboardingCloseBtn'),
+  onboardingStepTabs: [
+    document.getElementById('onboardingStepTab1'),
+    document.getElementById('onboardingStepTab2'),
+    document.getElementById('onboardingStepTab3')
+  ],
+  onboardingStepPanels: [
+    document.getElementById('onboardingStep1'),
+    document.getElementById('onboardingStep2'),
+    document.getElementById('onboardingStep3')
+  ],
+  onboardingForm: document.getElementById('onboardingForm'),
+  onbClientLabel: document.getElementById('onbClientLabel'),
+  onbGoalTypeBtns: Array.from(document.querySelectorAll('[data-onb-goal-type]')),
+  onbGoalSteps: document.getElementById('onbGoalSteps'),
+  onbValGoalSteps: document.getElementById('onbValGoalSteps'),
+  onbGoalKcal: document.getElementById('onbGoalKcal'),
+  onbValGoalKcal: document.getElementById('onbValGoalKcal'),
+  onbGoalProtein: document.getElementById('onbGoalProtein'),
+  onbValGoalProtein: document.getElementById('onbValGoalProtein'),
+  onbMaintenanceKcal: document.getElementById('onbMaintenanceKcal'),
+  onbValMaintenanceKcal: document.getElementById('onbValMaintenanceKcal'),
+  onbStartWeight: document.getElementById('onbStartWeight'),
+  onbValStartWeight: document.getElementById('onbValStartWeight'),
+  onbTargetWeight: document.getElementById('onbTargetWeight'),
+  onbValTargetWeight: document.getElementById('onbValTargetWeight'),
+  onbHeightCm: document.getElementById('onbHeightCm'),
+  onbValHeightCm: document.getElementById('onbValHeightCm'),
+  onbPresetMinBtn: document.getElementById('onbPresetMinBtn'),
+  onbPresetStandardBtn: document.getElementById('onbPresetStandardBtn'),
+  onbPresetAllBtn: document.getElementById('onbPresetAllBtn'),
+  onbModulesList: document.getElementById('onbModulesList'),
+  onbModuleToggleInputs: Array.from(document.querySelectorAll('[data-onb-module-toggle]')),
+  onbModuleMoveBtns: Array.from(document.querySelectorAll('[data-onb-module-move]')),
+  onbMealModeBtns: Array.from(document.querySelectorAll('[data-onb-meal-mode]')),
+  onbDietModeBtns: Array.from(document.querySelectorAll('[data-onb-diet-mode]')),
+  onbActivityProfileBtns: Array.from(document.querySelectorAll('[data-onb-activity-profile]')),
+  onbPlannedWorkouts: document.getElementById('onbPlannedWorkouts'),
+  onbValPlannedWorkouts: document.getElementById('onbValPlannedWorkouts'),
+  onbCoachToneBtns: Array.from(document.querySelectorAll('[data-onb-coach-tone]')),
+  onboardingValidationSummary: document.getElementById('onboardingValidationSummary'),
+  onboardingSyncStatus: document.getElementById('onboardingSyncStatus'),
+  onboardingBackBtn: document.getElementById('onboardingBackBtn'),
+  onboardingNextBtn: document.getElementById('onboardingNextBtn'),
+  onboardingSaveBtn: document.getElementById('onboardingSaveBtn'),
 
   modalBackdrop: document.getElementById('modalBackdrop'),
   modalTitle: document.getElementById('modalTitle'),
@@ -630,6 +728,182 @@ function normalizeAdherenceMinDays14(raw) {
   const num = toFiniteOrNull(raw);
   if (num === null) return 11;
   return Math.max(1, Math.min(14, Math.round(num)));
+}
+
+function validateOnboardingField(fieldName, rawValue, maxStepsCap) {
+  const stepCap = (typeof maxStepsCap === 'number' && isFinite(maxStepsCap) && maxStepsCap >= 100)
+    ? Math.round(maxStepsCap)
+    : 100000;
+  if (rawValue === null || rawValue === undefined) {
+    return { valid: true, value: null, message: '' };
+  }
+  const str = String(rawValue).trim();
+  if (!str) {
+    return { valid: true, value: null, message: '' };
+  }
+
+  if (fieldName === 'client_label') {
+    return { valid: true, value: str.slice(0, 60), message: '' };
+  }
+
+  if (fieldName === 'goal_steps') {
+    if (!/^\d+$/.test(str)) {
+      return { valid: false, value: null, message: 'Zadaj celé číslo 100–' + formatNum(stepCap) + '.' };
+    }
+    const n = parseInt(str, 10);
+    if (n < 100 || n > stepCap) {
+      return { valid: false, value: null, message: 'Rozsah krokov: 100–' + formatNum(stepCap) + '.' };
+    }
+    return { valid: true, value: n, message: '' };
+  }
+
+  if (fieldName === 'goal_kcal' || fieldName === 'maintenance_kcal') {
+    if (!/^\d+$/.test(str)) {
+      return { valid: false, value: null, message: 'Zadaj celé číslo 500–12 000 kcal.' };
+    }
+    const n = parseInt(str, 10);
+    if (n < 500 || n > 12000) {
+      return { valid: false, value: null, message: 'Rozsah: 500–12 000 kcal.' };
+    }
+    return { valid: true, value: n, message: '' };
+  }
+
+  if (fieldName === 'goal_protein_g') {
+    if (!/^\d+$/.test(str)) {
+      return { valid: false, value: null, message: 'Zadaj celé číslo 20–500 g.' };
+    }
+    const n = parseInt(str, 10);
+    if (n < 20 || n > 500) {
+      return { valid: false, value: null, message: 'Rozsah: 20–500 g.' };
+    }
+    return { valid: true, value: n, message: '' };
+  }
+
+  if (fieldName === 'start_weight_kg' || fieldName === 'target_weight_kg') {
+    const cleaned = str.replace(',', '.');
+    if (!/^\d+(?:\.\d{1,2})?$/.test(cleaned)) {
+      return { valid: false, value: null, message: 'Zadaj váhu 30–250 kg.' };
+    }
+    const n = Math.round(parseFloat(cleaned) * 10) / 10;
+    if (!isFinite(n) || n < 30 || n > 250) {
+      return { valid: false, value: null, message: 'Rozsah: 30–250 kg.' };
+    }
+    return { valid: true, value: n, message: '' };
+  }
+
+  if (fieldName === 'height_cm') {
+    if (!/^\d+$/.test(str)) {
+      return { valid: false, value: null, message: 'Zadaj výšku 100–250 cm.' };
+    }
+    const n = parseInt(str, 10);
+    if (n < 100 || n > 250) {
+      return { valid: false, value: null, message: 'Rozsah: 100–250 cm.' };
+    }
+    return { valid: true, value: n, message: '' };
+  }
+
+  if (fieldName === 'planned_workouts_per_week') {
+    if (!/^\d+$/.test(str)) {
+      return { valid: false, value: null, message: 'Zadaj celé číslo 0–14.' };
+    }
+    const n = parseInt(str, 10);
+    if (n < 0 || n > 14) {
+      return { valid: false, value: null, message: 'Rozsah: 0–14 tréningov.' };
+    }
+    return { valid: true, value: n, message: '' };
+  }
+
+  return { valid: true, value: str, message: '' };
+}
+
+function buildSafeSetConfigPatch(rawInput, maxStepsCap) {
+  const src = rawInput && typeof rawInput === 'object' ? rawInput : {};
+  const patch = {};
+  const stepCap = (typeof maxStepsCap === 'number' && isFinite(maxStepsCap) && maxStepsCap >= 100)
+    ? Math.round(maxStepsCap)
+    : 100000;
+
+  for (let i = 0; i < ALLOWED_CLIENT_CONFIG_KEYS.length; i++) {
+    const key = ALLOWED_CLIENT_CONFIG_KEYS[i];
+    if (FORBIDDEN_CONFIG_KEYS.indexOf(key) !== -1) continue;
+    if (!Object.prototype.hasOwnProperty.call(src, key)) continue;
+    const rawVal = src[key];
+
+    if (key === 'client_label') {
+      patch.client_label = typeof rawVal === 'string' ? rawVal.trim().slice(0, 60) : '';
+    } else if (key === 'goal_type') {
+      const gt = normalizeEnumOrNull(rawVal, ALLOWED_GOAL_TYPES);
+      if (gt) patch.goal_type = gt;
+    } else if (key === 'coach_tone') {
+      const ct = normalizeEnumOrNull(rawVal, ALLOWED_COACH_TONES);
+      if (ct) patch.coach_tone = ct;
+    } else if (key === 'meal_mode') {
+      const mm = normalizeEnumOrNull(rawVal, ALLOWED_MEAL_STRUCTURES);
+      if (mm) patch.meal_mode = mm;
+    } else if (key === 'diet_mode') {
+      const dm = normalizeEnumOrNull(rawVal, ALLOWED_DIET_MODES);
+      if (dm) patch.diet_mode = dm;
+    } else if (key === 'activity_profile') {
+      const ap = normalizeEnumOrNull(rawVal, ALLOWED_ACTIVITY_PROFILES);
+      if (ap) patch.activity_profile = ap;
+    } else if (key === 'enabled_modules') {
+      const mods = sanitizeEnabledModulesStrict(Array.isArray(rawVal) ? rawVal : (typeof rawVal === 'string' ? rawVal.split(',') : []));
+      if (mods.length > 0) patch.enabled_modules = mods;
+    } else if (key === 'moduleOrder') {
+      patch.moduleOrder = normalizeModuleOrder(rawVal);
+    } else if (
+      key === 'goal_steps' ||
+      key === 'goal_kcal' ||
+      key === 'maintenance_kcal' ||
+      key === 'goal_protein_g' ||
+      key === 'start_weight_kg' ||
+      key === 'target_weight_kg' ||
+      key === 'height_cm' ||
+      key === 'planned_workouts_per_week'
+    ) {
+      const res = validateOnboardingField(key, rawVal, stepCap);
+      if (res.valid) {
+        if (res.value !== null) {
+          patch[key] = res.value;
+        } else if (
+          key === 'maintenance_kcal' ||
+          key === 'start_weight_kg' ||
+          key === 'target_weight_kg' ||
+          key === 'height_cm'
+        ) {
+          patch[key] = null;
+        }
+      }
+    } else if (key === 'protein_min_g' || key === 'protein_max_g') {
+      if (rawVal === null || rawVal === '') {
+        patch[key] = null;
+      } else {
+        const num = toFiniteOrNull(rawVal);
+        if (num !== null && num >= 20 && num <= 500) {
+          patch[key] = Math.round(num);
+        }
+      }
+    }
+  }
+
+  return patch;
+}
+
+function isConfigUnpopulated(data) {
+  if (!data || typeof data !== 'object') return false;
+  if (data.configPopulated === false) return true;
+  if (data.configPopulated === true) return false;
+  const lbl = typeof data.clientLabel === 'string' ? data.clientLabel.trim() : '';
+  const hasLabel = Boolean(lbl && lbl !== 'Klient');
+  const hasExtras = Boolean(
+    toFiniteOrNull(data.maintenanceKcal) !== null ||
+    toFiniteOrNull(data.proteinMinG) !== null ||
+    toFiniteOrNull(data.proteinMaxG) !== null ||
+    toFiniteOrNull(data.startWeightKg) !== null ||
+    toFiniteOrNull(data.targetWeightKg) !== null ||
+    toFiniteOrNull(data.heightCm) !== null
+  );
+  return !hasLabel && !hasExtras;
 }
 
 function parseLunchFlags(raw) {
@@ -1039,6 +1313,7 @@ function tryConsumeSetupHash() {
     if (!apiUrl || token.length < MIN_TOKEN_LENGTH) return false;
 
     saveConfig({ apiUrl: apiUrl, token: token });
+    state.pendingAutoOnboarding = true;
     return true;
   } catch (_) {
     try {
@@ -1107,6 +1382,12 @@ function saveSnapshot() {
       clientLabel: state.clientLabel,
       coachTone: state.coachTone,
       goalType: state.goalType,
+      startWeightKg: state.startWeightKg,
+      targetWeightKg: state.targetWeightKg,
+      heightCm: state.heightCm,
+      configPopulated: Boolean(state.configPopulated),
+      onboardingCompleted: Boolean(state.onboardingCompleted),
+      onboardingDismissed: Boolean(state.onboardingDismissed),
       activityProfile: state.activityProfile,
       dietMode: state.dietMode,
       mealStructure: state.mealStructure,
@@ -1275,6 +1556,7 @@ function getPreviousWeightBefore(dateKey) {
 }
 
 function showSetup(errorMessage, canCancel) {
+  closeOnboardingModal(false);
   closeModulesModal(false);
   closeReportModal(false);
   closeSimpleEditor(false);
@@ -2903,6 +3185,10 @@ window.addEventListener('popstate', () => {
     closeModal(true);
     return;
   }
+  if (el.onboardingModalBackdrop && !el.onboardingModalBackdrop.hidden) {
+    closeOnboardingModal(true);
+    return;
+  }
   if (!el.modulesModalBackdrop.hidden) {
     closeModulesModal(true);
     return;
@@ -2920,6 +3206,10 @@ document.addEventListener('keydown', e => {
   if (e.key !== 'Escape') return;
   if (!el.modalBackdrop.hidden) {
     closeModal(false);
+    return;
+  }
+  if (el.onboardingModalBackdrop && !el.onboardingModalBackdrop.hidden) {
+    closeOnboardingModal(false);
     return;
   }
   if (!el.modulesModalBackdrop.hidden) {
@@ -3026,6 +3316,7 @@ async function apiCall(cfg, payload) {
       code === 'INVALID_DAY' ||
       code === 'INVALID_TRAINING' ||
       code === 'INVALID_ACTIVITY' ||
+      code === 'INVALID_CONFIG' ||
       code === 'INVALID_RANGE' ||
       code === 'DATE_NOT_ALLOWED' ||
       code === 'OUT_OF_RANGE' ||
@@ -3046,6 +3337,13 @@ function applyServerSnapshot(data) {
   state.clientLabel = typeof data.clientLabel === 'string' ? data.clientLabel.trim() : '';
   state.coachTone = typeof data.coachTone === 'string' && data.coachTone.trim() ? data.coachTone.trim() : 'kombinovany';
   state.goalType = typeof data.goalType === 'string' && data.goalType.trim() ? data.goalType.trim() : 'rekompozicia';
+  state.startWeightKg = toFiniteOrNull(data.startWeightKg);
+  state.targetWeightKg = toFiniteOrNull(data.targetWeightKg);
+  state.heightCm = toFiniteOrNull(data.heightCm);
+  state.configPopulated = !isConfigUnpopulated(data);
+  if (Array.isArray(data.moduleOrder) && data.moduleOrder.length > 0 && areModuleOrdersEqual(state.moduleOrder, DEFAULT_MODULE_ORDER)) {
+    state.moduleOrder = normalizeModuleOrder(data.moduleOrder);
+  }
   state.activityProfile = normalizeActivityProfile(data.activityProfile);
   state.dietMode = normalizeDietMode(data.dietMode);
   const serverMs = normalizeMealStructure(data.mealStructure);
@@ -3156,6 +3454,13 @@ async function loadData(silent) {
     applyServerSnapshot(data);
     setSync('Uložené', 'ok');
     render();
+    const shouldAutoOpen =
+      (state.pendingAutoOnboarding && !state.onboardingCompleted) ||
+      (isConfigUnpopulated(data) && !state.onboardingCompleted && !state.onboardingDismissed);
+    state.pendingAutoOnboarding = false;
+    if (shouldAutoOpen) {
+      openOnboardingModal('onboarding');
+    }
   } catch (err) {
     if (err instanceof AuthError) {
       showSetup('Neplatný alebo zmenený token. Lokálna fronta ostala zachovaná.', false);
@@ -4050,6 +4355,437 @@ function handleShortcuts() {
   } catch (_) {}
 }
 
+// ---------------------------------------------------------------------------
+// Jednotný 3-krokový dotazník (úvodný onboarding + Nastavenia -> Upraviť profil)
+// ---------------------------------------------------------------------------
+function getOnboardingFieldSpecs() {
+  return [
+    { key: 'goal_steps', input: el.onbGoalSteps, err: el.onbValGoalSteps, step: 1, label: 'Kroky / deň' },
+    { key: 'goal_kcal', input: el.onbGoalKcal, err: el.onbValGoalKcal, step: 1, label: 'Kalórie' },
+    { key: 'goal_protein_g', input: el.onbGoalProtein, err: el.onbValGoalProtein, step: 1, label: 'Bielkoviny' },
+    { key: 'maintenance_kcal', input: el.onbMaintenanceKcal, err: el.onbValMaintenanceKcal, step: 1, label: 'Údržba kcal' },
+    { key: 'start_weight_kg', input: el.onbStartWeight, err: el.onbValStartWeight, step: 1, label: 'Váha' },
+    { key: 'target_weight_kg', input: el.onbTargetWeight, err: el.onbValTargetWeight, step: 1, label: 'Cieľová váha' },
+    { key: 'height_cm', input: el.onbHeightCm, err: el.onbValHeightCm, step: 1, label: 'Výška' },
+    { key: 'planned_workouts_per_week', input: el.onbPlannedWorkouts, err: el.onbValPlannedWorkouts, step: 3, label: 'Tréningy / týždeň' }
+  ];
+}
+
+function setOnboardingSyncStatus(kind, message) {
+  if (!el.onboardingSyncStatus) return;
+  if (!message) {
+    el.onboardingSyncStatus.hidden = true;
+    el.onboardingSyncStatus.textContent = '';
+    el.onboardingSyncStatus.className = 'onb-sync-status';
+    return;
+  }
+  el.onboardingSyncStatus.hidden = false;
+  el.onboardingSyncStatus.textContent = message;
+  el.onboardingSyncStatus.className = 'onb-sync-status' + (kind ? ' is-' + kind : '');
+}
+
+function validateOnboardingFieldsLive() {
+  const specs = getOnboardingFieldSpecs();
+  const errors = [];
+  for (let i = 0; i < specs.length; i++) {
+    const spec = specs[i];
+    if (!spec.input) continue;
+    const res = validateOnboardingField(spec.key, spec.input.value, state.maxSteps);
+    spec.input.classList.toggle('is-invalid', !res.valid);
+    if (spec.err) {
+      spec.err.hidden = res.valid;
+      spec.err.textContent = res.valid ? '' : res.message;
+    }
+    if (!res.valid) {
+      errors.push({ spec: spec, message: res.message });
+    }
+  }
+  if (el.onboardingValidationSummary) {
+    if (errors.length > 0) {
+      el.onboardingValidationSummary.hidden = false;
+      el.onboardingValidationSummary.textContent =
+        'Skontroluj neplatnú hodnotu (' + errors[0].spec.label + '): ' + errors[0].message +
+        ' Pole môžeš opraviť alebo nechať prázdne.';
+    } else {
+      el.onboardingValidationSummary.hidden = true;
+      el.onboardingValidationSummary.textContent = '';
+    }
+  }
+  return errors;
+}
+
+function createOnboardingDraftFromState() {
+  return {
+    client_label: state.clientLabel && state.clientLabel !== 'Klient' ? state.clientLabel : '',
+    goal_type: normalizeEnum(state.goalType, ALLOWED_GOAL_TYPES, 'rekompozicia'),
+    goal_steps: state.goals && toFiniteOrNull(state.goals.steps) !== null ? String(Math.round(state.goals.steps)) : (state.goal ? String(Math.round(state.goal)) : ''),
+    goal_kcal: state.goals && toFiniteOrNull(state.goals.kcal) !== null ? String(Math.round(state.goals.kcal)) : '',
+    goal_protein_g: state.goals && toFiniteOrNull(state.goals.proteinG) !== null ? String(Math.round(state.goals.proteinG)) : '',
+    maintenance_kcal: toFiniteOrNull(state.maintenanceKcal) !== null ? String(Math.round(state.maintenanceKcal)) : '',
+    start_weight_kg: toFiniteOrNull(state.startWeightKg) !== null ? formatWeight(state.startWeightKg) : '',
+    target_weight_kg: toFiniteOrNull(state.targetWeightKg) !== null ? formatWeight(state.targetWeightKg) : '',
+    height_cm: toFiniteOrNull(state.heightCm) !== null ? String(Math.round(state.heightCm)) : '',
+    enabled_modules: normalizeEnabledModules(state.enabledModules).slice(),
+    moduleOrder: normalizeModuleOrder(state.moduleOrder).slice(),
+    meal_mode: normalizeMealStructure(state.mealStructure),
+    diet_mode: normalizeDietMode(state.dietMode),
+    activity_profile: normalizeActivityProfile(state.activityProfile),
+    planned_workouts_per_week: toFiniteOrNull(state.plannedWorkoutsPerWeek) !== null ? String(Math.round(state.plannedWorkoutsPerWeek)) : '',
+    coach_tone: normalizeEnum(state.coachTone, ALLOWED_COACH_TONES, 'kombinovany')
+  };
+}
+
+function populateOnboardingInputsFromDraft() {
+  const d = state.onboardingDraft;
+  if (!d) return;
+  if (el.onbClientLabel) el.onbClientLabel.value = d.client_label || '';
+  if (el.onbGoalSteps) el.onbGoalSteps.value = d.goal_steps || '';
+  if (el.onbGoalKcal) el.onbGoalKcal.value = d.goal_kcal || '';
+  if (el.onbGoalProtein) el.onbGoalProtein.value = d.goal_protein_g || '';
+  if (el.onbMaintenanceKcal) el.onbMaintenanceKcal.value = d.maintenance_kcal || '';
+  if (el.onbStartWeight) el.onbStartWeight.value = d.start_weight_kg || '';
+  if (el.onbTargetWeight) el.onbTargetWeight.value = d.target_weight_kg || '';
+  if (el.onbHeightCm) el.onbHeightCm.value = d.height_cm || '';
+  if (el.onbPlannedWorkouts) el.onbPlannedWorkouts.value = d.planned_workouts_per_week || '';
+}
+
+function setOnboardingStep(step) {
+  const nextStep = Math.max(1, Math.min(3, Number(step) || 1));
+  state.onboardingStep = nextStep;
+  renderOnboardingModal();
+}
+
+function renderOnboardingModal() {
+  if (!el.onboardingModalBackdrop || !state.onboardingDraft) return;
+  const d = state.onboardingDraft;
+  const step = state.onboardingStep;
+  const isFirstRun = state.onboardingMode === 'onboarding';
+
+  if (el.onboardingModalTitle) {
+    el.onboardingModalTitle.textContent = isFirstRun ? 'Úvodný dotazník' : 'Upraviť dotazník / profil';
+  }
+  if (el.onboardingModalSubtitle) {
+    el.onboardingModalSubtitle.textContent = isFirstRun
+      ? '3 krátke kroky · všetky polia sú voliteľné'
+      : 'Predvyplnené podľa aktuálneho profilu · všetky polia sú voliteľné';
+  }
+  if (el.onboardingCloseBtn) {
+    el.onboardingCloseBtn.textContent = isFirstRun ? 'Preskočiť' : 'Zavrieť';
+    el.onboardingCloseBtn.disabled = state.onboardingSaving;
+  }
+
+  for (let i = 0; i < 3; i++) {
+    const num = i + 1;
+    const active = step === num;
+    if (el.onboardingStepTabs[i]) {
+      el.onboardingStepTabs[i].classList.toggle('active', active);
+      el.onboardingStepTabs[i].setAttribute('aria-selected', active ? 'true' : 'false');
+    }
+    if (el.onboardingStepPanels[i]) {
+      el.onboardingStepPanels[i].hidden = !active;
+    }
+  }
+
+  el.onbGoalTypeBtns.forEach(btn => {
+    const active = btn.getAttribute('data-onb-goal-type') === d.goal_type;
+    btn.classList.toggle('active', active);
+    btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+  });
+
+  const currentMods = sanitizeEnabledModulesStrict(d.enabled_modules);
+  const allIds = getAllModuleIds();
+  if (el.onbPresetMinBtn) el.onbPresetMinBtn.classList.toggle('is-active', areModuleSetsEqual(currentMods, MIN_ENABLED_MODULES));
+  if (el.onbPresetStandardBtn) el.onbPresetStandardBtn.classList.toggle('is-active', areModuleSetsEqual(currentMods, DEFAULT_ENABLED_MODULES));
+  if (el.onbPresetAllBtn) el.onbPresetAllBtn.classList.toggle('is-active', areModuleSetsEqual(currentMods, allIds));
+
+  const order = normalizeModuleOrder(d.moduleOrder);
+  d.moduleOrder = order;
+  if (el.onbModulesList) {
+    const itemNodes = order
+      .map(modId => el.onbModulesList.querySelector('[data-onb-track-module="' + modId + '"]'))
+      .filter(Boolean);
+    syncChildOrder(el.onbModulesList, itemNodes, null);
+  }
+
+  el.onbModuleToggleInputs.forEach(input => {
+    const modId = input.getAttribute('data-onb-module-toggle');
+    const checked = currentMods.indexOf(modId) !== -1;
+    input.checked = checked;
+    const item = input.closest('.modules-item');
+    if (item) item.classList.toggle('is-enabled', checked);
+  });
+
+  el.onbModuleMoveBtns.forEach(btn => {
+    const modId = btn.getAttribute('data-onb-module-move');
+    const dir = parseInt(btn.getAttribute('data-onb-move-dir'), 10);
+    const idx = order.indexOf(modId);
+    btn.disabled = (dir < 0 && idx <= 0) || (dir > 0 && idx >= order.length - 1);
+  });
+
+  el.onbMealModeBtns.forEach(btn => {
+    const active = btn.getAttribute('data-onb-meal-mode') === d.meal_mode;
+    btn.classList.toggle('active', active);
+    btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+  });
+
+  el.onbDietModeBtns.forEach(btn => {
+    const active = btn.getAttribute('data-onb-diet-mode') === d.diet_mode;
+    btn.classList.toggle('active', active);
+    btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+  });
+
+  el.onbActivityProfileBtns.forEach(btn => {
+    const active = btn.getAttribute('data-onb-activity-profile') === d.activity_profile;
+    btn.classList.toggle('active', active);
+    btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+  });
+
+  el.onbCoachToneBtns.forEach(btn => {
+    const active = btn.getAttribute('data-onb-coach-tone') === d.coach_tone;
+    btn.classList.toggle('active', active);
+    btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+  });
+
+  if (el.onboardingBackBtn) {
+    el.onboardingBackBtn.hidden = step <= 1;
+    el.onboardingBackBtn.disabled = state.onboardingSaving;
+  }
+  if (el.onboardingNextBtn) {
+    el.onboardingNextBtn.hidden = step >= 3;
+    el.onboardingNextBtn.disabled = state.onboardingSaving;
+  }
+  if (el.onboardingSaveBtn) {
+    el.onboardingSaveBtn.disabled = state.onboardingSaving;
+    if (state.onboardingSaving) {
+      el.onboardingSaveBtn.textContent = 'Ukladám…';
+    } else if (el.onboardingSyncStatus && el.onboardingSyncStatus.classList.contains('is-error')) {
+      el.onboardingSaveBtn.textContent = 'Skúsiť znova';
+    } else {
+      el.onboardingSaveBtn.textContent = step === 3 ? 'Uložiť profil' : 'Uložiť';
+    }
+  }
+}
+
+function openOnboardingModal(mode) {
+  if (!el.onboardingModalBackdrop) return;
+  closeModulesModal(false);
+  closeReportModal(false);
+  closeSimpleEditor(false);
+  closeModal(false);
+
+  state.onboardingMode = mode === 'onboarding' ? 'onboarding' : 'settings';
+  state.onboardingStep = 1;
+  state.onboardingSaving = false;
+  state.onboardingOpen = true;
+  state.onboardingOpenedFromSetup = !el.setupView.hidden;
+  state.onboardingDraft = createOnboardingDraftFromState();
+
+  populateOnboardingInputsFromDraft();
+  setOnboardingSyncStatus('', '');
+  validateOnboardingFieldsLive();
+  el.onboardingModalBackdrop.hidden = false;
+  renderOnboardingModal();
+  pushHistoryOverlay('onboarding');
+}
+
+function closeOnboardingModal(fromPopState) {
+  if (!el.onboardingModalBackdrop || el.onboardingModalBackdrop.hidden) return;
+  if (state.onboardingSaving) return;
+  const wasOnboarding = state.onboardingMode === 'onboarding';
+  state.onboardingOpen = false;
+  el.onboardingModalBackdrop.hidden = true;
+  setOnboardingSyncStatus('', '');
+
+  if (wasOnboarding && !state.onboardingCompleted) {
+    state.onboardingDismissed = true;
+    saveSnapshot();
+  }
+
+  if (fromPopState) {
+    removeOverlayFromStack('onboarding');
+  } else {
+    popHistoryOverlay('onboarding');
+  }
+}
+
+function syncDraftInputsToStateDraft() {
+  if (!state.onboardingDraft) return;
+  if (el.onbClientLabel) state.onboardingDraft.client_label = el.onbClientLabel.value;
+  if (el.onbGoalSteps) state.onboardingDraft.goal_steps = el.onbGoalSteps.value;
+  if (el.onbGoalKcal) state.onboardingDraft.goal_kcal = el.onbGoalKcal.value;
+  if (el.onbGoalProtein) state.onboardingDraft.goal_protein_g = el.onbGoalProtein.value;
+  if (el.onbMaintenanceKcal) state.onboardingDraft.maintenance_kcal = el.onbMaintenanceKcal.value;
+  if (el.onbStartWeight) state.onboardingDraft.start_weight_kg = el.onbStartWeight.value;
+  if (el.onbTargetWeight) state.onboardingDraft.target_weight_kg = el.onbTargetWeight.value;
+  if (el.onbHeightCm) state.onboardingDraft.height_cm = el.onbHeightCm.value;
+  if (el.onbPlannedWorkouts) state.onboardingDraft.planned_workouts_per_week = el.onbPlannedWorkouts.value;
+}
+
+function applyOnboardingPatchLocally(safePatch) {
+  const prevTrainingEnabled = isModuleEnabled('training');
+  const prevProfile = normalizeActivityProfile(state.activityProfile);
+
+  if (Object.prototype.hasOwnProperty.call(safePatch, 'client_label')) {
+    state.clientLabel = safePatch.client_label;
+  }
+  if (Object.prototype.hasOwnProperty.call(safePatch, 'goal_type')) {
+    state.goalType = safePatch.goal_type;
+  }
+  if (Object.prototype.hasOwnProperty.call(safePatch, 'start_weight_kg')) {
+    state.startWeightKg = safePatch.start_weight_kg;
+  }
+  if (Object.prototype.hasOwnProperty.call(safePatch, 'target_weight_kg')) {
+    state.targetWeightKg = safePatch.target_weight_kg;
+  }
+  if (Object.prototype.hasOwnProperty.call(safePatch, 'height_cm')) {
+    state.heightCm = safePatch.height_cm;
+  }
+  if (Object.prototype.hasOwnProperty.call(safePatch, 'goal_steps') && safePatch.goal_steps !== null) {
+    state.goal = safePatch.goal_steps;
+    state.goals.steps = safePatch.goal_steps;
+  }
+  if (Object.prototype.hasOwnProperty.call(safePatch, 'goal_kcal') && safePatch.goal_kcal !== null) {
+    state.goals.kcal = safePatch.goal_kcal;
+  }
+  if (Object.prototype.hasOwnProperty.call(safePatch, 'maintenance_kcal')) {
+    state.maintenanceKcal = safePatch.maintenance_kcal;
+  }
+  if (Object.prototype.hasOwnProperty.call(safePatch, 'goal_protein_g') && safePatch.goal_protein_g !== null) {
+    state.goals.proteinG = safePatch.goal_protein_g;
+  }
+  if (Array.isArray(safePatch.enabled_modules) && safePatch.enabled_modules.length > 0) {
+    state.enabledModules = safePatch.enabled_modules.slice();
+    state.hasUserModuleOverride = true;
+    state.userEnabledModules = safePatch.enabled_modules.slice();
+  }
+  if (Array.isArray(safePatch.moduleOrder) && safePatch.moduleOrder.length > 0) {
+    state.moduleOrder = normalizeModuleOrder(safePatch.moduleOrder);
+  }
+  if (Object.prototype.hasOwnProperty.call(safePatch, 'meal_mode')) {
+    state.mealStructure = normalizeMealStructure(safePatch.meal_mode);
+    state.hasUserMealStructureOverride = true;
+    state.userMealStructure = state.mealStructure;
+  }
+  if (Object.prototype.hasOwnProperty.call(safePatch, 'diet_mode')) {
+    state.dietMode = normalizeDietMode(safePatch.diet_mode);
+  }
+  if (Object.prototype.hasOwnProperty.call(safePatch, 'activity_profile')) {
+    state.activityProfile = normalizeActivityProfile(safePatch.activity_profile);
+  }
+  if (Object.prototype.hasOwnProperty.call(safePatch, 'planned_workouts_per_week') && safePatch.planned_workouts_per_week !== null) {
+    state.plannedWorkoutsPerWeek = normalizePlannedWorkouts(safePatch.planned_workouts_per_week);
+  }
+  if (Object.prototype.hasOwnProperty.call(safePatch, 'coach_tone')) {
+    state.coachTone = safePatch.coach_tone;
+  }
+
+  state.onboardingCompleted = true;
+  state.onboardingDismissed = false;
+  state.configPopulated = true;
+  if (!state.activeKey) {
+    rebuildDateWindow(state.todayKey);
+  }
+  saveSnapshot();
+  render();
+
+  const nextTrainingEnabled = isModuleEnabled('training');
+  const nextProfile = normalizeActivityProfile(state.activityProfile);
+  if (
+    (prevTrainingEnabled !== nextTrainingEnabled || prevProfile !== nextProfile) &&
+    window.KrokyTraining &&
+    typeof window.KrokyTraining.onProfileUpdated === 'function'
+  ) {
+    window.KrokyTraining.onProfileUpdated();
+  }
+}
+
+async function saveOnboardingProfile() {
+  if (state.onboardingSaving || !state.onboardingDraft) return;
+  syncDraftInputsToStateDraft();
+
+  const errors = validateOnboardingFieldsLive();
+  if (errors.length > 0) {
+    const first = errors[0].spec;
+    setOnboardingStep(first.step);
+    if (first.input && typeof first.input.focus === 'function') {
+      first.input.focus();
+    }
+    return;
+  }
+
+  const safePatch = buildSafeSetConfigPatch(state.onboardingDraft, state.maxSteps);
+  applyOnboardingPatchLocally(safePatch);
+
+  if (!state.config) {
+    setOnboardingSyncStatus('ok', 'Profil uložený v zariadení. Po pripojení tabuľky ho môžeš kedykoľvek zosynchronizovať.');
+    showToast('Profil uložený lokálne');
+    closeOnboardingModal(false);
+    return;
+  }
+
+  if (!navigator.onLine) {
+    setOnboardingSyncStatus('error', 'Profil je uložený v zariadení, ale synchronizácia do tabuľky zlyhala (offline). Skús znova, keď budeš online.');
+    setSync('Sync profilu zlyhal', 'error');
+    showToast('Offline — profil nebol odoslaný do tabuľky');
+    render();
+    renderOnboardingModal();
+    return;
+  }
+
+  state.onboardingSaving = true;
+  setOnboardingSyncStatus('saving', 'Ukladám profil do tabuľky…');
+  setSync('Ukladám profil…', 'saving');
+  renderOnboardingModal();
+
+  try {
+    const res = await apiCall(state.config, {
+      action: 'setConfig',
+      config: safePatch,
+      opId: genOpId()
+    });
+    if (res && typeof res === 'object') {
+      if (Array.isArray(res.enabledModules) && res.enabledModules.length > 0) {
+        state.serverEnabledModules = normalizeEnabledModules(res.enabledModules);
+        state.enabledModules = state.serverEnabledModules.slice();
+        state.hasUserModuleOverride = false;
+        state.userEnabledModules = null;
+      }
+      if (typeof res.mealStructure === 'string') {
+        state.serverMealStructure = normalizeMealStructure(res.mealStructure);
+        state.mealStructure = state.serverMealStructure;
+        state.hasUserMealStructureOverride = false;
+        state.userMealStructure = null;
+      }
+      if (Array.isArray(res.moduleOrder) && res.moduleOrder.length > 0) {
+        state.moduleOrder = normalizeModuleOrder(res.moduleOrder);
+      }
+      state.configPopulated = true;
+      saveSnapshot();
+      render();
+    }
+    state.onboardingSaving = false;
+    setSync('Uložené', 'ok');
+    setOnboardingSyncStatus('ok', 'Profil uložený aj do tabuľky.');
+    showToast('Profil uložený');
+    const returnToApp = state.onboardingOpenedFromSetup && Boolean(state.config);
+    closeOnboardingModal(false);
+    if (returnToApp) {
+      showApp();
+      render();
+    }
+  } catch (err) {
+    state.onboardingSaving = false;
+    const reason = err instanceof AuthError
+      ? 'Neplatný alebo zamietnutý token. Skontroluj pripojenie v Nastaveniach.'
+      : (err && err.message ? err.message : 'Chyba servera.');
+    setOnboardingSyncStatus('error', 'Profil sa použil lokálne, ale synchronizácia do tabuľky zlyhala: ' + reason);
+    setSync('Sync profilu zlyhal', 'error');
+    showToast('Sync profilu zlyhal');
+    render();
+    renderOnboardingModal();
+  }
+}
+
 // Event bindings
 el.setupForm.addEventListener('submit', async e => {
   e.preventDefault();
@@ -4069,6 +4805,7 @@ el.setupForm.addEventListener('submit', async e => {
     return;
   }
 
+  const isFirstConnection = !state.config;
   const candidate = { apiUrl: normalizedUrl, token: token };
   el.setupSaveBtn.disabled = true;
   el.setupSaveBtn.textContent = 'Overujem…';
@@ -4084,6 +4821,12 @@ el.setupForm.addEventListener('submit', async e => {
     render();
     showToast('Pripojené');
     if (state.queue.length > 0) flushQueue();
+    if (
+      (isFirstConnection && !state.onboardingCompleted) ||
+      (isConfigUnpopulated(data) && !state.onboardingCompleted && !state.onboardingDismissed)
+    ) {
+      openOnboardingModal('onboarding');
+    }
   } catch (err) {
     el.setupError.textContent = err && err.message ? err.message : 'Overenie zlyhalo.';
     el.setupError.hidden = false;
@@ -4091,6 +4834,198 @@ el.setupForm.addEventListener('submit', async e => {
     el.setupSaveBtn.disabled = false;
     el.setupSaveBtn.textContent = 'Uložiť a pripojiť';
   }
+});
+
+if (el.setupOnboardingBtn) {
+  el.setupOnboardingBtn.addEventListener('click', () => {
+    vibrate(6);
+    openOnboardingModal('settings');
+  });
+}
+
+if (el.onboardingCloseBtn) {
+  el.onboardingCloseBtn.addEventListener('click', () => closeOnboardingModal(false));
+}
+
+if (el.onboardingModalBackdrop) {
+  el.onboardingModalBackdrop.addEventListener('click', e => {
+    if (e.target === el.onboardingModalBackdrop) closeOnboardingModal(false);
+  });
+}
+
+el.onboardingStepTabs.forEach((tabBtn, idx) => {
+  if (!tabBtn) return;
+  tabBtn.addEventListener('click', () => {
+    vibrate(6);
+    syncDraftInputsToStateDraft();
+    setOnboardingStep(idx + 1);
+  });
+});
+
+if (el.onboardingBackBtn) {
+  el.onboardingBackBtn.addEventListener('click', () => {
+    vibrate(6);
+    syncDraftInputsToStateDraft();
+    setOnboardingStep(state.onboardingStep - 1);
+  });
+}
+
+if (el.onboardingNextBtn) {
+  el.onboardingNextBtn.addEventListener('click', () => {
+    vibrate(6);
+    syncDraftInputsToStateDraft();
+    setOnboardingStep(state.onboardingStep + 1);
+  });
+}
+
+if (el.onboardingForm) {
+  el.onboardingForm.addEventListener('submit', e => {
+    e.preventDefault();
+    vibrate(8);
+    saveOnboardingProfile();
+  });
+}
+
+[
+  el.onbClientLabel,
+  el.onbGoalSteps,
+  el.onbGoalKcal,
+  el.onbGoalProtein,
+  el.onbMaintenanceKcal,
+  el.onbStartWeight,
+  el.onbTargetWeight,
+  el.onbHeightCm,
+  el.onbPlannedWorkouts
+].forEach(input => {
+  if (!input) return;
+  input.addEventListener('input', () => {
+    syncDraftInputsToStateDraft();
+    validateOnboardingFieldsLive();
+  });
+});
+
+el.onbGoalTypeBtns.forEach(btn => {
+  btn.addEventListener('click', () => {
+    if (!state.onboardingDraft) return;
+    const val = btn.getAttribute('data-onb-goal-type');
+    if (!val) return;
+    vibrate(6);
+    state.onboardingDraft.goal_type = val;
+    renderOnboardingModal();
+  });
+});
+
+if (el.onbPresetMinBtn) {
+  el.onbPresetMinBtn.addEventListener('click', () => {
+    if (!state.onboardingDraft) return;
+    vibrate(6);
+    state.onboardingDraft.enabled_modules = MIN_ENABLED_MODULES.slice();
+    renderOnboardingModal();
+  });
+}
+
+if (el.onbPresetStandardBtn) {
+  el.onbPresetStandardBtn.addEventListener('click', () => {
+    if (!state.onboardingDraft) return;
+    vibrate(6);
+    state.onboardingDraft.enabled_modules = DEFAULT_ENABLED_MODULES.slice();
+    renderOnboardingModal();
+  });
+}
+
+if (el.onbPresetAllBtn) {
+  el.onbPresetAllBtn.addEventListener('click', () => {
+    if (!state.onboardingDraft) return;
+    vibrate(6);
+    state.onboardingDraft.enabled_modules = getAllModuleIds();
+    renderOnboardingModal();
+  });
+}
+
+el.onbModuleToggleInputs.forEach(input => {
+  input.addEventListener('change', () => {
+    if (!state.onboardingDraft) return;
+    const modId = input.getAttribute('data-onb-module-toggle');
+    if (!modId) return;
+    const next = sanitizeEnabledModulesStrict(state.onboardingDraft.enabled_modules);
+    const idx = next.indexOf(modId);
+    if (input.checked && idx === -1) {
+      next.push(modId);
+    } else if (!input.checked && idx !== -1) {
+      if (next.length <= 1) {
+        input.checked = true;
+        showToast('Aspoň jeden modul musí ostať zapnutý.');
+        return;
+      }
+      next.splice(idx, 1);
+    }
+    vibrate(6);
+    state.onboardingDraft.enabled_modules = next;
+    renderOnboardingModal();
+  });
+});
+
+el.onbModuleMoveBtns.forEach(btn => {
+  btn.addEventListener('click', () => {
+    if (!state.onboardingDraft) return;
+    const modId = btn.getAttribute('data-onb-module-move');
+    const dir = parseInt(btn.getAttribute('data-onb-move-dir'), 10);
+    if (!modId || !dir) return;
+    const order = normalizeModuleOrder(state.onboardingDraft.moduleOrder);
+    const idx = order.indexOf(modId);
+    const targetIdx = idx + (dir < 0 ? -1 : 1);
+    if (idx === -1 || targetIdx < 0 || targetIdx >= order.length) return;
+    const tmp = order[idx];
+    order[idx] = order[targetIdx];
+    order[targetIdx] = tmp;
+    vibrate(6);
+    state.onboardingDraft.moduleOrder = order;
+    renderOnboardingModal();
+  });
+});
+
+el.onbMealModeBtns.forEach(btn => {
+  btn.addEventListener('click', () => {
+    if (!state.onboardingDraft) return;
+    const val = btn.getAttribute('data-onb-meal-mode');
+    if (!val) return;
+    vibrate(6);
+    state.onboardingDraft.meal_mode = val;
+    renderOnboardingModal();
+  });
+});
+
+el.onbDietModeBtns.forEach(btn => {
+  btn.addEventListener('click', () => {
+    if (!state.onboardingDraft) return;
+    const val = btn.getAttribute('data-onb-diet-mode');
+    if (!val) return;
+    vibrate(6);
+    state.onboardingDraft.diet_mode = val;
+    renderOnboardingModal();
+  });
+});
+
+el.onbActivityProfileBtns.forEach(btn => {
+  btn.addEventListener('click', () => {
+    if (!state.onboardingDraft) return;
+    const val = btn.getAttribute('data-onb-activity-profile');
+    if (!val) return;
+    vibrate(6);
+    state.onboardingDraft.activity_profile = val;
+    renderOnboardingModal();
+  });
+});
+
+el.onbCoachToneBtns.forEach(btn => {
+  btn.addEventListener('click', () => {
+    if (!state.onboardingDraft) return;
+    const val = btn.getAttribute('data-onb-coach-tone');
+    if (!val) return;
+    vibrate(6);
+    state.onboardingDraft.coach_tone = val;
+    renderOnboardingModal();
+  });
 });
 
 el.setupCancelBtn.addEventListener('click', () => {
@@ -4772,6 +5707,10 @@ window.KrokyApp = {
   serializeMealSlots,
   parseMealCodesToSlots,
   buildUnifiedMacroDayPatch,
+  openOnboardingModal,
+  buildSafeSetConfigPatch,
+  validateOnboardingField,
+  isConfigUnpopulated,
   getWorkoutLabels,
   estimateRestaurantLunchRange,
   apiCall,
@@ -4796,6 +5735,12 @@ if (cached) {
   state.clientLabel = typeof cached.clientLabel === 'string' ? cached.clientLabel.trim() : '';
   state.coachTone = typeof cached.coachTone === 'string' && cached.coachTone.trim() ? cached.coachTone.trim() : 'kombinovany';
   state.goalType = typeof cached.goalType === 'string' && cached.goalType.trim() ? cached.goalType.trim() : 'rekompozicia';
+  state.startWeightKg = toFiniteOrNull(cached.startWeightKg);
+  state.targetWeightKg = toFiniteOrNull(cached.targetWeightKg);
+  state.heightCm = toFiniteOrNull(cached.heightCm);
+  state.configPopulated = cached.configPopulated !== false;
+  state.onboardingCompleted = Boolean(cached.onboardingCompleted);
+  state.onboardingDismissed = Boolean(cached.onboardingDismissed);
   state.activityProfile = normalizeActivityProfile(cached.activityProfile);
   state.dietMode = normalizeDietMode(cached.dietMode);
   const cachedServerMs = normalizeMealStructure(cached.serverMealStructure || cached.mealStructure);
