@@ -3411,13 +3411,13 @@ body.setup-open .app-scroll {
 
 .set-controls-row {
   display: grid;
-  grid-template-columns: minmax(0, 1.1fr) minmax(0, 0.85fr) 68px;
+  grid-template-columns: minmax(0, 1.1fr) minmax(0, 0.9fr) 74px;
   gap: 5px;
   width: 100%;
   min-width: 0;
 }
 
-.set-rir-select {
+.set-rpe-select {
   width: 100%;
   min-width: 0;
   min-height: 38px;
@@ -3426,7 +3426,7 @@ body.setup-open .app-scroll {
   color: var(--ink);
   border-radius: 8px;
   padding: 4px 2px;
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   text-align: center;
@@ -3434,7 +3434,7 @@ body.setup-open .app-scroll {
   cursor: pointer;
 }
 
-.set-rir-select:focus {
+.set-rpe-select:focus {
   border-color: var(--ink);
 }
 
@@ -3591,12 +3591,14 @@ body.setup-open .app-scroll {
   padding-left: 2px;
 }
 
+.set-rpe-select.is-rpe-high,
 .set-rpe-input.is-rpe-high {
   border-color: var(--saving);
   background: var(--saving-bg);
   color: #7D5308;
 }
 
+.set-rpe-select.is-rpe-max,
 .set-rpe-input.is-rpe-max {
   border-color: var(--danger);
   background: var(--danger-bg);

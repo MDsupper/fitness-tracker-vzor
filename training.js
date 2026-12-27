@@ -4,7 +4,7 @@
   const STORAGE_TRAINING_KEY = 'steps_pwa_training_v1';
   const DEFAULT_WORKOUT_LABELS = ['Full Body A', 'Full Body B', 'Full Body C'];
   const SET_TYPES = ['working', 'warmup', 'backoff', 'drop'];
-  const RIR_OPTIONS = ['', '0', '0.5', '1', '1.5', '2', '2.5', '3', '3.5', '4', '4.5', '5'];
+  const RPE_OPTIONS = ['', '6', '6.5', '7', '7.5', '8', '8.5', '9', '9.5', '10'];
   const WEIGHT_STEPS = [2.5, 1, 5, 0.5];
   const RING_CIRCUMFERENCE = 69.115;
   const SET_TYPE_META = {
@@ -439,32 +439,32 @@
       .replace(/\s+/g, ' ');
   }
 
-  function snapRirToOption(rawVal) {
+  function snapRpeToOption(rawVal) {
     const n = parseDecimal(rawVal);
     if (n === null || !isFinite(n)) return '';
-    const clamped = Math.max(0, Math.min(5, n));
+    const clamped = Math.max(6, Math.min(10, n));
     const snapped = Math.round(clamped * 2) / 2;
     return snapped % 1 === 0 ? String(Math.round(snapped)) : snapped.toFixed(1);
   }
 
-  function convertTargetRpeToRir(targetRpe) {
-    const rpe = parseDecimal(targetRpe);
-    if (rpe === null || !isFinite(rpe)) return '';
-    return snapRirToOption(10 - rpe);
+  function convertTargetRirToRpe(targetRir) {
+    const rir = parseDecimal(targetRir);
+    if (rir === null || !isFinite(rir)) return '';
+    return snapRpeToOption(10 - rir);
   }
 
-  function resolveDefaultSetRir(existingRir, targetRir, targetRpe, rirTouched) {
-    if (existingRir !== null && existingRir !== undefined && String(existingRir).trim() !== '') {
-      const snappedExisting = snapRirToOption(existingRir);
-      return snappedExisting !== '' ? snappedExisting : String(existingRir).trim();
+  function resolveDefaultSetRpe(existingRpe, targetRpe, targetRir, rpeTouched) {
+    if (existingRpe !== null && existingRpe !== undefined && String(existingRpe).trim() !== '') {
+      const snappedExisting = snapRpeToOption(existingRpe);
+      return snappedExisting !== '' ? snappedExisting : String(existingRpe).trim();
     }
-    if (rirTouched) return '';
-    if (targetRir !== null && targetRir !== undefined && String(targetRir).trim() !== '') {
-      const fromTargetRir = snapRirToOption(targetRir);
-      if (fromTargetRir !== '') return fromTargetRir;
-    }
+    if (rpeTouched) return '';
     if (targetRpe !== null && targetRpe !== undefined && String(targetRpe).trim() !== '') {
-      return convertTargetRpeToRir(targetRpe);
+      const fromTargetRpe = snapRpeToOption(targetRpe);
+      if (fromTargetRpe !== '') return fromTargetRpe;
+    }
+    if (targetRir !== null && targetRir !== undefined && String(targetRir).trim() !== '') {
+      return convertTargetRirToRpe(targetRir);
     }
     return '';
   }
@@ -921,7 +921,7 @@
       const targetSets = Math.max(1, Math.min(12, parseIntValue(ex.targetSets) || 3));
       const targetRir = ex.targetRir !== undefined && ex.targetRir !== null ? ex.targetRir : null;
       const targetRpe = ex.targetRpe !== undefined && ex.targetRpe !== null ? ex.targetRpe : null;
-      const defaultRir = resolveDefaultSetRir('', targetRir, targetRpe, false);
+      const defaultRpe = resolveDefaultSetRpe('', targetRpe, targetRir, false);
       const sets = [];
       for (let i = 0; i < targetSets; i++) {
         sets.push({
@@ -929,9 +929,9 @@
           setType: 'working',
           loadKg: '',
           reps: '',
-          rir: defaultRir,
-          rirTouched: false,
-          rpe: '',
+          rir: '',
+          rpe: defaultRpe,
+          rpeTouched: false,
           note: '',
           done: false
         });
@@ -2505,57 +2505,57 @@
         repsStepper.appendChild(repsInput);
         repsStepper.appendChild(repsPlus);
 
-        const rirSelect = document.createElement('select');
-        rirSelect.className = 'set-rir-select';
-        rirSelect.setAttribute('aria-label', 'RIR pre sériu ' + (setIdx + 1) + ' (voliteľné)');
-        RIR_OPTIONS.forEach(optVal => {
+        const rpeSelect = document.createElement('select');
+        rpeSelect.className = 'set-rpe-select';
+        rpeSelect.setAttribute('aria-label', 'RPE pre sériu ' + (setIdx + 1) + ' (voliteľné)');
+        RPE_OPTIONS.forEach(optVal => {
           const opt = document.createElement('option');
           opt.value = optVal;
-          opt.textContent = optVal === '' ? 'RIR —' : 'RIR ' + optVal.replace('.', ',');
-          rirSelect.appendChild(opt);
+          opt.textContent = optVal === '' ? 'RPE —' : 'RPE ' + optVal.replace('.', ',');
+          rpeSelect.appendChild(opt);
         });
-        const resolvedRir = resolveDefaultSetRir(s.rir, ex.targetRir, ex.targetRpe, Boolean(s.rirTouched));
-        if (!s.rirTouched && (s.rir === undefined || s.rir === null || String(s.rir).trim() === '') && resolvedRir !== '') {
-          s.rir = resolvedRir;
+        const resolvedRpe = resolveDefaultSetRpe(s.rpe, ex.targetRpe, ex.targetRir, Boolean(s.rpeTouched));
+        if (!s.rpeTouched && (s.rpe === undefined || s.rpe === null || String(s.rpe).trim() === '') && resolvedRpe !== '') {
+          s.rpe = resolvedRpe;
         }
-        rirSelect.value = RIR_OPTIONS.indexOf(resolvedRir) !== -1 ? resolvedRir : '';
-        rirSelect.addEventListener('change', () => {
-          s.rir = rirSelect.value;
-          s.rirTouched = true;
+        rpeSelect.value = RPE_OPTIONS.indexOf(resolvedRpe) !== -1 ? resolvedRpe : '';
+        applyRpeTone(rpeSelect, rpeSelect.value);
+        rpeSelect.addEventListener('change', () => {
+          s.rpe = rpeSelect.value;
+          s.rpeTouched = true;
+          applyRpeTone(rpeSelect, s.rpe);
           draft.updatedAt = Date.now();
           scheduleSaveStore();
         });
 
         controlsRow.appendChild(kgStepper);
         controlsRow.appendChild(repsStepper);
-        controlsRow.appendChild(rirSelect);
+        controlsRow.appendChild(rpeSelect);
         item.appendChild(controlsRow);
 
         if (isExpanded) {
           const extra = document.createElement('div');
           extra.className = 'set-extra';
 
-          const rpeField = document.createElement('div');
-          rpeField.className = 'set-extra-field';
-          const rpeLbl = document.createElement('span');
-          rpeLbl.className = 'set-extra-label';
-          rpeLbl.textContent = 'RPE';
-          const rpeInput = document.createElement('input');
-          rpeInput.type = 'text';
-          rpeInput.inputMode = 'decimal';
-          rpeInput.className = 'set-input set-rpe-input';
-          rpeInput.placeholder = '1–10';
-          rpeInput.value = s.rpe !== undefined && s.rpe !== null ? String(s.rpe) : '';
-          rpeInput.setAttribute('aria-label', 'RPE pre sériu ' + (setIdx + 1));
-          applyRpeTone(rpeInput, rpeInput.value);
-          rpeInput.addEventListener('input', () => {
-            s.rpe = rpeInput.value;
-            applyRpeTone(rpeInput, rpeInput.value);
+          const rirField = document.createElement('div');
+          rirField.className = 'set-extra-field';
+          const rirLbl = document.createElement('span');
+          rirLbl.className = 'set-extra-label';
+          rirLbl.textContent = 'RIR';
+          const rirInput = document.createElement('input');
+          rirInput.type = 'text';
+          rirInput.inputMode = 'decimal';
+          rirInput.className = 'set-input';
+          rirInput.placeholder = ex.targetRir !== null && ex.targetRir !== undefined && ex.targetRir !== '' ? String(ex.targetRir) : '0–10';
+          rirInput.value = s.rir !== undefined && s.rir !== null ? String(s.rir) : '';
+          rirInput.setAttribute('aria-label', 'RIR pre sériu ' + (setIdx + 1));
+          rirInput.addEventListener('input', () => {
+            s.rir = rirInput.value;
             draft.updatedAt = Date.now();
             scheduleSaveStore();
           });
-          rpeField.appendChild(rpeLbl);
-          rpeField.appendChild(rpeInput);
+          rirField.appendChild(rirLbl);
+          rirField.appendChild(rirInput);
 
           const noteField = document.createElement('div');
           noteField.className = 'set-extra-field';
@@ -2591,7 +2591,7 @@
             updateSummaryDom();
           });
 
-          extra.appendChild(rpeField);
+          extra.appendChild(rirField);
           extra.appendChild(noteField);
           extra.appendChild(delBtn);
           item.appendChild(extra);
@@ -2621,9 +2621,9 @@
           setType: 'working',
           loadKg: prev ? prev.loadKg : '',
           reps: '',
-          rir: resolveDefaultSetRir('', ex.targetRir, ex.targetRpe, false),
-          rirTouched: false,
-          rpe: '',
+          rir: '',
+          rpe: resolveDefaultSetRpe('', ex.targetRpe, ex.targetRir, false),
+          rpeTouched: false,
           note: '',
           done: false
         });
@@ -3789,8 +3789,8 @@
     parseKrokyProgramV1: parseKrokyProgramV1,
     normalizeExerciseName: normalizeExerciseName,
     computeExerciseHistory: computeExerciseHistory,
-    convertTargetRpeToRir: convertTargetRpeToRir,
-    resolveDefaultSetRir: resolveDefaultSetRir
+    convertTargetRirToRpe: convertTargetRirToRpe,
+    resolveDefaultSetRpe: resolveDefaultSetRpe
   };
 
   if (document.readyState === 'loading') {
