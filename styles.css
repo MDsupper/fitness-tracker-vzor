@@ -754,7 +754,7 @@ body.setup-open .app-scroll {
 
 .day-card {
   padding: 7px 12px;
-  border-radius: 16px;
+  border-radius: var(--radius-lg);
 }
 
 .activity-card {
@@ -1124,11 +1124,12 @@ body.setup-open .app-scroll {
 .suggestion-pill {
   font-size: 10.5px;
   line-height: 1.2;
-  color: var(--saving);
-  background: var(--saving-bg);
+  color: var(--ink-secondary);
+  background: var(--surface-subtle);
   padding: 1px 7px;
   border-radius: 999px;
   font-weight: 500;
+  font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
 
@@ -1391,7 +1392,7 @@ body.setup-open .app-scroll {
   min-width: 0;
   min-height: 74px;
   padding: 8px 10px 9px;
-  border-radius: 15px;
+  border-radius: var(--radius-lg);
   display: flex;
   flex-direction: column;
   align-items: stretch;
@@ -1401,7 +1402,7 @@ body.setup-open .app-scroll {
   cursor: pointer;
   touch-action: manipulation;
   color: var(--ink);
-  transition: transform 0.08s ease, background 0.12s ease, border-color 0.12s ease;
+  transition: transform 0.08s ease, background 120ms ease-out, border-color 120ms ease-out;
 }
 
 .simple-metric-card.is-wide {
@@ -1420,8 +1421,8 @@ body.setup-open .app-scroll {
 }
 
 .simple-metric-card.is-active {
-  border-color: var(--ink);
-  box-shadow: 0 0 0 1px var(--ink);
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
 }
 
 .simple-card-top {
@@ -1477,7 +1478,7 @@ body.setup-open .app-scroll {
 }
 
 .simple-card-hint.is-suggestion {
-  color: var(--saving);
+  color: var(--ink-secondary);
 }
 
 .simple-card-value {
@@ -1616,6 +1617,18 @@ body.setup-open .app-scroll {
   gap: 3px;
 }
 
+.stepper-row .value-btn {
+  border-color: transparent;
+  background: var(--surface-subtle);
+  transition: background 120ms ease-out, border-color 120ms ease-out;
+}
+
+.stepper-row .value-btn:focus,
+.stepper-row .value-btn:focus-visible {
+  border-color: var(--accent);
+  background: var(--surface);
+}
+
 .value-btn:active {
   background: var(--surface-subtle);
 }
@@ -1663,9 +1676,9 @@ body.setup-open .app-scroll {
 }
 
 .rating-btn.active {
-  background: var(--ink);
-  color: #FFFFFF;
-  border-color: var(--ink);
+  background: var(--accent);
+  color: var(--on-accent);
+  border-color: var(--accent);
 }
 
 .rating-btn:active {
@@ -2332,6 +2345,22 @@ body.setup-open .app-scroll {
 
 .manual-input:focus {
   border-color: var(--ink);
+  background: var(--surface);
+}
+
+.meal-slot-input.manual-input,
+.macro-input.manual-input,
+.day-note-input.manual-input {
+  border-color: transparent;
+  background: var(--surface-subtle);
+  border-radius: var(--radius-sm);
+  transition: background 120ms ease-out, border-color 120ms ease-out;
+}
+
+.meal-slot-input.manual-input:focus,
+.macro-input.manual-input:focus,
+.day-note-input.manual-input:focus {
+  border-color: var(--accent);
   background: var(--surface);
 }
 

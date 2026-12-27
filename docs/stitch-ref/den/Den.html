@@ -1,0 +1,288 @@
+<!DOCTYPE html>
+<html lang="sk">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Deň — Kroky — MATUS</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config" src="../../tailwind.config.js"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&display=block" rel="stylesheet">
+  <style>
+    .material-symbols-outlined { display: inline-block; width: 1em; height: 1em; line-height: 1 !important; box-sizing: content-box; overflow: hidden; white-space: nowrap; direction: ltr; vertical-align: middle; }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body class="bg-bg-canvas text-text-primary font-body min-h-screen">
+  <div class="max-w-md mx-auto min-h-screen bg-bg-canvas flex flex-col">
+
+    <!-- Shared Top Header -->
+    <header class="sticky top-0 z-20 bg-surface-card border-b border-border-hairline px-outer py-sm flex items-center justify-between gap-sm">
+      <div class="flex flex-col">
+        <h1 data-design-text-token="screen-title" class="font-title text-screen-title text-text-primary">Deň</h1>
+        <span data-design-text-token="meta" class="font-meta text-meta text-text-muted">MATUS · Nedeľa, 27. 12.</span>
+      </div>
+      <div class="flex items-center gap-sm">
+        <!-- COMPONENT: badge-success -->
+        <span
+          data-component-id="badge-success"
+          data-component-type="badge"
+          data-component-variant="success"
+          role="status"
+          class="inline-flex items-center gap-xs rounded-badge bg-status-ok-bg text-status-ok px-sm py-xs"
+        >
+          <span class="w-2 h-2 rounded-badge bg-status-ok" aria-hidden="true"></span>
+          <span data-design-text-token="badge" class="font-badge text-badge tabular-nums">Synced 27. 12.</span>
+        </span>
+        <!-- COMPONENT: button-icon -->
+        <button
+          data-component-id="button-icon"
+          data-component-type="button"
+          data-component-variant="icon"
+          type="button"
+          aria-label="Obnoviť dáta"
+          class="min-h-tap-min min-w-tap-min rounded-control bg-surface-subtle text-text-primary inline-flex items-center justify-center transition-colors duration-state-change ease-state-change hover:bg-surface-active"
+        >
+          <span class="material-symbols-outlined text-[20px]" aria-hidden="true">sync</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- Main Content -->
+    <main class="flex-1 p-outer pb-28 flex flex-col gap-card-gap">
+
+      <!-- Date Switcher & Mode Toggle -->
+      <section aria-label="Prepínače dňa a režimu" class="flex flex-col gap-sm">
+        <div role="tablist" aria-label="Deň" class="grid grid-cols-2 gap-xs p-xs rounded-control bg-surface-subtle">
+          <button type="button" role="tab" aria-selected="true" class="min-h-tap-min rounded-control bg-surface-card text-accent-primary font-body text-body-strong px-card-gap">Dnes · 27. 12.</button>
+          <button type="button" role="tab" aria-selected="false" class="min-h-tap-min rounded-control text-text-secondary font-body text-body px-card-gap">Včera · 26. 12.</button>
+        </div>
+
+        <!-- Mode Toggle: Jednoduché | Podrobné -->
+        <div role="tablist" aria-label="Režim zobrazenia" class="grid grid-cols-2 gap-xs p-xs rounded-control bg-surface-subtle">
+          <button id="mode-simple" type="button" role="tab" aria-selected="false" class="min-h-tap-min rounded-control text-text-secondary font-body text-body px-card-gap transition-colors duration-state-change">Jednoduché</button>
+          <button id="mode-detailed" type="button" role="tab" aria-selected="true" class="min-h-tap-min rounded-control bg-surface-card text-accent-primary font-body text-body-strong px-card-gap transition-colors duration-state-change">Podrobné</button>
+        </div>
+      </section>
+
+      <!-- Optional Top Daily Note Card (Empty 0/400, non-blocking) -->
+      <section aria-label="Poznámka dňa" class="bg-surface-card rounded-card p-card-pad flex flex-col gap-sm">
+        <div class="flex items-center justify-between gap-sm">
+          <label for="daily-note" data-design-text-token="section-label" class="font-label text-section-label uppercase text-text-muted">Poznámka dňa</label>
+          <span id="note-counter" data-design-text-token="meta" class="font-meta text-meta text-text-muted tabular-nums">0/400</span>
+        </div>
+        <textarea
+          id="daily-note"
+          rows="2"
+          maxlength="400"
+          placeholder="Voliteľná poznámka k dňu (energia, tréning, jedlo)..."
+          class="w-full rounded-control bg-surface-subtle border border-transparent px-card-gap py-sm font-body text-body text-text-primary placeholder:text-text-muted focus:border-accent-primary focus:bg-surface-card focus:ring-0"
+        ></textarea>
+      </section>
+
+      <!-- Ordered Module Rows -->
+      <section aria-label="Denné moduly" class="flex flex-col gap-card-gap">
+
+        <!-- 1. weight_kg -->
+        <article class="bg-surface-card rounded-card p-card-pad flex flex-col gap-sm">
+          <div class="flex items-center justify-between">
+            <span data-design-text-token="section-label" class="font-label text-section-label uppercase text-text-muted">Hmotnosť (weight_kg)</span>
+            <span data-design-text-token="meta" class="font-meta text-meta text-text-secondary tabular-nums">Cieľ: 92,0 kg</span>
+          </div>
+          <div class="flex items-center justify-between gap-xs">
+            <button type="button" data-step="-0.5" data-target="val-weight" class="stepper-btn min-h-tap-min min-w-tap-min px-sm rounded-control bg-surface-subtle text-text-primary font-body text-body-strong tabular-nums">-0,5</button>
+            <button type="button" data-step="-0.1" data-target="val-weight" class="stepper-btn min-h-tap-min min-w-tap-min px-sm rounded-control bg-surface-subtle text-text-primary font-body text-body-strong tabular-nums">-0,1</button>
+            <div class="flex-1 min-h-tap-min rounded-control bg-surface-subtle flex items-center justify-center px-sm">
+              <span id="val-weight" data-design-text-token="card-title" class="font-title text-card-title text-text-primary tabular-nums">104,3</span>
+              <span class="font-meta text-meta text-text-secondary ml-xs">kg</span>
+            </div>
+            <button type="button" data-step="0.1" data-target="val-weight" class="stepper-btn min-h-tap-min min-w-tap-min px-sm rounded-control bg-surface-subtle text-text-primary font-body text-body-strong tabular-nums">+0,1</button>
+            <button type="button" data-step="0.5" data-target="val-weight" class="stepper-btn min-h-tap-min min-w-tap-min px-sm rounded-control bg-surface-subtle text-text-primary font-body text-body-strong tabular-nums">+0,5</button>
+          </div>
+        </article>
+
+        <!-- 2. steps -->
+        <article class="bg-surface-card rounded-card p-card-pad flex flex-col gap-sm">
+          <div class="flex items-center justify-between">
+            <span data-design-text-token="section-label" class="font-label text-section-label uppercase text-text-muted">Kroky (steps)</span>
+            <span data-design-text-token="meta" class="font-meta text-meta text-text-secondary tabular-nums">Cieľ: 10 000</span>
+          </div>
+          <div class="flex items-center justify-between gap-xs">
+            <button type="button" class="min-h-tap-min min-w-tap-min px-sm rounded-control bg-surface-subtle text-text-primary font-body text-body-strong tabular-nums">-500</button>
+            <button type="button" class="min-h-tap-min min-w-tap-min px-sm rounded-control bg-surface-subtle text-text-primary font-body text-body-strong tabular-nums">-100</button>
+            <div class="flex-1 min-h-tap-min rounded-control bg-surface-subtle flex items-center justify-center px-sm">
+              <span data-design-text-token="card-title" class="font-title text-card-title text-text-primary tabular-nums">7 500</span>
+            </div>
+            <button type="button" class="min-h-tap-min min-w-tap-min px-sm rounded-control bg-surface-subtle text-text-primary font-body text-body-strong tabular-nums">+100</button>
+            <button type="button" class="min-h-tap-min min-w-tap-min px-sm rounded-control bg-surface-subtle text-text-primary font-body text-body-strong tabular-nums">+500</button>
+          </div>
+        </article>
+
+        <!-- 3. kcal -->
+        <article class="bg-surface-card rounded-card p-card-pad flex flex-col gap-sm">
+          <div class="flex items-center justify-between">
+            <span data-design-text-token="section-label" class="font-label text-section-label uppercase text-text-muted">Kalórie (kcal)</span>
+            <span data-design-text-token="meta" class="font-meta text-meta text-text-secondary tabular-nums">Cieľ: 2 200 kcal</span>
+          </div>
+          <div class="flex items-center justify-between gap-xs">
+            <button type="button" class="min-h-tap-min min-w-tap-min px-sm rounded-control bg-surface-subtle text-text-primary font-body text-body-strong tabular-nums">-250</button>
+            <button type="button" class="min-h-tap-min min-w-tap-min px-sm rounded-control bg-surface-subtle text-text-primary font-body text-body-strong tabular-nums">-50</button>
+            <div class="flex-1 min-h-tap-min rounded-control bg-surface-subtle flex items-center justify-center px-sm">
+              <span data-design-text-token="card-title" class="font-title text-card-title text-text-primary tabular-nums">2 202</span>
+              <span class="font-meta text-meta text-text-secondary ml-xs">kcal</span>
+            </div>
+            <button type="button" class="min-h-tap-min min-w-tap-min px-sm rounded-control bg-surface-subtle text-text-primary font-body text-body-strong tabular-nums">+50</button>
+            <button type="button" class="min-h-tap-min min-w-tap-min px-sm rounded-control bg-surface-subtle text-text-primary font-body text-body-strong tabular-nums">+250</button>
+          </div>
+        </article>
+
+        <!-- 4. protein_g -->
+        <article class="detailed-only bg-surface-card rounded-card p-card-pad flex flex-col gap-sm">
+          <div class="flex items-center justify-between">
+            <span data-design-text-token="section-label" class="font-label text-section-label uppercase text-text-muted">Bielkoviny (protein_g)</span>
+            <span data-design-text-token="meta" class="font-meta text-meta text-status-ok tabular-nums">Cieľ: 200 g</span>
+          </div>
+          <div class="flex items-center justify-between gap-xs">
+            <button type="button" class="min-h-tap-min min-w-tap-min px-sm rounded-control bg-surface-subtle text-text-primary font-body text-body-strong tabular-nums">-20</button>
+            <button type="button" class="min-h-tap-min min-w-tap-min px-sm rounded-control bg-surface-subtle text-text-primary font-body text-body-strong tabular-nums">-5</button>
+            <div class="flex-1 min-h-tap-min rounded-control bg-surface-subtle flex items-center justify-center px-sm">
+              <span data-design-text-token="card-title" class="font-title text-card-title text-text-primary tabular-nums">209</span>
+              <span class="font-meta text-meta text-text-secondary ml-xs">g</span>
+            </div>
+            <button type="button" class="min-h-tap-min min-w-tap-min px-sm rounded-control bg-surface-subtle text-text-primary font-body text-body-strong tabular-nums">+5</button>
+            <button type="button" class="min-h-tap-min min-w-tap-min px-sm rounded-control bg-surface-subtle text-text-primary font-body text-body-strong tabular-nums">+20</button>
+          </div>
+        </article>
+
+        <!-- 5. resting_hr_bpm -->
+        <article class="detailed-only bg-surface-card rounded-card p-card-pad flex flex-col gap-sm">
+          <div class="flex items-center justify-between">
+            <span data-design-text-token="section-label" class="font-label text-section-label uppercase text-text-muted">Pokojový tep (resting_hr_bpm)</span>
+          </div>
+          <div class="flex items-center justify-between gap-xs">
+            <button type="button" class="min-h-tap-min min-w-tap-min px-sm rounded-control bg-surface-subtle text-text-primary font-body text-body-strong tabular-nums">-5</button>
+            <button type="button" class="min-h-tap-min min-w-tap-min px-sm rounded-control bg-surface-subtle text-text-primary font-body text-body-strong tabular-nums">-1</button>
+            <div class="flex-1 min-h-tap-min rounded-control bg-surface-subtle flex items-center justify-center px-sm">
+              <span data-design-text-token="card-title" class="font-title text-card-title text-text-primary tabular-nums">57</span>
+              <span class="font-meta text-meta text-text-secondary ml-xs">bpm</span>
+            </div>
+            <button type="button" class="min-h-tap-min min-w-tap-min px-sm rounded-control bg-surface-subtle text-text-primary font-body text-body-strong tabular-nums">+1</button>
+            <button type="button" class="min-h-tap-min min-w-tap-min px-sm rounded-control bg-surface-subtle text-text-primary font-body text-body-strong tabular-nums">+5</button>
+          </div>
+        </article>
+
+        <!-- 6. navel_cm -->
+        <article class="detailed-only bg-surface-card rounded-card p-card-pad flex flex-col gap-sm">
+          <div class="flex items-center justify-between">
+            <span data-design-text-token="section-label" class="font-label text-section-label uppercase text-text-muted">Obvod pása (navel_cm)</span>
+          </div>
+          <div class="flex items-center justify-between gap-xs">
+            <button type="button" class="min-h-tap-min min-w-tap-min px-sm rounded-control bg-surface-subtle text-text-primary font-body text-body-strong tabular-nums">-1</button>
+            <button type="button" class="min-h-tap-min min-w-tap-min px-sm rounded-control bg-surface-subtle text-text-primary font-body text-body-strong tabular-nums">-0,5</button>
+            <div class="flex-1 min-h-tap-min rounded-control bg-surface-subtle flex items-center justify-center px-sm">
+              <span data-design-text-token="card-title" class="font-title text-card-title text-text-primary tabular-nums">98,5</span>
+              <span class="font-meta text-meta text-text-secondary ml-xs">cm</span>
+            </div>
+            <button type="button" class="min-h-tap-min min-w-tap-min px-sm rounded-control bg-surface-subtle text-text-primary font-body text-body-strong tabular-nums">+0,5</button>
+            <button type="button" class="min-h-tap-min min-w-tap-min px-sm rounded-control bg-surface-subtle text-text-primary font-body text-body-strong tabular-nums">+1</button>
+          </div>
+        </article>
+
+        <!-- 7. sleep -->
+        <article class="bg-surface-card rounded-card p-card-pad flex flex-col gap-sm">
+          <div class="flex items-center justify-between">
+            <span data-design-text-token="section-label" class="font-label text-section-label uppercase text-text-muted">Spánok (sleep)</span>
+            <span data-design-text-token="meta" class="font-meta text-meta text-text-secondary tabular-nums">540 min · 4/5</span>
+          </div>
+          <div class="flex items-center justify-between gap-xs">
+            <button type="button" class="min-h-tap-min min-w-tap-min px-sm rounded-control bg-surface-subtle text-text-primary font-body text-body-strong tabular-nums">-30m</button>
+            <button type="button" class="min-h-tap-min min-w-tap-min px-sm rounded-control bg-surface-subtle text-text-primary font-body text-body-strong tabular-nums">-15m</button>
+            <div class="flex-1 min-h-tap-min rounded-control bg-surface-subtle flex items-center justify-center px-sm">
+              <span data-design-text-token="card-title" class="font-title text-card-title text-text-primary tabular-nums">9:00</span>
+            </div>
+            <button type="button" class="min-h-tap-min min-w-tap-min px-sm rounded-control bg-surface-subtle text-text-primary font-body text-body-strong tabular-nums">+15m</button>
+            <button type="button" class="min-h-tap-min min-w-tap-min px-sm rounded-control bg-surface-subtle text-text-primary font-body text-body-strong tabular-nums">+30m</button>
+          </div>
+        </article>
+
+      </section>
+
+      <!-- ONE Primary CTA with >= 24px breathing room -->
+      <div class="mt-footer-gap">
+        <!-- COMPONENT: button-primary -->
+        <button
+          data-component-id="button-primary"
+          data-component-type="button"
+          data-component-variant="primary"
+          type="button"
+          class="w-full min-h-tap-min px-outer py-sm rounded-control bg-accent-primary text-on-accent-primary font-body text-body-strong inline-flex items-center justify-center gap-sm transition-colors duration-state-change ease-state-change hover:opacity-95"
+        >
+          <span data-design-text-token="body-strong">Uložiť deň</span>
+        </button>
+      </div>
+
+    </main>
+
+    <!-- Shared Bottom Navigation -->
+    <nav aria-label="Hlavná navigácia" class="fixed bottom-0 left-0 right-0 z-30">
+      <div class="max-w-md mx-auto bg-surface-card border-t border-border-hairline px-sm py-xs grid grid-cols-4 gap-xs">
+        <a href="../kroky/Kroky.html" class="min-h-tap-min rounded-control text-text-secondary hover:bg-surface-subtle flex flex-col items-center justify-center gap-xs py-xs transition-colors duration-state-change">
+          <span class="material-symbols-outlined text-[20px]" aria-hidden="true">trending_up</span>
+          <span data-design-text-token="meta" class="font-meta text-meta text-text-secondary">Kroky</span>
+        </a>
+        <a href="../den/Den.html" aria-current="page" class="min-h-tap-min rounded-control bg-surface-active text-accent-primary flex flex-col items-center justify-center gap-xs py-xs">
+          <span class="material-symbols-outlined text-[20px]" aria-hidden="true">calendar_today</span>
+          <span data-design-text-token="meta" class="font-meta text-meta text-accent-primary">Deň</span>
+        </a>
+        <a href="../trening/Trening.html" class="min-h-tap-min rounded-control text-text-secondary hover:bg-surface-subtle flex flex-col items-center justify-center gap-xs py-xs transition-colors duration-state-change">
+          <span class="material-symbols-outlined text-[20px]" aria-hidden="true">fitness_center</span>
+          <span data-design-text-token="meta" class="font-meta text-meta text-text-secondary">Tréning</span>
+        </a>
+        <a href="../nastavenia/Nastavenia.html" class="min-h-tap-min rounded-control text-text-secondary hover:bg-surface-subtle flex flex-col items-center justify-center gap-xs py-xs transition-colors duration-state-change">
+          <span class="material-symbols-outlined text-[20px]" aria-hidden="true">settings</span>
+          <span data-design-text-token="meta" class="font-meta text-meta text-text-secondary">Nastavenia</span>
+        </a>
+      </div>
+    </nav>
+
+  </div>
+
+  <script>
+    (function () {
+      const note = document.getElementById('daily-note');
+      const counter = document.getElementById('note-counter');
+      if (note && counter) {
+        note.addEventListener('input', function () {
+          counter.textContent = note.value.length + '/400';
+        });
+      }
+
+      const btnSimple = document.getElementById('mode-simple');
+      const btnDetailed = document.getElementById('mode-detailed');
+      const detailedRows = document.querySelectorAll('.detailed-only');
+
+      function setMode(simple) {
+        btnSimple.setAttribute('aria-selected', simple ? 'true' : 'false');
+        btnDetailed.setAttribute('aria-selected', simple ? 'false' : 'true');
+        if (simple) {
+          btnSimple.classList.add('bg-surface-card', 'text-accent-primary', 'font-body-strong');
+          btnSimple.classList.remove('text-text-secondary');
+          btnDetailed.classList.remove('bg-surface-card', 'text-accent-primary', 'font-body-strong');
+          btnDetailed.classList.add('text-text-secondary');
+        } else {
+          btnDetailed.classList.add('bg-surface-card', 'text-accent-primary', 'font-body-strong');
+          btnDetailed.classList.remove('text-text-secondary');
+          btnSimple.classList.remove('bg-surface-card', 'text-accent-primary', 'font-body-strong');
+          btnSimple.classList.add('text-text-secondary');
+        }
+        detailedRows.forEach(function (el) {
+          el.hidden = simple;
+        });
+      }
+
+      btnSimple.addEventListener('click', function () { setMode(true); });
+      btnDetailed.addEventListener('click', function () { setMode(false); });
+    })();
+  </script>
+</body>
+</html>
