@@ -10,6 +10,7 @@ const AUTO_REFRESH_MS = 60000;
 const REQUEST_TIMEOUT_MS = 20000;
 const UNDO_WINDOW_MS = 6000;
 const DAY_CONFIRM_MS = 2600;
+const DAY_NOTE_MAX_LEN = 400;
 const TIMEZONE = 'Europe/Bratislava';
 
 const DAYS_SK = ['', 'Pondelok', 'Utorok', 'Streda', 'Štvrtok', 'Piatok', 'Sobota', 'Nedeľa'];
@@ -25,11 +26,71 @@ const DEFAULT_ENABLED_MODULES = [
   'navel_cm'
 ];
 
+const MIN_ENABLED_MODULES = ['steps', 'weight'];
+
+const DEFAULT_MODULE_ORDER = [
+  'steps',
+  'weight',
+  'kcal',
+  'sleep',
+  'protein_g',
+  'resting_hr',
+  'navel_cm',
+  'retention_flags',
+  'training',
+  'menstruation'
+];
+
 const DEFAULT_WORKOUT_LABELS = ['Full Body A', 'Full Body B', 'Full Body C'];
 
 const ALLOWED_ACTIVITY_PROFILES = ['steps_only', 'home_light', 'other_sport', 'gym'];
 const ALLOWED_DIET_MODES = ['flat', 'carb_cycling', '5_2_maintenance'];
 const ALLOWED_MEAL_STRUCTURES = ['batch_exact', 'hybrid_anchors', 'family_flexible'];
+const ALLOWED_GOAL_TYPES = ['redukcia', 'rekompozicia', 'objem', 'udrzanie'];
+const ALLOWED_COACH_TONES = ['kombinovany', 'podporny', 'analyticky', 'ultra_prisny'];
+const ALLOWED_SEX_VALUES = ['male', 'female', 'other'];
+const ALLOWED_CLIENT_CONFIG_KEYS = [
+  'client_label',
+  'goal_type',
+  'start_weight_kg',
+  'target_weight_kg',
+  'height_cm',
+  'birth_year',
+  'sex',
+  'goal_steps',
+  'max_steps',
+  'goal_kcal',
+  'maintenance_kcal',
+  'goal_protein_g',
+  'protein_min_g',
+  'protein_max_g',
+  'enabled_modules',
+  'moduleOrder',
+  'meal_structure',
+  'meal_mode',
+  'diet_mode',
+  'activity_profile',
+  'restaurant_lunch_mode',
+  'restaurant_lunch_per_week',
+  'adherence_min_days_14',
+  'whey_available',
+  'planned_workouts_per_week',
+  'training_split',
+  'workout_labels',
+  'coach_tone',
+  'report_folder_id',
+  'report_email'
+];
+const FORBIDDEN_CONFIG_KEYS = [
+  'token',
+  'STEPS_API_TOKEN',
+  'api_token',
+  'schema_version',
+  'api_version',
+  'version',
+  'cycle_start',
+  'timezone'
+];
 const ALLOWED_RESTAURANT_LUNCH_MODES = ['none', 'occasional', 'regular'];
 const ALLOWED_DAY_KINDS = ['deficit', 'maintenance', 'off_regime'];
 const ALLOWED_ANCHOR_MODES = ['anchor', 'estimate', 'none'];
@@ -80,8 +141,28 @@ const state = {
   clientLabel: '',
   coachTone: 'kombinovany',
   goalType: 'rekompozicia',
+  startWeightKg: null,
+  targetWeightKg: null,
+  heightCm: null,
+  birthYear: null,
+  sex: '',
+  reportFolderId: '',
+  reportEmail: '',
+  configPopulated: true,
+  onboardingCompleted: false,
+  onboardingDismissed: false,
+  onboardingOpen: false,
+  onboardingStep: 1,
+  onboardingMode: 'settings',
+  onboardingSaving: false,
+  onboardingDraft: null,
+  onboardingOpenedFromSetup: false,
+  pendingAutoOnboarding: false,
   activityProfile: 'steps_only',
   dietMode: 'flat',
+  serverMealStructure: 'hybrid_anchors',
+  userMealStructure: null,
+  hasUserMealStructureOverride: false,
   mealStructure: 'hybrid_anchors',
   maintenanceKcal: null,
   proteinMinG: null,
@@ -96,7 +177,11 @@ const state = {
   goal: 10000,
   maxSteps: 100000,
   goals: { steps: 10000, kcal: null, proteinG: null },
+  serverEnabledModules: DEFAULT_ENABLED_MODULES.slice(),
+  userEnabledModules: null,
+  hasUserModuleOverride: false,
   enabledModules: DEFAULT_ENABLED_MODULES.slice(),
+  moduleOrder: DEFAULT_MODULE_ORDER.slice(),
   todayKey: null,
   yesterdayKey: null,
   recentKeys: [],
@@ -144,11 +229,21 @@ const el = {
   tokenInput: document.getElementById('tokenInput'),
   setupError: document.getElementById('setupError'),
   setupSaveBtn: document.getElementById('setupSaveBtn'),
+  setupOnboardingBtn: document.getElementById('setupOnboardingBtn'),
+  setupModulesBtn: document.getElementById('setupModulesBtn'),
   setupCancelBtn: document.getElementById('setupCancelBtn'),
   setupClearBtn: document.getElementById('setupClearBtn'),
+  configExportBtn: document.getElementById('configExportBtn'),
+  configCopyBtn: document.getElementById('configCopyBtn'),
+  configImportFileInput: document.getElementById('configImportFileInput'),
+  configImportFileBtn: document.getElementById('configImportFileBtn'),
+  configImportTextarea: document.getElementById('configImportTextarea'),
+  configImportApplyBtn: document.getElementById('configImportApplyBtn'),
+  configBackupStatus: document.getElementById('configBackupStatus'),
 
   appScroll: document.getElementById('appScroll'),
   appView: document.getElementById('appView'),
+  appTopbar: document.getElementById('appTopbar'),
   statusDot: document.getElementById('statusDot'),
   statusText: document.getElementById('statusText'),
   clientLabel: document.getElementById('clientLabel'),
@@ -207,6 +302,13 @@ const el = {
   simpleNavelHint: document.getElementById('simpleNavelHint'),
   simpleNavelValue: document.getElementById('simpleNavelValue'),
 
+  detailedWeightCard: document.querySelector('#dayDetailedView > [data-module="weight"]'),
+  detailedKcalCard: document.querySelector('#dayDetailedView > [data-module="kcal"]'),
+  detailedSleepCards: Array.from(document.querySelectorAll('#dayDetailedView > [data-module="sleep"]')),
+  detailedProteinCard: document.querySelector('#dayDetailedView > [data-module="protein_g"]'),
+  detailedHrCard: document.querySelector('#dayDetailedView > [data-module="resting_hr"]'),
+  detailedNavelCard: document.querySelector('#dayDetailedView > [data-module="navel_cm"]'),
+
   weightHint: document.getElementById('weightHint'),
   weightValueBtn: document.getElementById('weightValueBtn'),
   weightValue: document.getElementById('weightValue'),
@@ -242,16 +344,48 @@ const el = {
   lunchEstimateText: document.getElementById('lunchEstimateText'),
   applyLunchEstimateBtn: document.getElementById('applyLunchEstimateBtn'),
 
+  optionalMacrosCard: document.getElementById('optionalMacrosCard'),
+  optCarbsInput: document.getElementById('optCarbsInput'),
+  optFatInput: document.getElementById('optFatInput'),
+
+  batchExactCard: document.getElementById('batchExactCard'),
+  batchExactHint: document.getElementById('batchExactHint'),
+  batchGoalSummary: document.getElementById('batchGoalSummary'),
+  mealSlotInputs: Array.from(document.querySelectorAll('[data-meal-slot]')),
+  mealSlotR: document.getElementById('mealSlotR'),
+  mealSlotO: document.getElementById('mealSlotO'),
+  mealSlotS: document.getElementById('mealSlotS'),
+  mealSlotV: document.getElementById('mealSlotV'),
+  mealCodesFallbackWrap: document.getElementById('mealCodesFallbackWrap'),
+  mealCodesRawInput: document.getElementById('mealCodesRawInput'),
+  batchPrimaryMacrosGrid: document.getElementById('batchPrimaryMacrosGrid'),
+  batchKcalField: document.getElementById('batchKcalField'),
+  batchProteinField: document.getElementById('batchProteinField'),
+  batchExtraMacrosDetails: document.getElementById('batchExtraMacrosDetails'),
+  batchKcalInput: document.getElementById('batchKcalInput'),
+  batchProteinInput: document.getElementById('batchProteinInput'),
+  batchCarbsInput: document.getElementById('batchCarbsInput'),
+  batchFatInput: document.getElementById('batchFatInput'),
+
   retentionCard: document.getElementById('retentionCard'),
   retentionHint: document.getElementById('retentionHint'),
   retentionRow: document.getElementById('retentionRow'),
   flagBtns: Array.from(document.querySelectorAll('#retentionRow .flag-chip[data-flag]')),
 
   dayDateLabel: document.getElementById('dayDateLabel'),
+  activityCard: document.getElementById('activityCard'),
   activityBtns: Array.from(document.querySelectorAll('#activityRow .seg-btn')),
   workoutRow: document.getElementById('workoutRow'),
 
   panelTraining: document.getElementById('panelTraining'),
+
+  dayModulesBar: document.getElementById('dayModulesBar'),
+  dayModulesBtn: document.getElementById('dayModulesBtn'),
+  dayModulesMeta: document.getElementById('dayModulesMeta'),
+
+  dayNoteCard: document.getElementById('dayNoteCard'),
+  dayNoteInput: document.getElementById('dayNoteInput'),
+  dayNoteCounter: document.getElementById('dayNoteCounter'),
 
   daySaveStatus: document.getElementById('daySaveStatus'),
   daySaveDot: document.getElementById('daySaveDot'),
@@ -286,6 +420,90 @@ const el = {
   reportActions: document.getElementById('reportActions'),
   reportDownloadBtn: document.getElementById('reportDownloadBtn'),
   reportDownloadHint: document.getElementById('reportDownloadHint'),
+
+  modulesModalBackdrop: document.getElementById('modulesModalBackdrop'),
+  modulesCloseBtn: document.getElementById('modulesCloseBtn'),
+  modulesStatusNote: document.getElementById('modulesStatusNote'),
+  modulesPresetMinBtn: document.getElementById('modulesPresetMinBtn'),
+  modulesPresetStandardBtn: document.getElementById('modulesPresetStandardBtn'),
+  modulesPresetAllBtn: document.getElementById('modulesPresetAllBtn'),
+  modulesList: document.getElementById('modulesList'),
+  moduleSubKcal: document.getElementById('moduleSub_kcal'),
+  moduleSubProtein: document.getElementById('moduleSub_protein_g'),
+  mealStructureBtns: Array.from(document.querySelectorAll('[data-meal-structure]')),
+  modulesResetBtn: document.getElementById('modulesResetBtn'),
+  moduleToggleInputs: Array.from(document.querySelectorAll('[data-module-toggle]')),
+  moduleMoveBtns: Array.from(document.querySelectorAll('[data-module-move]')),
+
+  onboardingModalBackdrop: document.getElementById('onboardingModalBackdrop'),
+  onboardingModalTitle: document.getElementById('onboardingModalTitle'),
+  onboardingModalSubtitle: document.getElementById('onboardingModalSubtitle'),
+  onboardingCloseBtn: document.getElementById('onboardingCloseBtn'),
+  onboardingStepTabs: [
+    document.getElementById('onboardingStepTab1'),
+    document.getElementById('onboardingStepTab2'),
+    document.getElementById('onboardingStepTab3')
+  ],
+  onboardingStepPanels: [
+    document.getElementById('onboardingStep1'),
+    document.getElementById('onboardingStep2'),
+    document.getElementById('onboardingStep3')
+  ],
+  onboardingForm: document.getElementById('onboardingForm'),
+  onbClientLabel: document.getElementById('onbClientLabel'),
+  onbGoalTypeBtns: Array.from(document.querySelectorAll('[data-onb-goal-type]')),
+  onbGoalSteps: document.getElementById('onbGoalSteps'),
+  onbValGoalSteps: document.getElementById('onbValGoalSteps'),
+  onbMaxSteps: document.getElementById('onbMaxSteps'),
+  onbValMaxSteps: document.getElementById('onbValMaxSteps'),
+  onbGoalKcal: document.getElementById('onbGoalKcal'),
+  onbValGoalKcal: document.getElementById('onbValGoalKcal'),
+  onbGoalProtein: document.getElementById('onbGoalProtein'),
+  onbValGoalProtein: document.getElementById('onbValGoalProtein'),
+  onbProteinMin: document.getElementById('onbProteinMin'),
+  onbValProteinMin: document.getElementById('onbValProteinMin'),
+  onbProteinMax: document.getElementById('onbProteinMax'),
+  onbValProteinMax: document.getElementById('onbValProteinMax'),
+  onbMaintenanceKcal: document.getElementById('onbMaintenanceKcal'),
+  onbValMaintenanceKcal: document.getElementById('onbValMaintenanceKcal'),
+  onbStartWeight: document.getElementById('onbStartWeight'),
+  onbValStartWeight: document.getElementById('onbValStartWeight'),
+  onbTargetWeight: document.getElementById('onbTargetWeight'),
+  onbValTargetWeight: document.getElementById('onbValTargetWeight'),
+  onbHeightCm: document.getElementById('onbHeightCm'),
+  onbValHeightCm: document.getElementById('onbValHeightCm'),
+  onbBirthYear: document.getElementById('onbBirthYear'),
+  onbValBirthYear: document.getElementById('onbValBirthYear'),
+  onbSexBtns: Array.from(document.querySelectorAll('[data-onb-sex]')),
+  onbPresetMinBtn: document.getElementById('onbPresetMinBtn'),
+  onbPresetStandardBtn: document.getElementById('onbPresetStandardBtn'),
+  onbPresetAllBtn: document.getElementById('onbPresetAllBtn'),
+  onbModulesList: document.getElementById('onbModulesList'),
+  onbModuleToggleInputs: Array.from(document.querySelectorAll('[data-onb-module-toggle]')),
+  onbModuleMoveBtns: Array.from(document.querySelectorAll('[data-onb-module-move]')),
+  onbMealModeBtns: Array.from(document.querySelectorAll('[data-onb-meal-mode]')),
+  onbDietModeBtns: Array.from(document.querySelectorAll('[data-onb-diet-mode]')),
+  onbRestaurantLunchModeBtns: Array.from(document.querySelectorAll('[data-onb-restaurant-lunch-mode]')),
+  onbRestaurantLunchPerWeek: document.getElementById('onbRestaurantLunchPerWeek'),
+  onbValRestaurantLunchPerWeek: document.getElementById('onbValRestaurantLunchPerWeek'),
+  onbAdherenceMinDays14: document.getElementById('onbAdherenceMinDays14'),
+  onbValAdherenceMinDays14: document.getElementById('onbValAdherenceMinDays14'),
+  onbWheyAvailable: document.getElementById('onbWheyAvailable'),
+  onbActivityProfileBtns: Array.from(document.querySelectorAll('[data-onb-activity-profile]')),
+  onbPlannedWorkouts: document.getElementById('onbPlannedWorkouts'),
+  onbValPlannedWorkouts: document.getElementById('onbValPlannedWorkouts'),
+  onbTrainingSplit: document.getElementById('onbTrainingSplit'),
+  onbWorkoutLabels: document.getElementById('onbWorkoutLabels'),
+  onbCoachToneBtns: Array.from(document.querySelectorAll('[data-onb-coach-tone]')),
+  onbReportFolderId: document.getElementById('onbReportFolderId'),
+  onbValReportFolderId: document.getElementById('onbValReportFolderId'),
+  onbReportEmail: document.getElementById('onbReportEmail'),
+  onbValReportEmail: document.getElementById('onbValReportEmail'),
+  onboardingValidationSummary: document.getElementById('onboardingValidationSummary'),
+  onboardingSyncStatus: document.getElementById('onboardingSyncStatus'),
+  onboardingBackBtn: document.getElementById('onboardingBackBtn'),
+  onboardingNextBtn: document.getElementById('onboardingNextBtn'),
+  onboardingSaveBtn: document.getElementById('onboardingSaveBtn'),
 
   modalBackdrop: document.getElementById('modalBackdrop'),
   modalTitle: document.getElementById('modalTitle'),
@@ -355,8 +573,8 @@ function formatSignedDecimal(val, unit) {
   return sign + abs + (unit ? ' ' + unit : '');
 }
 
-function normalizeEnabledModules(list) {
-  if (!Array.isArray(list)) return DEFAULT_ENABLED_MODULES.slice();
+function sanitizeEnabledModulesStrict(list) {
+  if (!Array.isArray(list)) return [];
   const valid = [];
   for (let i = 0; i < list.length; i++) {
     const id = typeof list[i] === 'string' ? list[i].trim() : '';
@@ -364,7 +582,108 @@ function normalizeEnabledModules(list) {
       valid.push(id);
     }
   }
+  return valid;
+}
+
+function normalizeEnabledModules(list) {
+  const valid = sanitizeEnabledModulesStrict(list);
   return valid.length > 0 ? valid : DEFAULT_ENABLED_MODULES.slice();
+}
+
+function areModuleSetsEqual(a, b) {
+  const listA = sanitizeEnabledModulesStrict(a);
+  const listB = sanitizeEnabledModulesStrict(b);
+  if (listA.length !== listB.length) return false;
+  for (let i = 0; i < listA.length; i++) {
+    if (listB.indexOf(listA[i]) === -1) return false;
+  }
+  return true;
+}
+
+function getAllModuleIds() {
+  return Object.keys(MODULE_REGISTRY);
+}
+
+function normalizeModuleOrder(raw) {
+  const out = [];
+  if (Array.isArray(raw)) {
+    for (let i = 0; i < raw.length; i++) {
+      const id = typeof raw[i] === 'string' ? raw[i].trim() : '';
+      if (id && Object.prototype.hasOwnProperty.call(MODULE_REGISTRY, id) && out.indexOf(id) === -1) {
+        out.push(id);
+      }
+    }
+  }
+  for (let i = 0; i < DEFAULT_MODULE_ORDER.length; i++) {
+    const id = DEFAULT_MODULE_ORDER[i];
+    if (out.indexOf(id) === -1) {
+      out.push(id);
+    }
+  }
+  return out;
+}
+
+function areModuleOrdersEqual(a, b) {
+  const listA = normalizeModuleOrder(a);
+  const listB = normalizeModuleOrder(b);
+  if (listA.length !== listB.length) return false;
+  for (let i = 0; i < listA.length; i++) {
+    if (listA[i] !== listB[i]) return false;
+  }
+  return true;
+}
+
+function isBatchExactMealStructure() {
+  return normalizeMealStructure(state.mealStructure) === 'batch_exact';
+}
+
+function isStandaloneKcalHidden() {
+  return isBatchExactMealStructure();
+}
+
+function isStandaloneProteinHidden() {
+  return isBatchExactMealStructure();
+}
+
+function buildUnifiedMacroDayPatch(rawPatch, currentDay) {
+  const patch = Object.assign({}, rawPatch);
+  const touchesMacro =
+    Object.prototype.hasOwnProperty.call(patch, 'kcal') ||
+    Object.prototype.hasOwnProperty.call(patch, 'proteinG') ||
+    Object.prototype.hasOwnProperty.call(patch, 'carbsG') ||
+    Object.prototype.hasOwnProperty.call(patch, 'fatG') ||
+    Object.prototype.hasOwnProperty.call(patch, 'mealCodes');
+  if (touchesMacro && currentDay) {
+    if (!Object.prototype.hasOwnProperty.call(patch, 'kcal')) {
+      const existingKcal = toFiniteOrNull(currentDay.kcal);
+      if (existingKcal !== null) {
+        patch.kcal = Math.round(existingKcal);
+      }
+    }
+    if (!Object.prototype.hasOwnProperty.call(patch, 'proteinG')) {
+      const existingProtein = toFiniteOrNull(currentDay.proteinG);
+      if (existingProtein !== null) {
+        patch.proteinG = Math.round(existingProtein);
+      }
+    }
+  }
+  return patch;
+}
+
+function normalizeDayNoteText(raw) {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  return trimmed.slice(0, DAY_NOTE_MAX_LEN);
+}
+
+function buildDayNotePatch(rawNote, currentDay) {
+  const next = normalizeDayNoteText(rawNote);
+  const prev = currentDay && typeof currentDay.note === 'string'
+    ? normalizeDayNoteText(currentDay.note)
+    : null;
+  if (prev === next) return null;
+  return { note: next };
 }
 
 function normalizeWorkoutLabels(raw) {
@@ -416,6 +735,55 @@ function normalizeMealStructure(raw) {
   return normalizeEnum(raw, ALLOWED_MEAL_STRUCTURES, 'hybrid_anchors');
 }
 
+function cleanMealSlotValue(raw) {
+  if (typeof raw !== 'string') return '';
+  return raw.replace(/\|/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 28);
+}
+
+function serializeMealSlots(slots) {
+  if (!slots || typeof slots !== 'object') return null;
+  const parts = [
+    cleanMealSlotValue(slots.r),
+    cleanMealSlotValue(slots.o),
+    cleanMealSlotValue(slots.s),
+    cleanMealSlotValue(slots.v)
+  ].filter(Boolean);
+  if (parts.length === 0) return null;
+  return parts.join(' | ').slice(0, 120);
+}
+
+function matchMealSlotKey(token) {
+  const t = typeof token === 'string' ? token.trim() : '';
+  if (!t) return null;
+  if (/^R(?:\d|[\s:\-–]|$)/i.test(t)) return 'r';
+  if (/^O(?:\d|[\s:\-–]|$)/i.test(t)) return 'o';
+  if (/^(?:S(?:W|A)?\d|S(?:[\s:\-–]|$))/i.test(t)) return 's';
+  if (/^V(?:\d|[\s:\-–]|$)/i.test(t)) return 'v';
+  return null;
+}
+
+function parseMealCodesToSlots(raw) {
+  const result = { r: '', o: '', s: '', v: '', fallbackRaw: '' };
+  if (typeof raw !== 'string' || !raw.trim()) return result;
+  const trimmed = raw.trim().slice(0, 120);
+  const parts = trimmed.split('|').map(p => p.trim()).filter(Boolean);
+  if (parts.length === 0) return result;
+  const parsed = { r: '', o: '', s: '', v: '' };
+  for (let i = 0; i < parts.length; i++) {
+    const key = matchMealSlotKey(parts[i]);
+    if (!key || parsed[key]) {
+      result.fallbackRaw = trimmed;
+      return result;
+    }
+    parsed[key] = parts[i].slice(0, 28);
+  }
+  result.r = parsed.r;
+  result.o = parsed.o;
+  result.s = parsed.s;
+  result.v = parsed.v;
+  return result;
+}
+
 function normalizeRestaurantLunchMode(raw) {
   return normalizeEnum(raw, ALLOWED_RESTAURANT_LUNCH_MODES, 'none');
 }
@@ -424,6 +792,471 @@ function normalizeAdherenceMinDays14(raw) {
   const num = toFiniteOrNull(raw);
   if (num === null) return 11;
   return Math.max(1, Math.min(14, Math.round(num)));
+}
+
+function validateOnboardingField(fieldName, rawValue, maxStepsCap) {
+  const stepCap = (typeof maxStepsCap === 'number' && isFinite(maxStepsCap) && maxStepsCap >= 100)
+    ? Math.round(maxStepsCap)
+    : 100000;
+  if (rawValue === null || rawValue === undefined) {
+    return { valid: true, value: null, message: '' };
+  }
+  const str = String(rawValue).trim();
+  if (!str) {
+    return { valid: true, value: fieldName === 'sex' ? '' : null, message: '' };
+  }
+
+  if (fieldName === 'client_label' || fieldName === 'training_split') {
+    return { valid: true, value: str.slice(0, 60), message: '' };
+  }
+
+  if (fieldName === 'workout_labels') {
+    const items = str.split(',').map(s => s.trim().slice(0, 60)).filter(Boolean);
+    const unique = [];
+    for (let i = 0; i < items.length; i++) {
+      if (unique.indexOf(items[i]) === -1) unique.push(items[i]);
+      if (unique.length >= 12) break;
+    }
+    return { valid: true, value: unique.length > 0 ? unique.join(', ') : null, message: '' };
+  }
+
+  if (fieldName === 'goal_steps' || fieldName === 'steps') {
+    if (!/^\d+$/.test(str)) {
+      return { valid: false, value: null, message: 'Zadaj celé číslo 100–' + formatNum(stepCap) + '.' };
+    }
+    const n = parseInt(str, 10);
+    if (n < 100 || n > stepCap) {
+      return { valid: false, value: null, message: 'Rozsah krokov: 100–' + formatNum(stepCap) + '.' };
+    }
+    return { valid: true, value: n, message: '' };
+  }
+
+  if (fieldName === 'max_steps') {
+    if (!/^\d+$/.test(str)) {
+      return { valid: false, value: null, message: 'Zadaj celé číslo 1 000–500 000.' };
+    }
+    const n = parseInt(str, 10);
+    if (n < 1000 || n > 500000) {
+      return { valid: false, value: null, message: 'Rozsah: 1 000–500 000 krokov.' };
+    }
+    return { valid: true, value: n, message: '' };
+  }
+
+  if (fieldName === 'goal_kcal' || fieldName === 'maintenance_kcal') {
+    if (!/^\d+$/.test(str)) {
+      return { valid: false, value: null, message: 'Zadaj celé číslo 500–12 000 kcal.' };
+    }
+    const n = parseInt(str, 10);
+    if (n < 500 || n > 12000) {
+      return { valid: false, value: null, message: 'Rozsah: 500–12 000 kcal.' };
+    }
+    return { valid: true, value: n, message: '' };
+  }
+
+  if (fieldName === 'goal_protein_g' || fieldName === 'protein_min_g' || fieldName === 'protein_max_g') {
+    if (!/^\d+$/.test(str)) {
+      return { valid: false, value: null, message: 'Zadaj celé číslo 20–500 g.' };
+    }
+    const n = parseInt(str, 10);
+    if (n < 20 || n > 500) {
+      return { valid: false, value: null, message: 'Rozsah: 20–500 g.' };
+    }
+    return { valid: true, value: n, message: '' };
+  }
+
+  if (fieldName === 'start_weight_kg' || fieldName === 'target_weight_kg') {
+    const cleaned = str.replace(',', '.');
+    if (!/^\d+(?:\.\d{1,2})?$/.test(cleaned)) {
+      return { valid: false, value: null, message: 'Zadaj váhu 30–250 kg.' };
+    }
+    const n = Math.round(parseFloat(cleaned) * 10) / 10;
+    if (!isFinite(n) || n < 30 || n > 250) {
+      return { valid: false, value: null, message: 'Rozsah: 30–250 kg.' };
+    }
+    return { valid: true, value: n, message: '' };
+  }
+
+  if (fieldName === 'height_cm') {
+    if (!/^\d+$/.test(str)) {
+      return { valid: false, value: null, message: 'Zadaj výšku 100–250 cm.' };
+    }
+    const n = parseInt(str, 10);
+    if (n < 100 || n > 250) {
+      return { valid: false, value: null, message: 'Rozsah: 100–250 cm.' };
+    }
+    return { valid: true, value: n, message: '' };
+  }
+
+  if (fieldName === 'birth_year') {
+    if (!/^\d{4}$/.test(str)) {
+      return { valid: false, value: null, message: 'Zadaj 4-ciferný rok 1920–2020.' };
+    }
+    const n = parseInt(str, 10);
+    if (n < 1920 || n > 2020) {
+      return { valid: false, value: null, message: 'Rozsah: 1920–2020.' };
+    }
+    return { valid: true, value: n, message: '' };
+  }
+
+  if (fieldName === 'sex') {
+    const mapped = normalizeSex(str);
+    const low = str.toLowerCase();
+    if (!mapped && low !== 'none' && low !== 'unspecified' && low !== 'neuvedene' && low !== 'neuvedené') {
+      return { valid: false, value: '', message: 'Vyber Muž, Žena, Iné alebo nechaj prázdne.' };
+    }
+    return { valid: true, value: mapped, message: '' };
+  }
+
+  if (fieldName === 'planned_workouts_per_week' || fieldName === 'restaurant_lunch_per_week') {
+    if (!/^\d+$/.test(str)) {
+      return { valid: false, value: null, message: 'Zadaj celé číslo 0–14.' };
+    }
+    const n = parseInt(str, 10);
+    if (n < 0 || n > 14) {
+      return { valid: false, value: null, message: 'Rozsah: 0–14.' };
+    }
+    return { valid: true, value: n, message: '' };
+  }
+
+  if (fieldName === 'adherence_min_days_14') {
+    if (!/^\d+$/.test(str)) {
+      return { valid: false, value: null, message: 'Zadaj celé číslo 1–14.' };
+    }
+    const n = parseInt(str, 10);
+    if (n < 1 || n > 14) {
+      return { valid: false, value: null, message: 'Rozsah: 1–14 dní.' };
+    }
+    return { valid: true, value: n, message: '' };
+  }
+
+  if (fieldName === 'report_folder_id') {
+    if (!/^[a-zA-Z0-9_][a-zA-Z0-9_-]{9,127}$/.test(str)) {
+      return { valid: false, value: null, message: 'Zadaj platné Drive ID (10–128 znakov A-Z, 0-9, _, -).' };
+    }
+    return { valid: true, value: str, message: '' };
+  }
+
+  if (fieldName === 'report_email') {
+    if (str.length > 120 || !/^[^\s@=+\-]+[^\s@]*@[^\s@]+\.[^\s@]+$/.test(str)) {
+      return { valid: false, value: null, message: 'Zadaj platnú e-mailovú adresu.' };
+    }
+    return { valid: true, value: str, message: '' };
+  }
+
+  return { valid: true, value: str, message: '' };
+}
+
+function normalizeSex(raw) {
+  if (raw === null || raw === undefined) return '';
+  const s = String(raw).trim().toLowerCase()
+    .replace(/[áä]/g, 'a').replace(/[č]/g, 'c').replace(/[ď]/g, 'd')
+    .replace(/[é]/g, 'e').replace(/[í]/g, 'i').replace(/[ĺľ]/g, 'l')
+    .replace(/[ň]/g, 'n').replace(/[óô]/g, 'o').replace(/[ŕ]/g, 'r')
+    .replace(/[š]/g, 's').replace(/[ť]/g, 't').replace(/[ú]/g, 'u')
+    .replace(/[ý]/g, 'y').replace(/[ž]/g, 'z');
+  if (!s || s === 'none' || s === 'unspecified' || s === 'neuvedene') return '';
+  if (s === 'male' || s === 'm' || s === 'muz') return 'male';
+  if (s === 'female' || s === 'f' || s === 'z' || s === 'zena') return 'female';
+  if (s === 'other' || s === 'ine' || s === 'x') return 'other';
+  return '';
+}
+
+function buildSafeSetConfigPatch(rawInput, maxStepsCap) {
+  const srcRaw = rawInput && typeof rawInput === 'object' ? rawInput : {};
+  const src = Object.assign({}, srcRaw);
+  // Podpora aliasov goal -> goal_type, steps -> goal_steps, meal_mode -> meal_structure
+  if (!Object.prototype.hasOwnProperty.call(src, 'goal_type') && Object.prototype.hasOwnProperty.call(src, 'goal')) {
+    src.goal_type = src.goal;
+  }
+  if (!Object.prototype.hasOwnProperty.call(src, 'goal_steps') && Object.prototype.hasOwnProperty.call(src, 'steps')) {
+    src.goal_steps = src.steps;
+  }
+  if (!Object.prototype.hasOwnProperty.call(src, 'meal_structure') && Object.prototype.hasOwnProperty.call(src, 'meal_mode')) {
+    src.meal_structure = src.meal_mode;
+  }
+
+  const patch = {};
+  let stepCap = (typeof maxStepsCap === 'number' && isFinite(maxStepsCap) && maxStepsCap >= 100)
+    ? Math.round(maxStepsCap)
+    : 100000;
+
+  if (Object.prototype.hasOwnProperty.call(src, 'max_steps')) {
+    const preMax = validateOnboardingField('max_steps', src.max_steps, stepCap);
+    if (preMax.valid && preMax.value !== null) {
+      stepCap = preMax.value;
+    }
+  }
+
+  for (let i = 0; i < ALLOWED_CLIENT_CONFIG_KEYS.length; i++) {
+    const key = ALLOWED_CLIENT_CONFIG_KEYS[i];
+    if (key === 'meal_mode') continue;
+    if (FORBIDDEN_CONFIG_KEYS.indexOf(key) !== -1) continue;
+    if (!Object.prototype.hasOwnProperty.call(src, key)) continue;
+    const rawVal = src[key];
+
+    if (key === 'client_label' || key === 'training_split') {
+      patch[key] = typeof rawVal === 'string' ? rawVal.trim().slice(0, 60) : '';
+    } else if (key === 'workout_labels') {
+      const list = Array.isArray(rawVal) ? rawVal : (typeof rawVal === 'string' ? rawVal.split(',') : []);
+      const cleanLabels = [];
+      for (let wl = 0; wl < list.length; wl++) {
+        const s = typeof list[wl] === 'string' ? list[wl].trim().slice(0, 60) : '';
+        if (s && cleanLabels.indexOf(s) === -1) {
+          cleanLabels.push(s);
+          if (cleanLabels.length >= 12) break;
+        }
+      }
+      if (cleanLabels.length > 0) patch.workout_labels = cleanLabels.join(', ');
+    } else if (key === 'goal_type') {
+      const gt = normalizeEnumOrNull(rawVal, ALLOWED_GOAL_TYPES);
+      if (gt) patch.goal_type = gt;
+    } else if (key === 'coach_tone') {
+      const ct = normalizeEnumOrNull(rawVal, ALLOWED_COACH_TONES);
+      if (ct) patch.coach_tone = ct;
+    } else if (key === 'meal_structure') {
+      const ms = normalizeEnumOrNull(rawVal, ALLOWED_MEAL_STRUCTURES);
+      if (ms) patch.meal_structure = ms;
+    } else if (key === 'diet_mode') {
+      const dm = normalizeEnumOrNull(rawVal, ALLOWED_DIET_MODES);
+      if (dm) patch.diet_mode = dm;
+    } else if (key === 'activity_profile') {
+      const ap = normalizeEnumOrNull(rawVal, ALLOWED_ACTIVITY_PROFILES);
+      if (ap) patch.activity_profile = ap;
+    } else if (key === 'restaurant_lunch_mode') {
+      const rlm = normalizeEnumOrNull(rawVal, ['none', 'occasional', 'regular']);
+      if (rlm) patch.restaurant_lunch_mode = rlm;
+    } else if (key === 'sex') {
+      const resSex = validateOnboardingField('sex', rawVal, stepCap);
+      if (resSex.valid) patch.sex = resSex.value;
+    } else if (key === 'whey_available') {
+      if (typeof rawVal === 'boolean') {
+        patch.whey_available = rawVal;
+      } else if (typeof rawVal === 'string') {
+        const w = rawVal.trim().toLowerCase();
+        if (w === 'true' || w === '1' || w === 'ano' || w === 'áno') patch.whey_available = true;
+        else if (w === 'false' || w === '0' || w === 'nie') patch.whey_available = false;
+      }
+    } else if (key === 'enabled_modules') {
+      const mods = sanitizeEnabledModulesStrict(Array.isArray(rawVal) ? rawVal : (typeof rawVal === 'string' ? rawVal.split(',') : []));
+      if (mods.length > 0) patch.enabled_modules = mods;
+    } else if (key === 'moduleOrder') {
+      patch.moduleOrder = normalizeModuleOrder(rawVal);
+    } else if (
+      key === 'goal_steps' ||
+      key === 'max_steps' ||
+      key === 'goal_kcal' ||
+      key === 'maintenance_kcal' ||
+      key === 'goal_protein_g' ||
+      key === 'protein_min_g' ||
+      key === 'protein_max_g' ||
+      key === 'start_weight_kg' ||
+      key === 'target_weight_kg' ||
+      key === 'height_cm' ||
+      key === 'birth_year' ||
+      key === 'planned_workouts_per_week' ||
+      key === 'restaurant_lunch_per_week' ||
+      key === 'adherence_min_days_14'
+    ) {
+      const res = validateOnboardingField(key, rawVal, stepCap);
+      if (res.valid) {
+        if (res.value !== null) {
+          patch[key] = res.value;
+        } else if (
+          key === 'maintenance_kcal' ||
+          key === 'protein_min_g' ||
+          key === 'protein_max_g' ||
+          key === 'start_weight_kg' ||
+          key === 'target_weight_kg' ||
+          key === 'height_cm' ||
+          key === 'birth_year' ||
+          key === 'restaurant_lunch_per_week'
+        ) {
+          patch[key] = null;
+        }
+      }
+    } else if (key === 'report_folder_id' || key === 'report_email') {
+      const resTxt = validateOnboardingField(key, rawVal, stepCap);
+      if (resTxt.valid) {
+        patch[key] = resTxt.value === null ? '' : resTxt.value;
+      }
+    }
+  }
+
+  if (
+    typeof patch.protein_min_g === 'number' &&
+    typeof patch.protein_max_g === 'number' &&
+    patch.protein_min_g > patch.protein_max_g
+  ) {
+    delete patch.protein_min_g;
+    delete patch.protein_max_g;
+  }
+
+  return patch;
+}
+
+function isConfigUnpopulated(data) {
+  if (!data || typeof data !== 'object') return false;
+  if (data.configPopulated === false) return true;
+  if (data.configPopulated === true) return false;
+  const lbl = typeof data.clientLabel === 'string' ? data.clientLabel.trim() : '';
+  const hasLabel = Boolean(lbl && lbl !== 'Klient');
+  const hasExtras = Boolean(
+    toFiniteOrNull(data.maintenanceKcal) !== null ||
+    toFiniteOrNull(data.proteinMinG) !== null ||
+    toFiniteOrNull(data.proteinMaxG) !== null ||
+    toFiniteOrNull(data.startWeightKg) !== null ||
+    toFiniteOrNull(data.targetWeightKg) !== null ||
+    toFiniteOrNull(data.heightCm) !== null ||
+    toFiniteOrNull(data.birthYear) !== null ||
+    Boolean(normalizeSex(data.sex))
+  );
+  return !hasLabel && !hasExtras;
+}
+
+function buildConfigSnapshotExport(srcState) {
+  const s = srcState && typeof srcState === 'object' ? srcState : {};
+  const goals = s.goals && typeof s.goals === 'object' ? s.goals : {};
+  const fallbackMods = ['steps', 'weight', 'sleep', 'training', 'kcal', 'retention_flags', 'navel_cm'];
+  const enabledMods = sanitizeEnabledModulesStrict(
+    Array.isArray(s.enabledModules) ? s.enabledModules : fallbackMods
+  );
+  const rawSteps = toFiniteOrNull(goals.steps) !== null ? toFiniteOrNull(goals.steps) : toFiniteOrNull(s.goal);
+  const rawKcal = toFiniteOrNull(goals.kcal);
+  const rawProtein = toFiniteOrNull(goals.proteinG);
+  const rawMaxSteps = toFiniteOrNull(s.maxSteps);
+  const rawHeight = toFiniteOrNull(s.heightCm);
+  const rawBirthYear = toFiniteOrNull(s.birthYear);
+  const rawMaint = toFiniteOrNull(s.maintenanceKcal);
+  const rawProtMin = toFiniteOrNull(s.proteinMinG);
+  const rawProtMax = toFiniteOrNull(s.proteinMaxG);
+  const rawLunchWeek = toFiniteOrNull(s.restaurantLunchPerWeek);
+  const rawAdherence = toFiniteOrNull(s.adherenceMinDays14);
+  const rawWorkouts = toFiniteOrNull(s.plannedWorkoutsPerWeek);
+
+  const workoutLabelsArr = Array.isArray(s.workoutLabels)
+    ? s.workoutLabels.map(x => (typeof x === 'string' ? x.trim().slice(0, 60) : '')).filter(Boolean)
+    : (typeof s.workoutLabels === 'string'
+      ? s.workoutLabels.split(',').map(x => x.trim().slice(0, 60)).filter(Boolean)
+      : []);
+
+  // Striktne len povolené polia Config (nikdy apiUrl, token, Data, Sets ani Body_Measures)
+  const configObj = {
+    client_label: typeof s.clientLabel === 'string' ? s.clientLabel.trim().slice(0, 60) : '',
+    goal_type: normalizeEnumOrNull(s.goalType, ALLOWED_GOAL_TYPES) || 'rekompozicia',
+    start_weight_kg: toFiniteOrNull(s.startWeightKg),
+    target_weight_kg: toFiniteOrNull(s.targetWeightKg),
+    height_cm: rawHeight !== null ? Math.round(rawHeight) : null,
+    birth_year: rawBirthYear !== null ? Math.round(rawBirthYear) : null,
+    sex: normalizeSex(s.sex),
+    goal_steps: rawSteps !== null ? Math.round(rawSteps) : 10000,
+    max_steps: rawMaxSteps !== null ? Math.round(rawMaxSteps) : 100000,
+    goal_kcal: rawKcal !== null ? Math.round(rawKcal) : null,
+    maintenance_kcal: rawMaint !== null ? Math.round(rawMaint) : null,
+    goal_protein_g: rawProtein !== null ? Math.round(rawProtein) : null,
+    protein_min_g: rawProtMin !== null ? Math.round(rawProtMin) : null,
+    protein_max_g: rawProtMax !== null ? Math.round(rawProtMax) : null,
+    enabled_modules: enabledMods.length > 0 ? enabledMods : fallbackMods.slice(),
+    moduleOrder: normalizeModuleOrder(s.moduleOrder),
+    meal_structure: normalizeEnumOrNull(s.mealStructure, ALLOWED_MEAL_STRUCTURES) || 'hybrid_anchors',
+    diet_mode: normalizeEnumOrNull(s.dietMode, ALLOWED_DIET_MODES) || 'flat',
+    activity_profile: normalizeEnumOrNull(s.activityProfile, ALLOWED_ACTIVITY_PROFILES) || 'steps_only',
+    restaurant_lunch_mode: normalizeEnumOrNull(s.restaurantLunchMode, ['none', 'occasional', 'regular']) || 'none',
+    restaurant_lunch_per_week: rawLunchWeek !== null ? Math.max(0, Math.min(14, Math.round(rawLunchWeek))) : 0,
+    adherence_min_days_14: rawAdherence !== null ? Math.max(1, Math.min(14, Math.round(rawAdherence))) : 11,
+    whey_available: Boolean(s.wheyAvailable),
+    planned_workouts_per_week: rawWorkouts !== null ? Math.max(0, Math.min(14, Math.round(rawWorkouts))) : 3,
+    training_split: typeof s.trainingSplit === 'string' && s.trainingSplit.trim() ? s.trainingSplit.trim().slice(0, 60) : 'Full Body',
+    workout_labels: workoutLabelsArr.length > 0 ? workoutLabelsArr.join(', ') : '',
+    coach_tone: normalizeEnumOrNull(s.coachTone, ALLOWED_COACH_TONES) || 'kombinovany',
+    report_folder_id: typeof s.reportFolderId === 'string' ? s.reportFolderId.trim().slice(0, 128) : '',
+    report_email: typeof s.reportEmail === 'string' ? s.reportEmail.trim().slice(0, 120) : ''
+  };
+
+  return {
+    schema_version: 'kroky_config_v1',
+    saved_at: new Date().toISOString(),
+    config: configObj
+  };
+}
+
+function parseConfigSnapshotImport(rawInput, maxStepsCap) {
+  let parsed = null;
+  if (typeof rawInput === 'string') {
+    const trimmed = rawInput.trim();
+    if (!trimmed) {
+      return { ok: false, error: 'Vlož JSON snapshot konfigurácie alebo vyber .json súbor.' };
+    }
+    try {
+      parsed = JSON.parse(trimmed);
+    } catch (_) {
+      return { ok: false, error: 'Neplatný JSON formát súboru konfigurácie.' };
+    }
+  } else if (rawInput && typeof rawInput === 'object' && !Array.isArray(rawInput)) {
+    parsed = rawInput;
+  } else {
+    return { ok: false, error: 'Neplatný vstup pre obnovenie konfigurácie.' };
+  }
+
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    return { ok: false, error: 'Snapshot konfigurácie musí byť JSON objekt.' };
+  }
+
+  let sourceObj = parsed;
+  if (Object.prototype.hasOwnProperty.call(parsed, 'config')) {
+    if (!parsed.config || typeof parsed.config !== 'object' || Array.isArray(parsed.config)) {
+      return { ok: false, error: 'Pole "config" v JSON snapshotu musí byť objekt.' };
+    }
+    sourceObj = parsed.config;
+  }
+
+  const aliasToCanonical = {
+    goal: 'goal_type',
+    steps: 'goal_steps',
+    meal_mode: 'meal_structure'
+  };
+  const filteredInput = {};
+  const ignoredKeys = [];
+  const rawKeys = Object.keys(sourceObj);
+
+  for (let i = 0; i < rawKeys.length; i++) {
+    const k = rawKeys[i];
+    if (FORBIDDEN_CONFIG_KEYS.indexOf(k) !== -1) {
+      ignoredKeys.push(k);
+      continue;
+    }
+    const mappedKey = aliasToCanonical[k] || k;
+    if (ALLOWED_CLIENT_CONFIG_KEYS.indexOf(mappedKey) === -1) {
+      ignoredKeys.push(k);
+      continue;
+    }
+    const v = sourceObj[k];
+    // Neprítomné alebo prázdne polia nikdy potichu nevypínajú enabled_modules ani nemažú existujúce ciele
+    if (v === null || v === undefined) continue;
+    if (typeof v === 'string' && !v.trim()) continue;
+    if (Array.isArray(v) && v.length === 0) continue;
+
+    filteredInput[k] = v;
+  }
+
+  const patch = buildSafeSetConfigPatch(filteredInput, maxStepsCap);
+  const appliedKeys = Object.keys(patch);
+  if (appliedKeys.length === 0) {
+    return {
+      ok: false,
+      error: 'V JSON sa nenašli žiadne platné konfiguračné polia na obnovenie.',
+      ignoredKeys: ignoredKeys
+    };
+  }
+
+  return {
+    ok: true,
+    schemaVersion: typeof parsed.schema_version === 'string' ? parsed.schema_version.trim() : null,
+    savedAt: typeof parsed.saved_at === 'string' ? parsed.saved_at.trim() : null,
+    patch: patch,
+    appliedKeys: appliedKeys,
+    appliedCount: appliedKeys.length,
+    ignoredKeys: ignoredKeys
+  };
 }
 
 function parseLunchFlags(raw) {
@@ -483,7 +1316,9 @@ function getProfile() {
     proteinMaxG: toFiniteOrNull(state.proteinMaxG),
     restaurantLunchMode: normalizeRestaurantLunchMode(state.restaurantLunchMode),
     adherenceMinDays14: normalizeAdherenceMinDays14(state.adherenceMinDays14),
-    coachTone: typeof state.coachTone === 'string' && state.coachTone.trim() ? state.coachTone.trim() : 'kombinovany'
+    coachTone: typeof state.coachTone === 'string' && state.coachTone.trim() ? state.coachTone.trim() : 'kombinovany',
+    sex: normalizeSex(state.sex),
+    birthYear: toFiniteOrNull(state.birthYear)
   };
 }
 
@@ -593,6 +1428,12 @@ function normalizeDayObject(raw, key, todayKey) {
     highSaltCarbs: Boolean(raw.highSaltCarbs),
     alcohol: Boolean(raw.alcohol),
     menstruation: Boolean(raw.menstruation),
+    carbsG: toFiniteOrNull(raw.carbsG),
+    fatG: toFiniteOrNull(raw.fatG),
+    mealCodes: typeof raw.mealCodes === 'string' && raw.mealCodes.trim()
+      ? raw.mealCodes.trim().slice(0, 120)
+      : null,
+    note: normalizeDayNoteText(raw.note),
     dayKind: normalizeEnumOrNull(raw.dayKind, ALLOWED_DAY_KINDS),
     anchorBreakfast: normalizeEnumOrNull(raw.anchorBreakfast, ALLOWED_ANCHOR_MODES),
     anchorDinner: normalizeEnumOrNull(raw.anchorDinner, ALLOWED_ANCHOR_MODES),
@@ -688,6 +1529,10 @@ function makeEmptyDay(key, todayKey) {
     highSaltCarbs: false,
     alcohol: false,
     menstruation: false,
+    carbsG: null,
+    fatG: null,
+    mealCodes: null,
+    note: null,
     dayKind: null,
     anchorBreakfast: null,
     anchorDinner: null,
@@ -821,6 +1666,7 @@ function tryConsumeSetupHash() {
     if (!apiUrl || token.length < MIN_TOKEN_LENGTH) return false;
 
     saveConfig({ apiUrl: apiUrl, token: token });
+    state.pendingAutoOnboarding = true;
     return true;
   } catch (_) {
     try {
@@ -889,9 +1735,22 @@ function saveSnapshot() {
       clientLabel: state.clientLabel,
       coachTone: state.coachTone,
       goalType: state.goalType,
+      startWeightKg: state.startWeightKg,
+      targetWeightKg: state.targetWeightKg,
+      heightCm: state.heightCm,
+      birthYear: state.birthYear,
+      sex: state.sex,
+      reportFolderId: state.reportFolderId,
+      reportEmail: state.reportEmail,
+      configPopulated: Boolean(state.configPopulated),
+      onboardingCompleted: Boolean(state.onboardingCompleted),
+      onboardingDismissed: Boolean(state.onboardingDismissed),
       activityProfile: state.activityProfile,
       dietMode: state.dietMode,
       mealStructure: state.mealStructure,
+      serverMealStructure: state.serverMealStructure,
+      userMealStructure: state.hasUserMealStructureOverride ? state.userMealStructure : null,
+      hasUserMealStructureOverride: Boolean(state.hasUserMealStructureOverride),
       maintenanceKcal: state.maintenanceKcal,
       proteinMinG: state.proteinMinG,
       proteinMaxG: state.proteinMaxG,
@@ -906,7 +1765,12 @@ function saveSnapshot() {
       maxSteps: state.maxSteps,
       goals: state.goals,
       enabledModules: state.enabledModules,
-      todayKey: state.todayKey,
+      serverEnabledModules: state.serverEnabledModules,
+      userEnabledModules: state.hasUserModuleOverride ? state.userEnabledModules : null,
+      hasUserModuleOverride: Boolean(state.hasUserModuleOverride),
+      moduleOrder: normalizeModuleOrder(state.moduleOrder),
+      hasData: Boolean(state.hasSnapshot),
+      todayKey: state.todayKey || getLocalTodayKey(),
       yesterdayKey: state.yesterdayKey,
       recentKeys: state.recentKeys,
       days: state.serverDays,
@@ -1049,12 +1913,16 @@ function getPreviousWeightBefore(dateKey) {
 }
 
 function showSetup(errorMessage, canCancel) {
+  closeOnboardingModal(false);
+  closeModulesModal(false);
   closeReportModal(false);
   closeSimpleEditor(false);
   closeModal(false);
   el.appView.hidden = true;
   el.bottomNav.hidden = true;
+  el.bottomNav.setAttribute('aria-hidden', 'true');
   el.setupView.hidden = false;
+  document.body.classList.remove('is-training-mode');
   document.body.classList.add('setup-open');
 
   el.apiUrlInput.value = state.config ? state.config.apiUrl : el.apiUrlInput.value;
@@ -1074,10 +1942,13 @@ function showSetup(errorMessage, canCancel) {
 }
 
 function showApp() {
+  const inTraining = isTrainingTabVisible() && state.activeTab === 'training';
   el.setupView.hidden = true;
   el.appView.hidden = false;
-  el.bottomNav.hidden = false;
+  el.bottomNav.hidden = inTraining;
+  el.bottomNav.setAttribute('aria-hidden', inTraining ? 'true' : 'false');
   document.body.classList.remove('setup-open');
+  document.body.classList.toggle('is-training-mode', inTraining);
 }
 
 function setSync(text, kind) {
@@ -1133,6 +2004,160 @@ function renderDaySaveStatus() {
   el.daySaveStatus.hidden = true;
 }
 
+function syncChildOrder(container, desiredNodes, beforeNode) {
+  if (!container || !Array.isArray(desiredNodes) || desiredNodes.length === 0) return;
+  const filtered = desiredNodes.filter(Boolean);
+  if (filtered.length === 0) return;
+  if (beforeNode) {
+    let cursor = beforeNode.previousElementSibling;
+    let alreadyOrdered = true;
+    for (let i = filtered.length - 1; i >= 0; i--) {
+      if (cursor !== filtered[i]) {
+        alreadyOrdered = false;
+        break;
+      }
+      cursor = cursor ? cursor.previousElementSibling : null;
+    }
+    if (!alreadyOrdered) {
+      filtered.forEach(node => container.insertBefore(node, beforeNode));
+    }
+    return;
+  }
+  const currentChildren = Array.from(container.children);
+  const same = currentChildren.length === filtered.length && filtered.every((node, idx) => currentChildren[idx] === node);
+  if (!same) {
+    filtered.forEach(node => container.appendChild(node));
+  }
+}
+
+function isSharedDayCard(node) {
+  if (!node || !node.classList) return false;
+  return (
+    node.classList.contains('activity-card') ||
+    node.classList.contains('retention-card') ||
+    node.classList.contains('batch-exact-card') ||
+    node.classList.contains('day-kind-card') ||
+    node.classList.contains('meal-anchors-card') ||
+    node.classList.contains('optional-macros-card')
+  );
+}
+
+function applyModuleOrderToDom() {
+  const order = normalizeModuleOrder(state.moduleOrder);
+  state.moduleOrder = order;
+  const isBatchExact = isBatchExactMealStructure();
+  const isSimple = state.dayMode !== 'detailed';
+
+  if (el.batchPrimaryMacrosGrid) {
+    const primaryNodes = [];
+    order.forEach(modId => {
+      if (modId === 'kcal' && el.batchKcalField) primaryNodes.push(el.batchKcalField);
+      else if (modId === 'protein_g' && el.batchProteinField) primaryNodes.push(el.batchProteinField);
+    });
+    syncChildOrder(el.batchPrimaryMacrosGrid, primaryNodes, null);
+  }
+
+  if (el.retentionRow) {
+    const flagNodes = [];
+    order.forEach(modId => {
+      if (modId === 'retention_flags') {
+        el.flagBtns.filter(btn => btn.getAttribute('data-module') === 'retention_flags').forEach(btn => flagNodes.push(btn));
+      } else if (modId === 'menstruation') {
+        el.flagBtns.filter(btn => btn.getAttribute('data-module') === 'menstruation').forEach(btn => flagNodes.push(btn));
+      }
+    });
+    syncChildOrder(el.retentionRow, flagNodes, null);
+  }
+
+  // Zostav presné 1:1 poradie všetkých kariet záložky Deň (vrátane training/AKTIVITA a navel_cm)
+  function buildDayNodes(mode) {
+    const nodes = [];
+    let batchPlaced = false;
+    let retentionPlaced = false;
+    let foodHelpersPlaced = false;
+
+    const pushFoodHelpers = () => {
+      if (foodHelpersPlaced) return;
+      if (el.dayKindCard) nodes.push(el.dayKindCard);
+      if (el.mealAnchorsCard) nodes.push(el.mealAnchorsCard);
+      if (el.optionalMacrosCard) nodes.push(el.optionalMacrosCard);
+      foodHelpersPlaced = true;
+    };
+
+    order.forEach(modId => {
+      if (modId === 'weight') {
+        nodes.push(mode === 'simple' ? el.simpleWeightCard : el.detailedWeightCard);
+      } else if (modId === 'sleep') {
+        if (mode === 'simple') nodes.push(el.simpleSleepCard, el.simpleQualityCard);
+        else el.detailedSleepCards.forEach(c => nodes.push(c));
+      } else if (modId === 'resting_hr') {
+        nodes.push(mode === 'simple' ? el.simpleHrCard : el.detailedHrCard);
+      } else if (modId === 'navel_cm') {
+        nodes.push(mode === 'simple' ? el.simpleNavelCard : el.detailedNavelCard);
+      } else if (modId === 'kcal') {
+        if (isBatchExact) {
+          if (isModuleEnabled('kcal') && !batchPlaced && el.batchExactCard) {
+            nodes.push(el.batchExactCard);
+            batchPlaced = true;
+          }
+        } else {
+          nodes.push(mode === 'simple' ? el.simpleKcalCard : el.detailedKcalCard);
+          if (isModuleEnabled('kcal')) pushFoodHelpers();
+        }
+      } else if (modId === 'protein_g') {
+        if (isBatchExact) {
+          if (isModuleEnabled('protein_g') && !batchPlaced && el.batchExactCard) {
+            nodes.push(el.batchExactCard);
+            batchPlaced = true;
+          }
+        } else {
+          nodes.push(mode === 'simple' ? el.simpleProteinCard : el.detailedProteinCard);
+          if (isModuleEnabled('protein_g')) pushFoodHelpers();
+        }
+      } else if (modId === 'retention_flags' || modId === 'menstruation') {
+        if (isModuleEnabled(modId) && !retentionPlaced && el.retentionCard) {
+          nodes.push(el.retentionCard);
+          retentionPlaced = true;
+        }
+      } else if (modId === 'training') {
+        if (isModuleEnabled('training') && el.activityCard) {
+          nodes.push(el.activityCard);
+        }
+      }
+    });
+
+    if (!foodHelpersPlaced) pushFoodHelpers();
+    if (!batchPlaced && el.batchExactCard) nodes.push(el.batchExactCard);
+    if (!retentionPlaced && el.retentionCard) nodes.push(el.retentionCard);
+    if (el.activityCard && nodes.indexOf(el.activityCard) === -1) nodes.push(el.activityCard);
+    return nodes.filter(Boolean);
+  }
+
+  // Zdieľané karty (activityCard, retentionCard, batchExactCard, dayKindCard, mealAnchorsCard, optionalMacrosCard)
+  // sa presunú priamo do aktívneho kontajnera (daySimpleGrid alebo dayDetailedView),
+  // takže sa training (AKTIVITA) a navel_cm (Obvod pupka) vždy presúvajú presne 1:1 podľa state.moduleOrder.
+  if (isSimple) {
+    if (el.dayDetailedView) {
+      syncChildOrder(el.dayDetailedView, buildDayNodes('detailed').filter(n => !isSharedDayCard(n)), null);
+    }
+    if (el.daySimpleGrid) {
+      syncChildOrder(el.daySimpleGrid, buildDayNodes('simple'), null);
+    }
+  } else {
+    if (el.daySimpleGrid) {
+      syncChildOrder(el.daySimpleGrid, buildDayNodes('simple').filter(n => !isSharedDayCard(n)), null);
+    }
+    if (el.dayDetailedView) {
+      syncChildOrder(el.dayDetailedView, buildDayNodes('detailed'), null);
+    }
+  }
+
+  if (el.modulesList) {
+    const itemNodes = order.map(modId => el.modulesList.querySelector('[data-track-module="' + modId + '"]')).filter(Boolean);
+    syncChildOrder(el.modulesList, itemNodes, null);
+  }
+}
+
 function applyModuleVisibility() {
   document.querySelectorAll('[data-module]').forEach(node => {
     const mod = node.getAttribute('data-module');
@@ -1151,8 +2176,46 @@ function applyModuleVisibility() {
   if (el.dayKindCard) {
     el.dayKindCard.hidden = normalizeDietMode(state.dietMode) !== '5_2_maintenance';
   }
+  const ms = normalizeMealStructure(state.mealStructure);
+  const isBatchExact = ms === 'batch_exact';
   if (el.mealAnchorsCard) {
-    el.mealAnchorsCard.hidden = normalizeMealStructure(state.mealStructure) !== 'hybrid_anchors';
+    el.mealAnchorsCard.hidden = ms !== 'hybrid_anchors';
+  }
+  if (el.batchExactCard) {
+    el.batchExactCard.hidden = !isBatchExact;
+  }
+  const kcalEnabled = isModuleEnabled('kcal');
+  const proteinEnabled = isModuleEnabled('protein_g');
+  if (el.batchKcalField) {
+    el.batchKcalField.hidden = !kcalEnabled;
+  }
+  if (el.batchProteinField) {
+    el.batchProteinField.hidden = !proteinEnabled;
+  }
+  if (el.batchPrimaryMacrosGrid) {
+    const visiblePrimary = (kcalEnabled ? 1 : 0) + (proteinEnabled ? 1 : 0);
+    el.batchPrimaryMacrosGrid.hidden = visiblePrimary === 0;
+    el.batchPrimaryMacrosGrid.classList.toggle('is-cols-1', visiblePrimary === 1);
+  }
+  if (el.optionalMacrosCard) {
+    el.optionalMacrosCard.hidden = isBatchExact || !proteinEnabled;
+  }
+
+  // Deduplikácia kcal a protein_g vs batch_exact blok makier (Kcal / B)
+  if (isStandaloneKcalHidden()) {
+    if (el.simpleKcalCard) el.simpleKcalCard.hidden = true;
+    if (el.detailedKcalCard) el.detailedKcalCard.hidden = true;
+    if (state.editorField === 'kcal') {
+      closeSimpleEditor(false);
+    }
+  }
+
+  if (isStandaloneProteinHidden()) {
+    if (el.simpleProteinCard) el.simpleProteinCard.hidden = true;
+    if (el.detailedProteinCard) el.detailedProteinCard.hidden = true;
+    if (state.editorField === 'proteinG') {
+      closeSimpleEditor(false);
+    }
   }
 
   if (el.retentionCard) {
@@ -1160,16 +2223,44 @@ function applyModuleVisibility() {
     el.retentionCard.hidden = !anyFlagVisible;
   }
 
+  applyModuleOrderToDom();
+
   if (el.retentionRow) {
     const visibleFlags = el.flagBtns.filter(btn => !btn.hidden).length;
     el.retentionRow.classList.toggle('is-cols-2', visibleFlags === 2);
     el.retentionRow.classList.toggle('is-cols-1', visibleFlags === 1);
   }
 
-  const visibleSimpleCards = el.simpleCards.filter(card => !card.hidden);
-  visibleSimpleCards.forEach((card, idx) => {
-    card.classList.toggle('is-wide', visibleSimpleCards.length % 2 === 1 && idx === visibleSimpleCards.length - 1);
-  });
+  if (el.daySimpleGrid) {
+    let run = [];
+    const flushRun = () => {
+      run.forEach((card, idx) => {
+        card.classList.toggle('is-wide', run.length % 2 === 1 && idx === run.length - 1);
+      });
+      run = [];
+    };
+    Array.from(el.daySimpleGrid.children).forEach(child => {
+      if (child.hidden) return;
+      if (child.classList.contains('simple-metric-card')) {
+        run.push(child);
+      } else {
+        flushRun();
+      }
+    });
+    flushRun();
+  }
+
+  if (el.dayModulesMeta) {
+    const enabledCount = sanitizeEnabledModulesStrict(state.enabledModules).length;
+    const totalCount = getAllModuleIds().length;
+    const hasCustom = Boolean(
+      state.hasUserModuleOverride ||
+      state.hasUserMealStructureOverride ||
+      !areModuleOrdersEqual(state.moduleOrder, DEFAULT_MODULE_ORDER)
+    );
+    el.dayModulesMeta.textContent = enabledCount + '/' + totalCount + (hasCustom ? ' · vlastné' : '');
+    el.dayModulesMeta.classList.toggle('is-override', hasCustom);
+  }
 }
 
 function render() {
@@ -1219,6 +2310,13 @@ function render() {
   el.panelSteps.hidden = !isSteps;
   el.panelDay.hidden = !isDay;
   if (el.panelTraining) el.panelTraining.hidden = !isTraining;
+  if (el.appTopbar) el.appTopbar.hidden = isTraining;
+  if (el.dateSegmented) el.dateSegmented.hidden = isTraining;
+  if (el.bottomNav) {
+    el.bottomNav.hidden = isTraining;
+    el.bottomNav.setAttribute('aria-hidden', isTraining ? 'true' : 'false');
+  }
+  document.body.classList.toggle('is-training-mode', isTraining);
 
   el.navSteps.classList.toggle('active', isSteps);
   el.navDay.classList.toggle('active', isDay);
@@ -1739,6 +2837,126 @@ function renderDayPanel(activeDay) {
     }
   }
 
+  // Doplnkové makrá (S / T) pre hybrid_anchors / family_flexible pri zapnutom protein_g
+  if (el.optionalMacrosCard && !el.optionalMacrosCard.hidden) {
+    if (el.optCarbsInput) {
+      if (document.activeElement !== el.optCarbsInput) {
+        el.optCarbsInput.value = day.carbsG !== null && day.carbsG !== undefined ? String(Math.round(day.carbsG)) : '';
+      }
+      el.optCarbsInput.disabled = !state.hasSnapshot;
+    }
+    if (el.optFatInput) {
+      if (document.activeElement !== el.optFatInput) {
+        el.optFatInput.value = day.fatG !== null && day.fatG !== undefined ? String(Math.round(day.fatG)) : '';
+      }
+      el.optFatInput.disabled = !state.hasSnapshot;
+    }
+  }
+
+  // Režim batch_exact — 4 sloty kódov jedál (R, O, S, V) + voliteľné makrá (Kcal, B, S, T)
+  if (el.batchExactCard && !el.batchExactCard.hidden) {
+    const slots = parseMealCodesToSlots(day.mealCodes);
+    const slotMap = {
+      r: el.mealSlotR,
+      o: el.mealSlotO,
+      s: el.mealSlotS,
+      v: el.mealSlotV
+    };
+    ['r', 'o', 's', 'v'].forEach(k => {
+      const input = slotMap[k];
+      if (!input) return;
+      if (document.activeElement !== input) {
+        input.value = slots[k] || '';
+      }
+      input.disabled = !state.hasSnapshot;
+    });
+    if (el.mealCodesFallbackWrap) {
+      const showFallback = Boolean(slots.fallbackRaw);
+      el.mealCodesFallbackWrap.hidden = !showFallback;
+      if (el.mealCodesRawInput) {
+        if (document.activeElement !== el.mealCodesRawInput) {
+          el.mealCodesRawInput.value = slots.fallbackRaw || '';
+        }
+        el.mealCodesRawInput.disabled = !state.hasSnapshot;
+      }
+    }
+
+    if (el.batchGoalSummary) {
+      el.batchGoalSummary.textContent = '';
+      const goalItems = [];
+      const order = normalizeModuleOrder(state.moduleOrder);
+      order.forEach(modId => {
+        if (modId === 'kcal' && isModuleEnabled('kcal')) {
+          goalItems.push({
+            label: 'Kalórie',
+            value: kSaved ? formatNum(day.kcal) + ' kcal' : '—',
+            sub: kGoal ? 'Cieľ ' + formatNum(kGoal) + ' kcal' : 'Denný príjem'
+          });
+        } else if (modId === 'protein_g' && isModuleEnabled('protein_g')) {
+          goalItems.push({
+            label: 'Bielkoviny',
+            value: pSaved ? formatNum(day.proteinG) + ' g' : '—',
+            sub: pGoalText ? 'Cieľ ' + pGoalText : 'Denný príjem'
+          });
+        }
+      });
+      if (goalItems.length > 0) {
+        goalItems.forEach(item => {
+          const pill = document.createElement('div');
+          pill.className = 'batch-goal-pill';
+          const lblEl = document.createElement('span');
+          lblEl.className = 'batch-goal-pill-label';
+          lblEl.textContent = item.label;
+          const valEl = document.createElement('span');
+          valEl.className = 'batch-goal-pill-val';
+          valEl.textContent = item.value;
+          const subEl = document.createElement('span');
+          subEl.className = 'batch-goal-pill-sub';
+          subEl.textContent = item.sub;
+          pill.appendChild(lblEl);
+          pill.appendChild(valEl);
+          pill.appendChild(subEl);
+          el.batchGoalSummary.appendChild(pill);
+        });
+        el.batchGoalSummary.classList.toggle('is-cols-1', goalItems.length === 1);
+        el.batchGoalSummary.hidden = false;
+      } else {
+        el.batchGoalSummary.hidden = true;
+      }
+    }
+
+    const batchInputs = [
+      [el.batchKcalInput, day.kcal, isModuleEnabled('kcal')],
+      [el.batchProteinInput, day.proteinG, isModuleEnabled('protein_g')],
+      [el.batchCarbsInput, day.carbsG, true],
+      [el.batchFatInput, day.fatG, true]
+    ];
+    let filledCount = 0;
+    batchInputs.forEach(item => {
+      const input = item[0];
+      const val = item[1];
+      const active = item[2];
+      if (active && val !== null && val !== undefined && isFinite(val)) filledCount += 1;
+      if (!input) return;
+      if (document.activeElement !== input) {
+        input.value = val !== null && val !== undefined && isFinite(val) ? String(Math.round(val)) : '';
+      }
+      input.disabled = !state.hasSnapshot;
+    });
+    if (el.batchExtraMacrosDetails) {
+      const hasExtraVal =
+        (day.carbsG !== null && day.carbsG !== undefined && isFinite(day.carbsG)) ||
+        (day.fatG !== null && day.fatG !== undefined && isFinite(day.fatG));
+      if (hasExtraVal) {
+        el.batchExtraMacrosDetails.open = true;
+      }
+    }
+    if (day.mealCodes) filledCount += 1;
+    if (el.batchExactHint) {
+      el.batchExactHint.textContent = filledCount > 0 ? filledCount + ' vyplnené' : 'voliteľné';
+    }
+  }
+
   // Príznaky retencie (spoločná karta pre oba režimy)
   const activeFlagsCount = el.flagBtns.filter(btn => !btn.hidden && Boolean(day[btn.dataset.flag])).length;
   el.retentionHint.textContent = activeFlagsCount > 0 ? activeFlagsCount + ' akt.' : 'voliteľné';
@@ -1772,6 +2990,14 @@ function renderDayPanel(activeDay) {
   el.workoutRow.hidden = !isStrength;
   if (isStrength) {
     renderWorkoutButtons(day.workoutLabel);
+  }
+
+  if (el.dayNoteInput) {
+    if (document.activeElement !== el.dayNoteInput) {
+      el.dayNoteInput.value = day.note || '';
+    }
+    el.dayNoteInput.disabled = !state.hasSnapshot;
+    updateDayNoteCounter();
   }
 
   renderDaySaveStatus();
@@ -1908,10 +3134,11 @@ function triggerWeightCelebration(diffKg, fullBurst) {
   });
 }
 
-function applyDayPatch(patch, toastLabel, flashLabel) {
+function applyDayPatch(rawPatch, toastLabel, flashLabel) {
   if (!state.hasSnapshot || !state.activeKey) return;
   const targetKey = state.activeKey;
   const current = getEffectiveDay(targetKey);
+  const patch = buildUnifiedMacroDayPatch(rawPatch, current);
   const prevFields = {};
   const keys = Object.keys(patch);
   let changed = false;
@@ -2335,6 +3562,14 @@ window.addEventListener('popstate', () => {
     closeModal(true);
     return;
   }
+  if (el.onboardingModalBackdrop && !el.onboardingModalBackdrop.hidden) {
+    closeOnboardingModal(true);
+    return;
+  }
+  if (!el.modulesModalBackdrop.hidden) {
+    closeModulesModal(true);
+    return;
+  }
   if (!el.reportModalBackdrop.hidden) {
     closeReportModal(true);
     return;
@@ -2350,6 +3585,14 @@ document.addEventListener('keydown', e => {
     closeModal(false);
     return;
   }
+  if (el.onboardingModalBackdrop && !el.onboardingModalBackdrop.hidden) {
+    closeOnboardingModal(false);
+    return;
+  }
+  if (!el.modulesModalBackdrop.hidden) {
+    closeModulesModal(false);
+    return;
+  }
   if (!el.reportModalBackdrop.hidden) {
     closeReportModal(false);
     return;
@@ -2361,6 +3604,10 @@ document.addEventListener('keydown', e => {
 
 function switchActiveDate(dateKey) {
   if (!dateKey || state.activeKey === dateKey) return;
+  if (el.dayNoteInput && document.activeElement === el.dayNoteInput) {
+    commitDayNote();
+    el.dayNoteInput.blur();
+  }
   if (state.editorField) {
     closeSimpleEditor(false);
   }
@@ -2375,6 +3622,10 @@ function switchTab(tab) {
   if (tab !== 'steps' && tab !== 'day' && tab !== 'training') return;
   if (tab === 'steps' && !isModuleEnabled('steps')) return;
   if (tab === 'training' && !isTrainingTabVisible()) return;
+  if (el.dayNoteInput && document.activeElement === el.dayNoteInput) {
+    commitDayNote();
+    el.dayNoteInput.blur();
+  }
   if (state.editorField) {
     closeSimpleEditor(false);
   }
@@ -2388,13 +3639,17 @@ function switchTab(tab) {
 
 function switchDayMode(mode) {
   const next = mode === 'detailed' ? 'detailed' : 'simple';
+  if (el.dayNoteInput && document.activeElement === el.dayNoteInput) {
+    commitDayNote();
+    el.dayNoteInput.blur();
+  }
   if (state.editorField) {
     closeSimpleEditor(false);
   }
   if (state.dayMode === next) return;
   state.dayMode = next;
   saveDayMode(next);
-  renderDayPanel(getEffectiveDay(state.activeKey));
+  render();
 }
 
 // ---------------------------------------------------------------------------
@@ -2450,6 +3705,7 @@ async function apiCall(cfg, payload) {
       code === 'INVALID_DAY' ||
       code === 'INVALID_TRAINING' ||
       code === 'INVALID_ACTIVITY' ||
+      code === 'INVALID_CONFIG' ||
       code === 'INVALID_RANGE' ||
       code === 'DATE_NOT_ALLOWED' ||
       code === 'OUT_OF_RANGE' ||
@@ -2470,9 +3726,28 @@ function applyServerSnapshot(data) {
   state.clientLabel = typeof data.clientLabel === 'string' ? data.clientLabel.trim() : '';
   state.coachTone = typeof data.coachTone === 'string' && data.coachTone.trim() ? data.coachTone.trim() : 'kombinovany';
   state.goalType = typeof data.goalType === 'string' && data.goalType.trim() ? data.goalType.trim() : 'rekompozicia';
+  state.startWeightKg = toFiniteOrNull(data.startWeightKg);
+  state.targetWeightKg = toFiniteOrNull(data.targetWeightKg);
+  state.heightCm = toFiniteOrNull(data.heightCm);
+  state.birthYear = toFiniteOrNull(data.birthYear);
+  state.sex = normalizeSex(data.sex);
+  state.reportFolderId = typeof data.reportFolderId === 'string' ? data.reportFolderId.trim() : '';
+  state.reportEmail = typeof data.reportEmail === 'string' ? data.reportEmail.trim() : '';
+  state.configPopulated = !isConfigUnpopulated(data);
+  if (Array.isArray(data.moduleOrder) && data.moduleOrder.length > 0 && areModuleOrdersEqual(state.moduleOrder, DEFAULT_MODULE_ORDER)) {
+    state.moduleOrder = normalizeModuleOrder(data.moduleOrder);
+  }
   state.activityProfile = normalizeActivityProfile(data.activityProfile);
   state.dietMode = normalizeDietMode(data.dietMode);
-  state.mealStructure = normalizeMealStructure(data.mealStructure);
+  const serverMs = normalizeMealStructure(data.mealStructure);
+  state.serverMealStructure = serverMs;
+  if (state.hasUserMealStructureOverride && state.userMealStructure) {
+    state.mealStructure = normalizeMealStructure(state.userMealStructure);
+  } else {
+    state.hasUserMealStructureOverride = false;
+    state.userMealStructure = null;
+    state.mealStructure = serverMs;
+  }
   state.maintenanceKcal = toFiniteOrNull(data.maintenanceKcal);
   state.proteinMinG = toFiniteOrNull(data.proteinMinG);
   state.proteinMaxG = toFiniteOrNull(data.proteinMaxG);
@@ -2483,7 +3758,23 @@ function applyServerSnapshot(data) {
   state.plannedWorkoutsPerWeek = normalizePlannedWorkouts(data.plannedWorkoutsPerWeek);
   state.trainingSplit = typeof data.trainingSplit === 'string' && data.trainingSplit.trim() ? data.trainingSplit.trim() : 'Full Body';
   state.workoutLabels = normalizeWorkoutLabels(data.workoutLabels);
-  state.enabledModules = normalizeEnabledModules(data.enabledModules);
+  const serverModules = normalizeEnabledModules(data.enabledModules);
+  state.serverEnabledModules = serverModules.slice();
+  if (state.hasUserModuleOverride && Array.isArray(state.userEnabledModules)) {
+    const userModules = sanitizeEnabledModulesStrict(state.userEnabledModules);
+    if (userModules.length > 0) {
+      state.userEnabledModules = userModules.slice();
+      state.enabledModules = userModules.slice();
+    } else {
+      state.hasUserModuleOverride = false;
+      state.userEnabledModules = null;
+      state.enabledModules = serverModules.slice();
+    }
+  } else {
+    state.hasUserModuleOverride = false;
+    state.userEnabledModules = null;
+    state.enabledModules = serverModules.slice();
+  }
   const serverGoals = data.goals && typeof data.goals === 'object' ? data.goals : {};
   state.goal = toFiniteOrNull(serverGoals.steps) || toFiniteOrNull(data.goal) || 10000;
   state.maxSteps = toFiniteOrNull(data.maxSteps) || 100000;
@@ -2556,6 +3847,13 @@ async function loadData(silent) {
     applyServerSnapshot(data);
     setSync('Uložené', 'ok');
     render();
+    const shouldAutoOpen =
+      (state.pendingAutoOnboarding && !state.onboardingCompleted) ||
+      (isConfigUnpopulated(data) && !state.onboardingCompleted && !state.onboardingDismissed);
+    state.pendingAutoOnboarding = false;
+    if (shouldAutoOpen) {
+      openOnboardingModal('onboarding');
+    }
   } catch (err) {
     if (err instanceof AuthError) {
       showSetup('Neplatný alebo zmenený token. Lokálna fronta ostala zachovaná.', false);
@@ -2931,6 +4229,196 @@ function closeModal(fromPopState) {
 }
 
 // ---------------------------------------------------------------------------
+// Lokálny výber sledovaných hodnôt („Čo sledovať“): používateľ > Config
+// ---------------------------------------------------------------------------
+function setUserEnabledModules(nextList, toastMsg) {
+  const clean = sanitizeEnabledModulesStrict(nextList);
+  if (clean.length === 0) {
+    showToast('Aspoň jedna hodnota musí ostať zapnutá.');
+    renderModulesModal();
+    return false;
+  }
+  const prevTrainingEnabled = isModuleEnabled('training');
+  state.hasUserModuleOverride = true;
+  state.userEnabledModules = clean.slice();
+  state.enabledModules = clean.slice();
+  saveSnapshot();
+  render();
+  const nextTrainingEnabled = isModuleEnabled('training');
+  if (
+    prevTrainingEnabled !== nextTrainingEnabled &&
+    window.KrokyTraining &&
+    typeof window.KrokyTraining.onProfileUpdated === 'function'
+  ) {
+    window.KrokyTraining.onProfileUpdated();
+  }
+  if (!el.modulesModalBackdrop.hidden) {
+    renderModulesModal();
+  }
+  if (toastMsg) {
+    showToast(toastMsg);
+  }
+  return true;
+}
+
+function setUserMealStructure(nextStructure, toastMsg) {
+  const clean = normalizeEnumOrNull(nextStructure, ALLOWED_MEAL_STRUCTURES);
+  if (!clean) return false;
+  state.hasUserMealStructureOverride = true;
+  state.userMealStructure = clean;
+  state.mealStructure = clean;
+  saveSnapshot();
+  render();
+  if (el.modulesModalBackdrop && !el.modulesModalBackdrop.hidden) {
+    renderModulesModal();
+  }
+  if (toastMsg) {
+    showToast(toastMsg);
+  }
+  return true;
+}
+
+function moveModuleOrder(modId, delta) {
+  const order = normalizeModuleOrder(state.moduleOrder);
+  const idx = order.indexOf(modId);
+  const step = delta < 0 ? -1 : 1;
+  const targetIdx = idx + step;
+  if (idx === -1 || targetIdx < 0 || targetIdx >= order.length) return false;
+  const tmp = order[idx];
+  order[idx] = order[targetIdx];
+  order[targetIdx] = tmp;
+  state.moduleOrder = order;
+  saveSnapshot();
+  render();
+  if (el.modulesModalBackdrop && !el.modulesModalBackdrop.hidden) {
+    renderModulesModal();
+  }
+  return true;
+}
+
+function resetModulesToServer() {
+  const prevTrainingEnabled = isModuleEnabled('training');
+  const serverList = normalizeEnabledModules(state.serverEnabledModules);
+  state.serverEnabledModules = serverList.slice();
+  state.hasUserModuleOverride = false;
+  state.userEnabledModules = null;
+  state.enabledModules = serverList.slice();
+  state.hasUserMealStructureOverride = false;
+  state.userMealStructure = null;
+  state.mealStructure = normalizeMealStructure(state.serverMealStructure);
+  state.moduleOrder = DEFAULT_MODULE_ORDER.slice();
+  saveSnapshot();
+  render();
+  const nextTrainingEnabled = isModuleEnabled('training');
+  if (
+    prevTrainingEnabled !== nextTrainingEnabled &&
+    window.KrokyTraining &&
+    typeof window.KrokyTraining.onProfileUpdated === 'function'
+  ) {
+    window.KrokyTraining.onProfileUpdated();
+  }
+  if (!el.modulesModalBackdrop.hidden) {
+    renderModulesModal();
+  }
+  showToast('Výber obnovený podľa tabuľky');
+}
+
+function renderModulesModal() {
+  if (!el.modulesModalBackdrop) return;
+  const current = sanitizeEnabledModulesStrict(state.enabledModules);
+  const order = normalizeModuleOrder(state.moduleOrder);
+  const allIds = getAllModuleIds();
+  const hasOrderOverride = !areModuleOrdersEqual(order, DEFAULT_MODULE_ORDER);
+  const anyOverride = Boolean(state.hasUserModuleOverride || state.hasUserMealStructureOverride || hasOrderOverride);
+
+  if (el.modulesStatusNote) {
+    if (anyOverride) {
+      el.modulesStatusNote.textContent = 'Vlastný lokálny výber (' + current.length + '/' + allIds.length + ')';
+      el.modulesStatusNote.classList.add('is-override');
+    } else {
+      el.modulesStatusNote.textContent = 'Predvolené podľa tabuľky (' + current.length + '/' + allIds.length + ')';
+      el.modulesStatusNote.classList.remove('is-override');
+    }
+  }
+
+  if (el.modulesPresetMinBtn) {
+    el.modulesPresetMinBtn.classList.toggle('is-active', areModuleSetsEqual(current, MIN_ENABLED_MODULES));
+  }
+  if (el.modulesPresetStandardBtn) {
+    el.modulesPresetStandardBtn.classList.toggle('is-active', areModuleSetsEqual(current, DEFAULT_ENABLED_MODULES));
+  }
+  if (el.modulesPresetAllBtn) {
+    el.modulesPresetAllBtn.classList.toggle('is-active', areModuleSetsEqual(current, allIds));
+  }
+
+  if (el.mealStructureBtns) {
+    const activeMs = normalizeMealStructure(state.mealStructure);
+    el.mealStructureBtns.forEach(btn => {
+      const isAct = btn.getAttribute('data-meal-structure') === activeMs;
+      btn.classList.toggle('active', isAct);
+      btn.setAttribute('aria-pressed', isAct ? 'true' : 'false');
+    });
+  }
+
+  if (el.moduleSubKcal) {
+    el.moduleSubKcal.textContent = isBatchExactMealStructure()
+      ? 'V režime Presne sa zapisuje ako Kcal v karte makier'
+      : 'Denný príjem energie (kcal)';
+  }
+
+  if (el.moduleSubProtein) {
+    el.moduleSubProtein.textContent = isBatchExactMealStructure()
+      ? 'V režime Presne sa zapisuje ako B v karte makier'
+      : 'Denný príjem bielkovín (g)';
+  }
+
+  if (el.modulesResetBtn) {
+    el.modulesResetBtn.disabled = !anyOverride;
+  }
+
+  applyModuleOrderToDom();
+
+  el.moduleToggleInputs.forEach(input => {
+    const modId = input.getAttribute('data-module-toggle');
+    const checked = current.indexOf(modId) !== -1;
+    input.checked = checked;
+    const item = input.closest('.modules-item');
+    if (item) {
+      item.classList.toggle('is-enabled', checked);
+    }
+  });
+
+  if (el.moduleMoveBtns) {
+    el.moduleMoveBtns.forEach(btn => {
+      const modId = btn.getAttribute('data-module-move');
+      const dir = parseInt(btn.getAttribute('data-move-dir'), 10);
+      const idx = order.indexOf(modId);
+      btn.disabled = (dir < 0 && idx <= 0) || (dir > 0 && idx >= order.length - 1);
+    });
+  }
+}
+
+function openModulesModal() {
+  if (!el.modulesModalBackdrop) return;
+  if (state.editorField) {
+    closeSimpleEditor(false);
+  }
+  el.modulesModalBackdrop.hidden = false;
+  renderModulesModal();
+  pushHistoryOverlay('modules');
+}
+
+function closeModulesModal(fromPopState) {
+  if (!el.modulesModalBackdrop || el.modulesModalBackdrop.hidden) return;
+  el.modulesModalBackdrop.hidden = true;
+  if (fromPopState) {
+    removeOverlayFromStack('modules');
+  } else {
+    popHistoryOverlay('modules');
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Report modál (strict CSP: len DOM textContent + bezpečný Blob download)
 // ---------------------------------------------------------------------------
 function sanitizeReportFilename(name) {
@@ -3260,6 +4748,733 @@ function handleShortcuts() {
   } catch (_) {}
 }
 
+// ---------------------------------------------------------------------------
+// Jednotný 3-krokový dotazník (úvodný onboarding + Nastavenia -> Upraviť profil)
+// ---------------------------------------------------------------------------
+function getOnboardingFieldSpecs() {
+  return [
+    { key: 'max_steps', input: el.onbMaxSteps, err: el.onbValMaxSteps, step: 1, label: 'Max krokov' },
+    { key: 'goal_steps', input: el.onbGoalSteps, err: el.onbValGoalSteps, step: 1, label: 'Kroky / deň' },
+    { key: 'goal_kcal', input: el.onbGoalKcal, err: el.onbValGoalKcal, step: 1, label: 'Kalórie' },
+    { key: 'maintenance_kcal', input: el.onbMaintenanceKcal, err: el.onbValMaintenanceKcal, step: 1, label: 'Údržba kcal' },
+    { key: 'goal_protein_g', input: el.onbGoalProtein, err: el.onbValGoalProtein, step: 1, label: 'Bielkoviny' },
+    { key: 'protein_min_g', input: el.onbProteinMin, err: el.onbValProteinMin, step: 1, label: 'Bielkoviny min' },
+    { key: 'protein_max_g', input: el.onbProteinMax, err: el.onbValProteinMax, step: 1, label: 'Bielkoviny max' },
+    { key: 'start_weight_kg', input: el.onbStartWeight, err: el.onbValStartWeight, step: 1, label: 'Váha' },
+    { key: 'target_weight_kg', input: el.onbTargetWeight, err: el.onbValTargetWeight, step: 1, label: 'Cieľová váha' },
+    { key: 'height_cm', input: el.onbHeightCm, err: el.onbValHeightCm, step: 1, label: 'Výška' },
+    { key: 'birth_year', input: el.onbBirthYear, err: el.onbValBirthYear, step: 1, label: 'Rok narodenia' },
+    { key: 'restaurant_lunch_per_week', input: el.onbRestaurantLunchPerWeek, err: el.onbValRestaurantLunchPerWeek, step: 2, label: 'Obedy vonku / týždeň' },
+    { key: 'adherence_min_days_14', input: el.onbAdherenceMinDays14, err: el.onbValAdherenceMinDays14, step: 2, label: 'Min. dní v režime / 14' },
+    { key: 'planned_workouts_per_week', input: el.onbPlannedWorkouts, err: el.onbValPlannedWorkouts, step: 3, label: 'Tréningy / týždeň' },
+    { key: 'report_folder_id', input: el.onbReportFolderId, err: el.onbValReportFolderId, step: 3, label: 'Drive Folder ID' },
+    { key: 'report_email', input: el.onbReportEmail, err: el.onbValReportEmail, step: 3, label: 'E-mail pre reporty' }
+  ];
+}
+
+function setOnboardingSyncStatus(kind, message) {
+  if (!el.onboardingSyncStatus) return;
+  if (!message) {
+    el.onboardingSyncStatus.hidden = true;
+    el.onboardingSyncStatus.textContent = '';
+    el.onboardingSyncStatus.className = 'onb-sync-status';
+    return;
+  }
+  el.onboardingSyncStatus.hidden = false;
+  el.onboardingSyncStatus.textContent = message;
+  el.onboardingSyncStatus.className = 'onb-sync-status' + (kind ? ' is-' + kind : '');
+}
+
+function validateOnboardingFieldsLive() {
+  const specs = getOnboardingFieldSpecs();
+  const errors = [];
+  let effectiveStepCap = state.maxSteps;
+  if (el.onbMaxSteps) {
+    const maxCheck = validateOnboardingField('max_steps', el.onbMaxSteps.value, state.maxSteps);
+    if (maxCheck.valid && maxCheck.value !== null) {
+      effectiveStepCap = maxCheck.value;
+    }
+  }
+
+  let parsedProteinMin = null;
+  let parsedProteinMax = null;
+  let proteinMaxSpec = null;
+
+  for (let i = 0; i < specs.length; i++) {
+    const spec = specs[i];
+    if (!spec.input) continue;
+    const res = validateOnboardingField(spec.key, spec.input.value, effectiveStepCap);
+    spec.input.classList.toggle('is-invalid', !res.valid);
+    if (spec.err) {
+      spec.err.hidden = res.valid;
+      spec.err.textContent = res.valid ? '' : res.message;
+    }
+    if (!res.valid) {
+      errors.push({ spec: spec, message: res.message });
+    } else if (spec.key === 'protein_min_g') {
+      parsedProteinMin = res.value;
+    } else if (spec.key === 'protein_max_g') {
+      parsedProteinMax = res.value;
+      proteinMaxSpec = spec;
+    }
+  }
+
+  if (parsedProteinMin !== null && parsedProteinMax !== null && parsedProteinMin > parsedProteinMax && proteinMaxSpec) {
+    const msg = 'Maximum bielkovín musí byť aspoň ' + parsedProteinMin + ' g.';
+    if (proteinMaxSpec.input) proteinMaxSpec.input.classList.add('is-invalid');
+    if (proteinMaxSpec.err) {
+      proteinMaxSpec.err.hidden = false;
+      proteinMaxSpec.err.textContent = msg;
+    }
+    errors.push({ spec: proteinMaxSpec, message: msg });
+  }
+
+  if (el.onboardingValidationSummary) {
+    if (errors.length > 0) {
+      el.onboardingValidationSummary.hidden = false;
+      el.onboardingValidationSummary.textContent =
+        'Skontroluj neplatnú hodnotu (' + errors[0].spec.label + '): ' + errors[0].message +
+        ' Pole môžeš opraviť alebo nechať prázdne.';
+    } else {
+      el.onboardingValidationSummary.hidden = true;
+      el.onboardingValidationSummary.textContent = '';
+    }
+  }
+  return errors;
+}
+
+function createOnboardingDraftFromState() {
+  return {
+    client_label: state.clientLabel && state.clientLabel !== 'Klient' ? state.clientLabel : '',
+    goal_type: normalizeEnum(state.goalType, ALLOWED_GOAL_TYPES, 'rekompozicia'),
+    goal_steps: state.goals && toFiniteOrNull(state.goals.steps) !== null ? String(Math.round(state.goals.steps)) : (state.goal ? String(Math.round(state.goal)) : ''),
+    max_steps: toFiniteOrNull(state.maxSteps) !== null ? String(Math.round(state.maxSteps)) : '',
+    goal_kcal: state.goals && toFiniteOrNull(state.goals.kcal) !== null ? String(Math.round(state.goals.kcal)) : '',
+    goal_protein_g: state.goals && toFiniteOrNull(state.goals.proteinG) !== null ? String(Math.round(state.goals.proteinG)) : '',
+    protein_min_g: toFiniteOrNull(state.proteinMinG) !== null ? String(Math.round(state.proteinMinG)) : '',
+    protein_max_g: toFiniteOrNull(state.proteinMaxG) !== null ? String(Math.round(state.proteinMaxG)) : '',
+    maintenance_kcal: toFiniteOrNull(state.maintenanceKcal) !== null ? String(Math.round(state.maintenanceKcal)) : '',
+    start_weight_kg: toFiniteOrNull(state.startWeightKg) !== null ? formatWeight(state.startWeightKg) : '',
+    target_weight_kg: toFiniteOrNull(state.targetWeightKg) !== null ? formatWeight(state.targetWeightKg) : '',
+    height_cm: toFiniteOrNull(state.heightCm) !== null ? String(Math.round(state.heightCm)) : '',
+    birth_year: toFiniteOrNull(state.birthYear) !== null ? String(Math.round(state.birthYear)) : '',
+    sex: normalizeSex(state.sex),
+    enabled_modules: normalizeEnabledModules(state.enabledModules).slice(),
+    moduleOrder: normalizeModuleOrder(state.moduleOrder).slice(),
+    meal_structure: normalizeMealStructure(state.mealStructure),
+    diet_mode: normalizeDietMode(state.dietMode),
+    restaurant_lunch_mode: normalizeRestaurantLunchMode(state.restaurantLunchMode),
+    restaurant_lunch_per_week: toFiniteOrNull(state.restaurantLunchPerWeek) !== null ? String(Math.round(state.restaurantLunchPerWeek)) : '',
+    adherence_min_days_14: toFiniteOrNull(state.adherenceMinDays14) !== null ? String(Math.round(state.adherenceMinDays14)) : '11',
+    whey_available: Boolean(state.wheyAvailable),
+    activity_profile: normalizeActivityProfile(state.activityProfile),
+    planned_workouts_per_week: toFiniteOrNull(state.plannedWorkoutsPerWeek) !== null ? String(Math.round(state.plannedWorkoutsPerWeek)) : '',
+    training_split: state.trainingSplit || '',
+    workout_labels: normalizeWorkoutLabels(state.workoutLabels).join(', '),
+    coach_tone: normalizeEnum(state.coachTone, ALLOWED_COACH_TONES, 'kombinovany'),
+    report_folder_id: state.reportFolderId || '',
+    report_email: state.reportEmail || ''
+  };
+}
+
+function populateOnboardingInputsFromDraft() {
+  const d = state.onboardingDraft;
+  if (!d) return;
+  if (el.onbClientLabel) el.onbClientLabel.value = d.client_label || '';
+  if (el.onbGoalSteps) el.onbGoalSteps.value = d.goal_steps || '';
+  if (el.onbMaxSteps) el.onbMaxSteps.value = d.max_steps || '';
+  if (el.onbGoalKcal) el.onbGoalKcal.value = d.goal_kcal || '';
+  if (el.onbGoalProtein) el.onbGoalProtein.value = d.goal_protein_g || '';
+  if (el.onbProteinMin) el.onbProteinMin.value = d.protein_min_g || '';
+  if (el.onbProteinMax) el.onbProteinMax.value = d.protein_max_g || '';
+  if (el.onbMaintenanceKcal) el.onbMaintenanceKcal.value = d.maintenance_kcal || '';
+  if (el.onbStartWeight) el.onbStartWeight.value = d.start_weight_kg || '';
+  if (el.onbTargetWeight) el.onbTargetWeight.value = d.target_weight_kg || '';
+  if (el.onbHeightCm) el.onbHeightCm.value = d.height_cm || '';
+  if (el.onbBirthYear) el.onbBirthYear.value = d.birth_year || '';
+  if (el.onbRestaurantLunchPerWeek) el.onbRestaurantLunchPerWeek.value = d.restaurant_lunch_per_week || '';
+  if (el.onbAdherenceMinDays14) el.onbAdherenceMinDays14.value = d.adherence_min_days_14 || '';
+  if (el.onbWheyAvailable) el.onbWheyAvailable.checked = Boolean(d.whey_available);
+  if (el.onbPlannedWorkouts) el.onbPlannedWorkouts.value = d.planned_workouts_per_week || '';
+  if (el.onbTrainingSplit) el.onbTrainingSplit.value = d.training_split || '';
+  if (el.onbWorkoutLabels) el.onbWorkoutLabels.value = d.workout_labels || '';
+  if (el.onbReportFolderId) el.onbReportFolderId.value = d.report_folder_id || '';
+  if (el.onbReportEmail) el.onbReportEmail.value = d.report_email || '';
+}
+
+function setOnboardingStep(step) {
+  const nextStep = Math.max(1, Math.min(3, Number(step) || 1));
+  state.onboardingStep = nextStep;
+  renderOnboardingModal();
+}
+
+function renderOnboardingModal() {
+  if (!el.onboardingModalBackdrop || !state.onboardingDraft) return;
+  const d = state.onboardingDraft;
+  const step = state.onboardingStep;
+  const isFirstRun = state.onboardingMode === 'onboarding';
+
+  if (el.onboardingModalTitle) {
+    el.onboardingModalTitle.textContent = isFirstRun ? 'Úvodný dotazník' : 'Upraviť dotazník / profil';
+  }
+  if (el.onboardingModalSubtitle) {
+    el.onboardingModalSubtitle.textContent = isFirstRun
+      ? '3 krátke kroky · všetky polia sú voliteľné'
+      : 'Predvyplnené podľa aktuálneho profilu · všetky polia sú voliteľné';
+  }
+  if (el.onboardingCloseBtn) {
+    el.onboardingCloseBtn.textContent = isFirstRun ? 'Preskočiť' : 'Zavrieť';
+    el.onboardingCloseBtn.disabled = state.onboardingSaving;
+  }
+
+  for (let i = 0; i < 3; i++) {
+    const num = i + 1;
+    const active = step === num;
+    if (el.onboardingStepTabs[i]) {
+      el.onboardingStepTabs[i].classList.toggle('active', active);
+      el.onboardingStepTabs[i].setAttribute('aria-selected', active ? 'true' : 'false');
+    }
+    if (el.onboardingStepPanels[i]) {
+      el.onboardingStepPanels[i].hidden = !active;
+    }
+  }
+
+  el.onbGoalTypeBtns.forEach(btn => {
+    const active = btn.getAttribute('data-onb-goal-type') === d.goal_type;
+    btn.classList.toggle('active', active);
+    btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+  });
+
+  el.onbSexBtns.forEach(btn => {
+    const active = (btn.getAttribute('data-onb-sex') || '') === normalizeSex(d.sex);
+    btn.classList.toggle('active', active);
+    btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+  });
+
+  const currentMods = sanitizeEnabledModulesStrict(d.enabled_modules);
+  const allIds = getAllModuleIds();
+  if (el.onbPresetMinBtn) el.onbPresetMinBtn.classList.toggle('is-active', areModuleSetsEqual(currentMods, MIN_ENABLED_MODULES));
+  if (el.onbPresetStandardBtn) el.onbPresetStandardBtn.classList.toggle('is-active', areModuleSetsEqual(currentMods, DEFAULT_ENABLED_MODULES));
+  if (el.onbPresetAllBtn) el.onbPresetAllBtn.classList.toggle('is-active', areModuleSetsEqual(currentMods, allIds));
+
+  const order = normalizeModuleOrder(d.moduleOrder);
+  d.moduleOrder = order;
+  if (el.onbModulesList) {
+    const itemNodes = order
+      .map(modId => el.onbModulesList.querySelector('[data-onb-track-module="' + modId + '"]'))
+      .filter(Boolean);
+    syncChildOrder(el.onbModulesList, itemNodes, null);
+  }
+
+  el.onbModuleToggleInputs.forEach(input => {
+    const modId = input.getAttribute('data-onb-module-toggle');
+    const checked = currentMods.indexOf(modId) !== -1;
+    input.checked = checked;
+    const item = input.closest('.modules-item');
+    if (item) item.classList.toggle('is-enabled', checked);
+  });
+
+  el.onbModuleMoveBtns.forEach(btn => {
+    const modId = btn.getAttribute('data-onb-module-move');
+    const dir = parseInt(btn.getAttribute('data-onb-move-dir'), 10);
+    const idx = order.indexOf(modId);
+    btn.disabled = (dir < 0 && idx <= 0) || (dir > 0 && idx >= order.length - 1);
+  });
+
+  el.onbMealModeBtns.forEach(btn => {
+    const active = btn.getAttribute('data-onb-meal-mode') === (d.meal_structure || d.meal_mode);
+    btn.classList.toggle('active', active);
+    btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+  });
+
+  el.onbDietModeBtns.forEach(btn => {
+    const active = btn.getAttribute('data-onb-diet-mode') === d.diet_mode;
+    btn.classList.toggle('active', active);
+    btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+  });
+
+  el.onbRestaurantLunchModeBtns.forEach(btn => {
+    const active = btn.getAttribute('data-onb-restaurant-lunch-mode') === d.restaurant_lunch_mode;
+    btn.classList.toggle('active', active);
+    btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+  });
+
+  if (el.onbWheyAvailable) {
+    el.onbWheyAvailable.checked = Boolean(d.whey_available);
+  }
+
+  el.onbActivityProfileBtns.forEach(btn => {
+    const active = btn.getAttribute('data-onb-activity-profile') === d.activity_profile;
+    btn.classList.toggle('active', active);
+    btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+  });
+
+  el.onbCoachToneBtns.forEach(btn => {
+    const active = btn.getAttribute('data-onb-coach-tone') === d.coach_tone;
+    btn.classList.toggle('active', active);
+    btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+  });
+
+  if (el.onboardingBackBtn) {
+    el.onboardingBackBtn.hidden = step <= 1;
+    el.onboardingBackBtn.disabled = state.onboardingSaving;
+  }
+  if (el.onboardingNextBtn) {
+    el.onboardingNextBtn.hidden = step >= 3;
+    el.onboardingNextBtn.disabled = state.onboardingSaving;
+  }
+  if (el.onboardingSaveBtn) {
+    el.onboardingSaveBtn.disabled = state.onboardingSaving;
+    if (state.onboardingSaving) {
+      el.onboardingSaveBtn.textContent = 'Ukladám…';
+    } else if (el.onboardingSyncStatus && el.onboardingSyncStatus.classList.contains('is-error')) {
+      el.onboardingSaveBtn.textContent = 'Skúsiť znova';
+    } else {
+      el.onboardingSaveBtn.textContent = step === 3 ? 'Uložiť profil' : 'Uložiť';
+    }
+  }
+}
+
+function openOnboardingModal(mode) {
+  if (!el.onboardingModalBackdrop) return;
+  closeModulesModal(false);
+  closeReportModal(false);
+  closeSimpleEditor(false);
+  closeModal(false);
+
+  state.onboardingMode = mode === 'onboarding' ? 'onboarding' : 'settings';
+  state.onboardingStep = 1;
+  state.onboardingSaving = false;
+  state.onboardingOpen = true;
+  state.onboardingOpenedFromSetup = !el.setupView.hidden;
+  state.onboardingDraft = createOnboardingDraftFromState();
+
+  populateOnboardingInputsFromDraft();
+  setOnboardingSyncStatus('', '');
+  validateOnboardingFieldsLive();
+  el.onboardingModalBackdrop.hidden = false;
+  renderOnboardingModal();
+  pushHistoryOverlay('onboarding');
+}
+
+function closeOnboardingModal(fromPopState) {
+  if (!el.onboardingModalBackdrop || el.onboardingModalBackdrop.hidden) return;
+  if (state.onboardingSaving) return;
+  const wasOnboarding = state.onboardingMode === 'onboarding';
+  state.onboardingOpen = false;
+  el.onboardingModalBackdrop.hidden = true;
+  setOnboardingSyncStatus('', '');
+
+  if (wasOnboarding && !state.onboardingCompleted) {
+    state.onboardingDismissed = true;
+    saveSnapshot();
+  }
+
+  if (fromPopState) {
+    removeOverlayFromStack('onboarding');
+  } else {
+    popHistoryOverlay('onboarding');
+  }
+}
+
+function syncDraftInputsToStateDraft() {
+  if (!state.onboardingDraft) return;
+  if (el.onbClientLabel) state.onboardingDraft.client_label = el.onbClientLabel.value;
+  if (el.onbGoalSteps) state.onboardingDraft.goal_steps = el.onbGoalSteps.value;
+  if (el.onbMaxSteps) state.onboardingDraft.max_steps = el.onbMaxSteps.value;
+  if (el.onbGoalKcal) state.onboardingDraft.goal_kcal = el.onbGoalKcal.value;
+  if (el.onbGoalProtein) state.onboardingDraft.goal_protein_g = el.onbGoalProtein.value;
+  if (el.onbProteinMin) state.onboardingDraft.protein_min_g = el.onbProteinMin.value;
+  if (el.onbProteinMax) state.onboardingDraft.protein_max_g = el.onbProteinMax.value;
+  if (el.onbMaintenanceKcal) state.onboardingDraft.maintenance_kcal = el.onbMaintenanceKcal.value;
+  if (el.onbStartWeight) state.onboardingDraft.start_weight_kg = el.onbStartWeight.value;
+  if (el.onbTargetWeight) state.onboardingDraft.target_weight_kg = el.onbTargetWeight.value;
+  if (el.onbHeightCm) state.onboardingDraft.height_cm = el.onbHeightCm.value;
+  if (el.onbBirthYear) state.onboardingDraft.birth_year = el.onbBirthYear.value;
+  if (el.onbRestaurantLunchPerWeek) state.onboardingDraft.restaurant_lunch_per_week = el.onbRestaurantLunchPerWeek.value;
+  if (el.onbAdherenceMinDays14) state.onboardingDraft.adherence_min_days_14 = el.onbAdherenceMinDays14.value;
+  if (el.onbWheyAvailable) state.onboardingDraft.whey_available = Boolean(el.onbWheyAvailable.checked);
+  if (el.onbPlannedWorkouts) state.onboardingDraft.planned_workouts_per_week = el.onbPlannedWorkouts.value;
+  if (el.onbTrainingSplit) state.onboardingDraft.training_split = el.onbTrainingSplit.value;
+  if (el.onbWorkoutLabels) state.onboardingDraft.workout_labels = el.onbWorkoutLabels.value;
+  if (el.onbReportFolderId) state.onboardingDraft.report_folder_id = el.onbReportFolderId.value;
+  if (el.onbReportEmail) state.onboardingDraft.report_email = el.onbReportEmail.value;
+}
+
+function applyOnboardingPatchLocally(safePatch) {
+  const prevTrainingEnabled = isModuleEnabled('training');
+  const prevProfile = normalizeActivityProfile(state.activityProfile);
+  const prevSplit = state.trainingSplit;
+  const prevLabelsKey = normalizeWorkoutLabels(state.workoutLabels).join(',');
+
+  if (Object.prototype.hasOwnProperty.call(safePatch, 'client_label')) {
+    state.clientLabel = safePatch.client_label;
+  }
+  if (Object.prototype.hasOwnProperty.call(safePatch, 'goal_type')) {
+    state.goalType = safePatch.goal_type;
+  }
+  if (Object.prototype.hasOwnProperty.call(safePatch, 'start_weight_kg')) {
+    state.startWeightKg = safePatch.start_weight_kg;
+  }
+  if (Object.prototype.hasOwnProperty.call(safePatch, 'target_weight_kg')) {
+    state.targetWeightKg = safePatch.target_weight_kg;
+  }
+  if (Object.prototype.hasOwnProperty.call(safePatch, 'height_cm')) {
+    state.heightCm = safePatch.height_cm;
+  }
+  if (Object.prototype.hasOwnProperty.call(safePatch, 'birth_year')) {
+    state.birthYear = safePatch.birth_year;
+  }
+  if (Object.prototype.hasOwnProperty.call(safePatch, 'sex')) {
+    state.sex = normalizeSex(safePatch.sex);
+  }
+  if (Object.prototype.hasOwnProperty.call(safePatch, 'max_steps') && safePatch.max_steps !== null) {
+    state.maxSteps = safePatch.max_steps;
+  }
+  if (Object.prototype.hasOwnProperty.call(safePatch, 'goal_steps') && safePatch.goal_steps !== null) {
+    state.goal = safePatch.goal_steps;
+    state.goals.steps = safePatch.goal_steps;
+  }
+  if (Object.prototype.hasOwnProperty.call(safePatch, 'goal_kcal') && safePatch.goal_kcal !== null) {
+    state.goals.kcal = safePatch.goal_kcal;
+  }
+  if (Object.prototype.hasOwnProperty.call(safePatch, 'maintenance_kcal')) {
+    state.maintenanceKcal = safePatch.maintenance_kcal;
+  }
+  if (Object.prototype.hasOwnProperty.call(safePatch, 'goal_protein_g') && safePatch.goal_protein_g !== null) {
+    state.goals.proteinG = safePatch.goal_protein_g;
+  }
+  if (Object.prototype.hasOwnProperty.call(safePatch, 'protein_min_g')) {
+    state.proteinMinG = safePatch.protein_min_g;
+  }
+  if (Object.prototype.hasOwnProperty.call(safePatch, 'protein_max_g')) {
+    state.proteinMaxG = safePatch.protein_max_g;
+  }
+  if (Array.isArray(safePatch.enabled_modules) && safePatch.enabled_modules.length > 0) {
+    state.enabledModules = safePatch.enabled_modules.slice();
+    state.hasUserModuleOverride = true;
+    state.userEnabledModules = safePatch.enabled_modules.slice();
+  }
+  if (Array.isArray(safePatch.moduleOrder) && safePatch.moduleOrder.length > 0) {
+    state.moduleOrder = normalizeModuleOrder(safePatch.moduleOrder);
+  }
+  const nextMealMode = Object.prototype.hasOwnProperty.call(safePatch, 'meal_structure')
+    ? safePatch.meal_structure
+    : (Object.prototype.hasOwnProperty.call(safePatch, 'meal_mode') ? safePatch.meal_mode : null);
+  if (nextMealMode) {
+    state.mealStructure = normalizeMealStructure(nextMealMode);
+    state.hasUserMealStructureOverride = true;
+    state.userMealStructure = state.mealStructure;
+  }
+  if (Object.prototype.hasOwnProperty.call(safePatch, 'diet_mode')) {
+    state.dietMode = normalizeDietMode(safePatch.diet_mode);
+  }
+  if (Object.prototype.hasOwnProperty.call(safePatch, 'restaurant_lunch_mode')) {
+    state.restaurantLunchMode = normalizeRestaurantLunchMode(safePatch.restaurant_lunch_mode);
+  }
+  if (Object.prototype.hasOwnProperty.call(safePatch, 'restaurant_lunch_per_week')) {
+    state.restaurantLunchPerWeek = safePatch.restaurant_lunch_per_week;
+  }
+  if (Object.prototype.hasOwnProperty.call(safePatch, 'adherence_min_days_14') && safePatch.adherence_min_days_14 !== null) {
+    state.adherenceMinDays14 = normalizeAdherenceMinDays14(safePatch.adherence_min_days_14);
+  }
+  if (Object.prototype.hasOwnProperty.call(safePatch, 'whey_available')) {
+    state.wheyAvailable = Boolean(safePatch.whey_available);
+  }
+  if (Object.prototype.hasOwnProperty.call(safePatch, 'activity_profile')) {
+    state.activityProfile = normalizeActivityProfile(safePatch.activity_profile);
+  }
+  if (Object.prototype.hasOwnProperty.call(safePatch, 'planned_workouts_per_week') && safePatch.planned_workouts_per_week !== null) {
+    state.plannedWorkoutsPerWeek = normalizePlannedWorkouts(safePatch.planned_workouts_per_week);
+  }
+  if (Object.prototype.hasOwnProperty.call(safePatch, 'training_split')) {
+    state.trainingSplit = safePatch.training_split || 'Full Body';
+  }
+  if (Object.prototype.hasOwnProperty.call(safePatch, 'workout_labels') && safePatch.workout_labels) {
+    state.workoutLabels = normalizeWorkoutLabels(safePatch.workout_labels);
+  }
+  if (Object.prototype.hasOwnProperty.call(safePatch, 'coach_tone')) {
+    state.coachTone = safePatch.coach_tone;
+  }
+  if (Object.prototype.hasOwnProperty.call(safePatch, 'report_folder_id')) {
+    state.reportFolderId = safePatch.report_folder_id || '';
+  }
+  if (Object.prototype.hasOwnProperty.call(safePatch, 'report_email')) {
+    state.reportEmail = safePatch.report_email || '';
+  }
+
+  state.onboardingCompleted = true;
+  state.onboardingDismissed = false;
+  state.configPopulated = true;
+  if (!state.activeKey) {
+    rebuildDateWindow(state.todayKey);
+  }
+  saveSnapshot();
+  render();
+
+  const nextTrainingEnabled = isModuleEnabled('training');
+  const nextProfile = normalizeActivityProfile(state.activityProfile);
+  const nextLabelsKey = normalizeWorkoutLabels(state.workoutLabels).join(',');
+  if (
+    (prevTrainingEnabled !== nextTrainingEnabled || prevProfile !== nextProfile || prevSplit !== state.trainingSplit || prevLabelsKey !== nextLabelsKey) &&
+    window.KrokyTraining &&
+    typeof window.KrokyTraining.onProfileUpdated === 'function'
+  ) {
+    window.KrokyTraining.onProfileUpdated();
+  }
+}
+
+function setConfigBackupStatus(kind, message) {
+  if (!el.configBackupStatus) return;
+  if (!message) {
+    el.configBackupStatus.hidden = true;
+    el.configBackupStatus.textContent = '';
+    el.configBackupStatus.className = 'onb-sync-status';
+    return;
+  }
+  el.configBackupStatus.hidden = false;
+  el.configBackupStatus.textContent = message;
+  el.configBackupStatus.className = 'onb-sync-status' + (kind ? ' is-' + kind : '');
+}
+
+function handleExportConfigJson() {
+  const snapshot = buildConfigSnapshotExport(state);
+  const jsonText = JSON.stringify(snapshot, null, 2);
+  const datePart = (state.todayKey || getLocalTodayKey() || 'snapshot').replace(/[^0-9-]/g, '');
+  const filename = 'kroky-config-' + datePart + '.json';
+  const blob = new Blob([jsonText], { type: 'application/json;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  a.rel = 'noopener';
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+  vibrate(8);
+  setConfigBackupStatus('ok', 'Konfigurácia exportovaná do ' + filename + ' (bez URL, tokenu a histórie).');
+  showToast('Konfigurácia exportovaná');
+}
+
+async function handleCopyConfigJson() {
+  const snapshot = buildConfigSnapshotExport(state);
+  const jsonText = JSON.stringify(snapshot, null, 2);
+  vibrate(8);
+  try {
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      await navigator.clipboard.writeText(jsonText);
+      setConfigBackupStatus('ok', 'JSON konfigurácie skopírovaný do schránky (bez URL, tokenu a histórie).');
+      showToast('JSON skopírovaný');
+      return;
+    }
+  } catch (_) {}
+  if (el.configImportTextarea) {
+    const parentDetails = el.configImportTextarea.closest('details');
+    if (parentDetails) parentDetails.open = true;
+    el.configImportTextarea.value = jsonText;
+    el.configImportTextarea.focus();
+    el.configImportTextarea.select();
+  }
+  setConfigBackupStatus('ok', 'JSON vložený do poľa nižšie — skopíruj si ho ručne.');
+  showToast('JSON pripravený na skopírovanie');
+}
+
+async function handleRestoreConfigSnapshot(rawJsonText) {
+  const parsed = parseConfigSnapshotImport(rawJsonText, state.maxSteps);
+  if (!parsed.ok) {
+    setConfigBackupStatus('error', parsed.error || 'Nepodarilo sa obnoviť konfiguráciu.');
+    showToast('Neplatný JSON konfigurácie');
+    return;
+  }
+
+  const patch = parsed.patch;
+  const count = parsed.appliedCount;
+  applyOnboardingPatchLocally(patch);
+
+  if (!state.config) {
+    setConfigBackupStatus('ok', 'Obnovených ' + count + ' polí lokálne. Po pripojení tabuľky sa zosynchronizujú do Config.');
+    showToast('Obnovených ' + count + ' polí lokálne');
+    return;
+  }
+
+  if (!navigator.onLine) {
+    setConfigBackupStatus('error', 'Obnovených ' + count + ' polí lokálne · sync do tabuľky zlyhal (offline).');
+    setSync('Sync profilu zlyhal', 'error');
+    showToast('Offline — profil obnovený len lokálne');
+    return;
+  }
+
+  setConfigBackupStatus('saving', 'Obnovených ' + count + ' polí · synchronizujem do tabuľky…');
+  setSync('Ukladám profil…', 'saving');
+
+  try {
+    const res = await apiCall(state.config, {
+      action: 'setConfig',
+      config: patch,
+      opId: genOpId()
+    });
+    if (res && typeof res === 'object') {
+      if (Object.prototype.hasOwnProperty.call(patch, 'enabled_modules') && Array.isArray(res.enabledModules) && res.enabledModules.length > 0) {
+        state.serverEnabledModules = normalizeEnabledModules(res.enabledModules);
+        state.enabledModules = state.serverEnabledModules.slice();
+        state.hasUserModuleOverride = false;
+        state.userEnabledModules = null;
+      }
+      if (Object.prototype.hasOwnProperty.call(patch, 'meal_structure') && typeof res.mealStructure === 'string') {
+        state.serverMealStructure = normalizeMealStructure(res.mealStructure);
+        state.mealStructure = state.serverMealStructure;
+        state.hasUserMealStructureOverride = false;
+        state.userMealStructure = null;
+      }
+      if (Object.prototype.hasOwnProperty.call(patch, 'moduleOrder') && Array.isArray(res.moduleOrder) && res.moduleOrder.length > 0) {
+        state.moduleOrder = normalizeModuleOrder(res.moduleOrder);
+      }
+      state.configPopulated = true;
+      saveSnapshot();
+      render();
+      if (window.KrokyTraining && typeof window.KrokyTraining.onProfileUpdated === 'function') {
+        window.KrokyTraining.onProfileUpdated();
+      }
+    }
+    setSync('Uložené', 'ok');
+    setConfigBackupStatus('ok', 'Obnovených ' + count + ' polí · uložené do tabuľky Config.');
+    showToast('Konfigurácia obnovená (' + count + ' polí)');
+  } catch (err) {
+    const reason = err instanceof AuthError
+      ? 'Neplatný alebo zamietnutý token.'
+      : (err && err.code === 'UNKNOWN_ACTION'
+        ? 'Apps Script na serveri nepozná akciu setConfig — nasaď novú verziu Code.gs.'
+        : (err && err.message ? err.message : 'Chyba servera.'));
+    setSync('Sync profilu zlyhal', 'error');
+    setConfigBackupStatus('error', 'Obnovených ' + count + ' polí lokálne · sync do tabuľky zlyhal: ' + reason);
+    showToast('Sync profilu zlyhal');
+  }
+}
+
+async function saveOnboardingProfile() {
+  if (state.onboardingSaving || !state.onboardingDraft) return;
+  syncDraftInputsToStateDraft();
+
+  const errors = validateOnboardingFieldsLive();
+  if (errors.length > 0) {
+    const first = errors[0].spec;
+    setOnboardingStep(first.step);
+    if (first.input) {
+      const parentDetails = typeof first.input.closest === 'function' ? first.input.closest('details') : null;
+      if (parentDetails) parentDetails.open = true;
+      if (typeof first.input.focus === 'function') {
+        first.input.focus();
+      }
+    }
+    return;
+  }
+
+  const safePatch = buildSafeSetConfigPatch(state.onboardingDraft, state.maxSteps);
+  applyOnboardingPatchLocally(safePatch);
+
+  if (!state.config) {
+    setOnboardingSyncStatus('ok', 'Profil uložený v zariadení. Po pripojení tabuľky ho môžeš kedykoľvek zosynchronizovať.');
+    showToast('Profil uložený lokálne');
+    closeOnboardingModal(false);
+    return;
+  }
+
+  if (!navigator.onLine) {
+    setOnboardingSyncStatus('error', 'Profil je uložený v zariadení, ale synchronizácia do tabuľky zlyhala (offline). Skús znova, keď budeš online.');
+    setSync('Sync profilu zlyhal', 'error');
+    showToast('Offline — profil nebol odoslaný do tabuľky');
+    render();
+    renderOnboardingModal();
+    return;
+  }
+
+  state.onboardingSaving = true;
+  setOnboardingSyncStatus('saving', 'Ukladám profil do tabuľky…');
+  setSync('Ukladám profil…', 'saving');
+  renderOnboardingModal();
+
+  try {
+    const res = await apiCall(state.config, {
+      action: 'setConfig',
+      config: safePatch,
+      opId: genOpId()
+    });
+    if (res && typeof res === 'object') {
+      if (Array.isArray(res.enabledModules) && res.enabledModules.length > 0) {
+        state.serverEnabledModules = normalizeEnabledModules(res.enabledModules);
+        state.enabledModules = state.serverEnabledModules.slice();
+        state.hasUserModuleOverride = false;
+        state.userEnabledModules = null;
+      }
+      if (typeof res.mealStructure === 'string') {
+        state.serverMealStructure = normalizeMealStructure(res.mealStructure);
+        state.mealStructure = state.serverMealStructure;
+        state.hasUserMealStructureOverride = false;
+        state.userMealStructure = null;
+      }
+      if (Array.isArray(res.moduleOrder) && res.moduleOrder.length > 0) {
+        state.moduleOrder = normalizeModuleOrder(res.moduleOrder);
+      }
+      if (Object.prototype.hasOwnProperty.call(res, 'birthYear')) {
+        state.birthYear = toFiniteOrNull(res.birthYear);
+      }
+      if (Object.prototype.hasOwnProperty.call(res, 'sex')) {
+        state.sex = normalizeSex(res.sex);
+      }
+      if (toFiniteOrNull(res.maxSteps) !== null) {
+        state.maxSteps = toFiniteOrNull(res.maxSteps);
+      }
+      if (res.goals && toFiniteOrNull(res.goals.proteinG) !== null) {
+        state.goals.proteinG = toFiniteOrNull(res.goals.proteinG);
+      }
+      if (Object.prototype.hasOwnProperty.call(res, 'proteinMinG')) {
+        state.proteinMinG = toFiniteOrNull(res.proteinMinG);
+      }
+      if (Object.prototype.hasOwnProperty.call(res, 'proteinMaxG')) {
+        state.proteinMaxG = toFiniteOrNull(res.proteinMaxG);
+      }
+      if (typeof res.trainingSplit === 'string' && res.trainingSplit.trim()) {
+        state.trainingSplit = res.trainingSplit.trim();
+      }
+      if (Array.isArray(res.workoutLabels) && res.workoutLabels.length > 0) {
+        state.workoutLabels = normalizeWorkoutLabels(res.workoutLabels);
+      }
+      if (Object.prototype.hasOwnProperty.call(res, 'reportFolderId')) {
+        state.reportFolderId = typeof res.reportFolderId === 'string' ? res.reportFolderId.trim() : '';
+      }
+      if (Object.prototype.hasOwnProperty.call(res, 'reportEmail')) {
+        state.reportEmail = typeof res.reportEmail === 'string' ? res.reportEmail.trim() : '';
+      }
+      state.configPopulated = true;
+      saveSnapshot();
+      render();
+    }
+    state.onboardingSaving = false;
+    setSync('Uložené', 'ok');
+    setOnboardingSyncStatus('ok', 'Profil uložený aj do tabuľky.');
+    showToast('Profil uložený');
+    const returnToApp = state.onboardingOpenedFromSetup && Boolean(state.config);
+    closeOnboardingModal(false);
+    if (returnToApp) {
+      showApp();
+      render();
+    }
+  } catch (err) {
+    state.onboardingSaving = false;
+    const reason = err instanceof AuthError
+      ? 'Neplatný alebo zamietnutý token. Skontroluj pripojenie v Nastaveniach.'
+      : (err && err.code === 'UNKNOWN_ACTION'
+        ? 'Apps Script na serveri nepozná akciu setConfig — nasaď novú verziu Code.gs.'
+        : (err && err.message ? err.message : 'Chyba servera.'));
+    setOnboardingSyncStatus('error', 'Profil sa použil lokálne, ale synchronizácia do tabuľky zlyhala: ' + reason);
+    setSync('Sync profilu zlyhal', 'error');
+    showToast('Sync profilu zlyhal');
+    render();
+    renderOnboardingModal();
+  }
+}
+
 // Event bindings
 el.setupForm.addEventListener('submit', async e => {
   e.preventDefault();
@@ -3279,6 +5494,7 @@ el.setupForm.addEventListener('submit', async e => {
     return;
   }
 
+  const isFirstConnection = !state.config;
   const candidate = { apiUrl: normalizedUrl, token: token };
   el.setupSaveBtn.disabled = true;
   el.setupSaveBtn.textContent = 'Overujem…';
@@ -3294,6 +5510,12 @@ el.setupForm.addEventListener('submit', async e => {
     render();
     showToast('Pripojené');
     if (state.queue.length > 0) flushQueue();
+    if (
+      (isFirstConnection && !state.onboardingCompleted) ||
+      (isConfigUnpopulated(data) && !state.onboardingCompleted && !state.onboardingDismissed)
+    ) {
+      openOnboardingModal('onboarding');
+    }
   } catch (err) {
     el.setupError.textContent = err && err.message ? err.message : 'Overenie zlyhalo.';
     el.setupError.hidden = false;
@@ -3303,9 +5525,377 @@ el.setupForm.addEventListener('submit', async e => {
   }
 });
 
+if (el.setupOnboardingBtn) {
+  el.setupOnboardingBtn.addEventListener('click', () => {
+    vibrate(6);
+    openOnboardingModal('settings');
+  });
+}
+
+if (el.configExportBtn) {
+  el.configExportBtn.addEventListener('click', () => handleExportConfigJson());
+}
+
+if (el.configCopyBtn) {
+  el.configCopyBtn.addEventListener('click', () => handleCopyConfigJson());
+}
+
+if (el.configImportFileBtn && el.configImportFileInput) {
+  el.configImportFileBtn.addEventListener('click', () => {
+    vibrate(6);
+    el.configImportFileInput.value = '';
+    el.configImportFileInput.click();
+  });
+
+  el.configImportFileInput.addEventListener('change', () => {
+    const file = el.configImportFileInput.files && el.configImportFileInput.files[0];
+    if (!file) return;
+    if (file.size > 65536) {
+      setConfigBackupStatus('error', 'Súbor je príliš veľký (max 64 KB).');
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      const content = typeof reader.result === 'string' ? reader.result : '';
+      handleRestoreConfigSnapshot(content);
+    };
+    reader.onerror = () => {
+      setConfigBackupStatus('error', 'Nepodarilo sa prečítať vybraný súbor.');
+    };
+    reader.readAsText(file, 'utf-8');
+  });
+}
+
+if (el.configImportApplyBtn && el.configImportTextarea) {
+  el.configImportApplyBtn.addEventListener('click', () => {
+    vibrate(8);
+    handleRestoreConfigSnapshot(el.configImportTextarea.value);
+  });
+}
+
+if (el.onboardingCloseBtn) {
+  el.onboardingCloseBtn.addEventListener('click', () => closeOnboardingModal(false));
+}
+
+if (el.onboardingModalBackdrop) {
+  el.onboardingModalBackdrop.addEventListener('click', e => {
+    if (e.target === el.onboardingModalBackdrop) closeOnboardingModal(false);
+  });
+}
+
+el.onboardingStepTabs.forEach((tabBtn, idx) => {
+  if (!tabBtn) return;
+  tabBtn.addEventListener('click', () => {
+    vibrate(6);
+    syncDraftInputsToStateDraft();
+    setOnboardingStep(idx + 1);
+  });
+});
+
+if (el.onboardingBackBtn) {
+  el.onboardingBackBtn.addEventListener('click', () => {
+    vibrate(6);
+    syncDraftInputsToStateDraft();
+    setOnboardingStep(state.onboardingStep - 1);
+  });
+}
+
+if (el.onboardingNextBtn) {
+  el.onboardingNextBtn.addEventListener('click', () => {
+    vibrate(6);
+    syncDraftInputsToStateDraft();
+    setOnboardingStep(state.onboardingStep + 1);
+  });
+}
+
+if (el.onboardingForm) {
+  el.onboardingForm.addEventListener('submit', e => {
+    e.preventDefault();
+    vibrate(8);
+    saveOnboardingProfile();
+  });
+}
+
+[
+  el.onbClientLabel,
+  el.onbGoalSteps,
+  el.onbMaxSteps,
+  el.onbGoalKcal,
+  el.onbGoalProtein,
+  el.onbProteinMin,
+  el.onbProteinMax,
+  el.onbMaintenanceKcal,
+  el.onbStartWeight,
+  el.onbTargetWeight,
+  el.onbHeightCm,
+  el.onbBirthYear,
+  el.onbRestaurantLunchPerWeek,
+  el.onbAdherenceMinDays14,
+  el.onbPlannedWorkouts,
+  el.onbTrainingSplit,
+  el.onbWorkoutLabels,
+  el.onbReportFolderId,
+  el.onbReportEmail
+].forEach(input => {
+  if (!input) return;
+  input.addEventListener('input', () => {
+    syncDraftInputsToStateDraft();
+    validateOnboardingFieldsLive();
+  });
+});
+
+if (el.onbWheyAvailable) {
+  el.onbWheyAvailable.addEventListener('change', () => {
+    if (!state.onboardingDraft) return;
+    vibrate(6);
+    state.onboardingDraft.whey_available = Boolean(el.onbWheyAvailable.checked);
+    renderOnboardingModal();
+  });
+}
+
+el.onbSexBtns.forEach(btn => {
+  btn.addEventListener('click', () => {
+    if (!state.onboardingDraft) return;
+    vibrate(6);
+    state.onboardingDraft.sex = normalizeSex(btn.getAttribute('data-onb-sex') || '');
+    renderOnboardingModal();
+  });
+});
+
+el.onbRestaurantLunchModeBtns.forEach(btn => {
+  btn.addEventListener('click', () => {
+    if (!state.onboardingDraft) return;
+    const val = btn.getAttribute('data-onb-restaurant-lunch-mode');
+    if (!val) return;
+    vibrate(6);
+    state.onboardingDraft.restaurant_lunch_mode = val;
+    renderOnboardingModal();
+  });
+});
+
+el.onbGoalTypeBtns.forEach(btn => {
+  btn.addEventListener('click', () => {
+    if (!state.onboardingDraft) return;
+    const val = btn.getAttribute('data-onb-goal-type');
+    if (!val) return;
+    vibrate(6);
+    state.onboardingDraft.goal_type = val;
+    renderOnboardingModal();
+  });
+});
+
+if (el.onbPresetMinBtn) {
+  el.onbPresetMinBtn.addEventListener('click', () => {
+    if (!state.onboardingDraft) return;
+    vibrate(6);
+    state.onboardingDraft.enabled_modules = MIN_ENABLED_MODULES.slice();
+    renderOnboardingModal();
+  });
+}
+
+if (el.onbPresetStandardBtn) {
+  el.onbPresetStandardBtn.addEventListener('click', () => {
+    if (!state.onboardingDraft) return;
+    vibrate(6);
+    state.onboardingDraft.enabled_modules = DEFAULT_ENABLED_MODULES.slice();
+    renderOnboardingModal();
+  });
+}
+
+if (el.onbPresetAllBtn) {
+  el.onbPresetAllBtn.addEventListener('click', () => {
+    if (!state.onboardingDraft) return;
+    vibrate(6);
+    state.onboardingDraft.enabled_modules = getAllModuleIds();
+    renderOnboardingModal();
+  });
+}
+
+el.onbModuleToggleInputs.forEach(input => {
+  input.addEventListener('change', () => {
+    if (!state.onboardingDraft) return;
+    const modId = input.getAttribute('data-onb-module-toggle');
+    if (!modId) return;
+    const next = sanitizeEnabledModulesStrict(state.onboardingDraft.enabled_modules);
+    const idx = next.indexOf(modId);
+    if (input.checked && idx === -1) {
+      next.push(modId);
+    } else if (!input.checked && idx !== -1) {
+      if (next.length <= 1) {
+        input.checked = true;
+        showToast('Aspoň jeden modul musí ostať zapnutý.');
+        return;
+      }
+      next.splice(idx, 1);
+    }
+    vibrate(6);
+    state.onboardingDraft.enabled_modules = next;
+    renderOnboardingModal();
+  });
+});
+
+el.onbModuleMoveBtns.forEach(btn => {
+  btn.addEventListener('click', () => {
+    if (!state.onboardingDraft) return;
+    const modId = btn.getAttribute('data-onb-module-move');
+    const dir = parseInt(btn.getAttribute('data-onb-move-dir'), 10);
+    if (!modId || !dir) return;
+    const order = normalizeModuleOrder(state.onboardingDraft.moduleOrder);
+    const idx = order.indexOf(modId);
+    const targetIdx = idx + (dir < 0 ? -1 : 1);
+    if (idx === -1 || targetIdx < 0 || targetIdx >= order.length) return;
+    const tmp = order[idx];
+    order[idx] = order[targetIdx];
+    order[targetIdx] = tmp;
+    vibrate(6);
+    state.onboardingDraft.moduleOrder = order;
+    renderOnboardingModal();
+  });
+});
+
+el.onbMealModeBtns.forEach(btn => {
+  btn.addEventListener('click', () => {
+    if (!state.onboardingDraft) return;
+    const val = btn.getAttribute('data-onb-meal-mode');
+    if (!val) return;
+    vibrate(6);
+    state.onboardingDraft.meal_structure = val;
+    renderOnboardingModal();
+  });
+});
+
+el.onbDietModeBtns.forEach(btn => {
+  btn.addEventListener('click', () => {
+    if (!state.onboardingDraft) return;
+    const val = btn.getAttribute('data-onb-diet-mode');
+    if (!val) return;
+    vibrate(6);
+    state.onboardingDraft.diet_mode = val;
+    renderOnboardingModal();
+  });
+});
+
+el.onbActivityProfileBtns.forEach(btn => {
+  btn.addEventListener('click', () => {
+    if (!state.onboardingDraft) return;
+    const val = btn.getAttribute('data-onb-activity-profile');
+    if (!val) return;
+    vibrate(6);
+    state.onboardingDraft.activity_profile = val;
+    renderOnboardingModal();
+  });
+});
+
+el.onbCoachToneBtns.forEach(btn => {
+  btn.addEventListener('click', () => {
+    if (!state.onboardingDraft) return;
+    const val = btn.getAttribute('data-onb-coach-tone');
+    if (!val) return;
+    vibrate(6);
+    state.onboardingDraft.coach_tone = val;
+    renderOnboardingModal();
+  });
+});
+
 el.setupCancelBtn.addEventListener('click', () => {
   if (state.config) showApp();
 });
+
+if (el.setupModulesBtn) {
+  el.setupModulesBtn.addEventListener('click', () => {
+    vibrate(6);
+    openModulesModal();
+  });
+}
+
+if (el.dayModulesBtn) {
+  el.dayModulesBtn.addEventListener('click', () => {
+    vibrate(6);
+    openModulesModal();
+  });
+}
+
+if (el.modulesCloseBtn) {
+  el.modulesCloseBtn.addEventListener('click', () => closeModulesModal(false));
+}
+
+if (el.modulesModalBackdrop) {
+  el.modulesModalBackdrop.addEventListener('click', e => {
+    if (e.target === el.modulesModalBackdrop) closeModulesModal(false);
+  });
+}
+
+if (el.modulesPresetMinBtn) {
+  el.modulesPresetMinBtn.addEventListener('click', () => {
+    vibrate(8);
+    setUserEnabledModules(MIN_ENABLED_MODULES, 'Predvoľba: Minimum');
+  });
+}
+
+if (el.modulesPresetStandardBtn) {
+  el.modulesPresetStandardBtn.addEventListener('click', () => {
+    vibrate(8);
+    setUserEnabledModules(DEFAULT_ENABLED_MODULES, 'Predvoľba: Štandard');
+  });
+}
+
+if (el.modulesPresetAllBtn) {
+  el.modulesPresetAllBtn.addEventListener('click', () => {
+    vibrate(8);
+    setUserEnabledModules(getAllModuleIds(), 'Predvoľba: Všetko');
+  });
+}
+
+if (el.modulesResetBtn) {
+  el.modulesResetBtn.addEventListener('click', () => {
+    vibrate(8);
+    resetModulesToServer();
+  });
+}
+
+if (el.mealStructureBtns) {
+  const msLabels = {
+    hybrid_anchors: 'Štruktúra jedla: Kotvy',
+    batch_exact: 'Štruktúra jedla: Presne',
+    family_flexible: 'Štruktúra jedla: Voľné'
+  };
+  el.mealStructureBtns.forEach(btn => {
+    btn.addEventListener('click', () => {
+      const nextMs = btn.getAttribute('data-meal-structure');
+      if (!nextMs) return;
+      vibrate(6);
+      setUserMealStructure(nextMs, msLabels[nextMs] || null);
+    });
+  });
+}
+
+el.moduleToggleInputs.forEach(input => {
+  input.addEventListener('change', () => {
+    const modId = input.getAttribute('data-module-toggle');
+    if (!modId) return;
+    const current = sanitizeEnabledModulesStrict(state.enabledModules);
+    const idx = current.indexOf(modId);
+    if (input.checked && idx === -1) {
+      current.push(modId);
+    } else if (!input.checked && idx !== -1) {
+      current.splice(idx, 1);
+    }
+    vibrate(6);
+    setUserEnabledModules(current, null);
+  });
+});
+
+if (el.moduleMoveBtns) {
+  el.moduleMoveBtns.forEach(btn => {
+    btn.addEventListener('click', () => {
+      const modId = btn.getAttribute('data-module-move');
+      const dir = parseInt(btn.getAttribute('data-move-dir'), 10);
+      if (!modId || !dir) return;
+      vibrate(6);
+      moveModuleOrder(modId, dir);
+    });
+  });
+}
 
 el.setupClearBtn.addEventListener('click', () => {
   clearConfig();
@@ -3569,6 +6159,114 @@ if (el.lunchMenuNoteInput) {
   });
 }
 
+function updateDayNoteCounter() {
+  if (!el.dayNoteCounter || !el.dayNoteInput) return;
+  const len = el.dayNoteInput.value.length;
+  el.dayNoteCounter.textContent = len + '/' + DAY_NOTE_MAX_LEN;
+}
+
+function commitDayNote() {
+  if (!state.hasSnapshot || !el.dayNoteInput) return;
+  const current = getEffectiveDay(state.activeKey);
+  const patch = buildDayNotePatch(el.dayNoteInput.value, current);
+  if (!patch) return;
+  applyDayPatch(
+    patch,
+    patch.note ? 'Poznámka uložená' : 'Poznámka vymazaná',
+    'Uložené · poznámka'
+  );
+}
+
+if (el.dayNoteInput) {
+  el.dayNoteInput.addEventListener('input', updateDayNoteCounter);
+  el.dayNoteInput.addEventListener('blur', commitDayNote);
+  el.dayNoteInput.addEventListener('keydown', e => {
+    if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+      e.preventDefault();
+      el.dayNoteInput.blur();
+    }
+  });
+}
+
+// Kódy jedál (batch_exact sloty R / O / S / V) a voliteľné makrá (Kcal / B / S / T)
+function commitMealSlots() {
+  if (!state.hasSnapshot) return;
+  const current = getEffectiveDay(state.activeKey);
+  const next = serializeMealSlots({
+    r: el.mealSlotR ? el.mealSlotR.value : '',
+    o: el.mealSlotO ? el.mealSlotO.value : '',
+    s: el.mealSlotS ? el.mealSlotS.value : '',
+    v: el.mealSlotV ? el.mealSlotV.value : ''
+  });
+  if ((current.mealCodes || null) === next) return;
+  applyDayPatch(
+    { mealCodes: next },
+    next ? 'Kódy jedál uložené' : 'Kódy jedál vymazané',
+    'Uložené · jedlá'
+  );
+}
+
+function commitMealCodesRaw() {
+  if (!state.hasSnapshot || !el.mealCodesRawInput) return;
+  const current = getEffectiveDay(state.activeKey);
+  const raw = el.mealCodesRawInput.value.trim().slice(0, 120);
+  const next = raw || null;
+  if ((current.mealCodes || null) === next) return;
+  applyDayPatch(
+    { mealCodes: next },
+    next ? 'Kódy jedál uložené' : 'Kódy jedál vymazané',
+    'Uložené · jedlá'
+  );
+}
+
+function commitOptionalIntField(inputEl, field, min, max, label, flashLabel) {
+  if (!state.hasSnapshot || !inputEl) return;
+  const current = getEffectiveDay(state.activeKey);
+  const raw = inputEl.value.trim();
+  if (!raw) {
+    if (current[field] === null || current[field] === undefined) return;
+    const patch = {};
+    patch[field] = null;
+    applyDayPatch(patch, label + ' vymazané', flashLabel);
+    return;
+  }
+  if (!/^\d+$/.test(raw)) {
+    showToast(label + ': zadaj celé nezáporné číslo.');
+    inputEl.value = current[field] !== null && current[field] !== undefined ? String(Math.round(current[field])) : '';
+    return;
+  }
+  const num = parseInt(raw, 10);
+  if (num < min || num > max) {
+    showToast(label + ' musia byť medzi ' + formatNum(min) + ' a ' + formatNum(max) + '.');
+    inputEl.value = current[field] !== null && current[field] !== undefined ? String(Math.round(current[field])) : '';
+    return;
+  }
+  if (current[field] === num) return;
+  const patch = {};
+  patch[field] = num;
+  applyDayPatch(patch, label + ': ' + formatNum(num), flashLabel);
+}
+
+function bindEnterBlur(inputEl, onBlur) {
+  if (!inputEl) return;
+  inputEl.addEventListener('blur', onBlur);
+  inputEl.addEventListener('keydown', e => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      inputEl.blur();
+    }
+  });
+}
+
+el.mealSlotInputs.forEach(input => bindEnterBlur(input, commitMealSlots));
+bindEnterBlur(el.mealCodesRawInput, commitMealCodesRaw);
+bindEnterBlur(el.batchKcalInput, () => commitOptionalIntField(el.batchKcalInput, 'kcal', 0, 12000, 'Kalórie', 'Uložené · kalórie'));
+bindEnterBlur(el.batchProteinInput, () => commitOptionalIntField(el.batchProteinInput, 'proteinG', 0, 500, 'Bielkoviny', 'Uložené · bielkoviny'));
+bindEnterBlur(el.batchCarbsInput, () => commitOptionalIntField(el.batchCarbsInput, 'carbsG', 0, 1500, 'Sacharidy', 'Uložené · sacharidy'));
+bindEnterBlur(el.batchFatInput, () => commitOptionalIntField(el.batchFatInput, 'fatG', 0, 500, 'Tuky', 'Uložené · tuky'));
+bindEnterBlur(el.optCarbsInput, () => commitOptionalIntField(el.optCarbsInput, 'carbsG', 0, 1500, 'Sacharidy', 'Uložené · sacharidy'));
+bindEnterBlur(el.optFatInput, () => commitOptionalIntField(el.optFatInput, 'fatG', 0, 500, 'Tuky', 'Uložené · tuky'));
+
 if (el.applyLunchEstimateBtn) {
   el.applyLunchEstimateBtn.addEventListener('click', () => {
     if (!state.hasSnapshot) return;
@@ -3798,6 +6496,23 @@ window.KrokyApp = {
   getTodayKey: () => state.todayKey,
   getEffectiveDay,
   isModuleEnabled,
+  hasUserModuleOverride: () => Boolean(state.hasUserModuleOverride),
+  setUserEnabledModules,
+  setUserMealStructure,
+  moveModuleOrder,
+  getModuleOrder: () => normalizeModuleOrder(state.moduleOrder),
+  resetModulesToServer,
+  serializeMealSlots,
+  parseMealCodesToSlots,
+  buildUnifiedMacroDayPatch,
+  normalizeDayNoteText,
+  buildDayNotePatch,
+  openOnboardingModal,
+  buildSafeSetConfigPatch,
+  buildConfigSnapshotExport,
+  parseConfigSnapshotImport,
+  validateOnboardingField,
+  isConfigUnpopulated,
   getWorkoutLabels,
   estimateRestaurantLunchRange,
   apiCall,
@@ -3808,6 +6523,7 @@ window.KrokyApp = {
   formatNum,
   formatWeight,
   formatShortDate,
+  switchTab,
   render
 };
 
@@ -3822,9 +6538,30 @@ if (cached) {
   state.clientLabel = typeof cached.clientLabel === 'string' ? cached.clientLabel.trim() : '';
   state.coachTone = typeof cached.coachTone === 'string' && cached.coachTone.trim() ? cached.coachTone.trim() : 'kombinovany';
   state.goalType = typeof cached.goalType === 'string' && cached.goalType.trim() ? cached.goalType.trim() : 'rekompozicia';
+  state.startWeightKg = toFiniteOrNull(cached.startWeightKg);
+  state.targetWeightKg = toFiniteOrNull(cached.targetWeightKg);
+  state.heightCm = toFiniteOrNull(cached.heightCm);
+  state.birthYear = toFiniteOrNull(cached.birthYear);
+  state.sex = normalizeSex(cached.sex);
+  state.reportFolderId = typeof cached.reportFolderId === 'string' ? cached.reportFolderId.trim() : '';
+  state.reportEmail = typeof cached.reportEmail === 'string' ? cached.reportEmail.trim() : '';
+  state.configPopulated = cached.configPopulated !== false;
+  state.onboardingCompleted = Boolean(cached.onboardingCompleted);
+  state.onboardingDismissed = Boolean(cached.onboardingDismissed);
   state.activityProfile = normalizeActivityProfile(cached.activityProfile);
   state.dietMode = normalizeDietMode(cached.dietMode);
-  state.mealStructure = normalizeMealStructure(cached.mealStructure);
+  const cachedServerMs = normalizeMealStructure(cached.serverMealStructure || cached.mealStructure);
+  state.serverMealStructure = cachedServerMs;
+  const cachedUserMs = normalizeEnumOrNull(cached.userMealStructure, ALLOWED_MEAL_STRUCTURES);
+  if (cached.hasUserMealStructureOverride && cachedUserMs) {
+    state.hasUserMealStructureOverride = true;
+    state.userMealStructure = cachedUserMs;
+    state.mealStructure = cachedUserMs;
+  } else {
+    state.hasUserMealStructureOverride = false;
+    state.userMealStructure = null;
+    state.mealStructure = cachedServerMs;
+  }
   state.maintenanceKcal = toFiniteOrNull(cached.maintenanceKcal);
   state.proteinMinG = toFiniteOrNull(cached.proteinMinG);
   state.proteinMaxG = toFiniteOrNull(cached.proteinMaxG);
@@ -3835,7 +6572,21 @@ if (cached) {
   state.plannedWorkoutsPerWeek = normalizePlannedWorkouts(cached.plannedWorkoutsPerWeek);
   state.trainingSplit = typeof cached.trainingSplit === 'string' && cached.trainingSplit.trim() ? cached.trainingSplit.trim() : 'Full Body';
   state.workoutLabels = normalizeWorkoutLabels(cached.workoutLabels);
-  state.enabledModules = normalizeEnabledModules(cached.enabledModules);
+  const cachedServerModules = normalizeEnabledModules(cached.serverEnabledModules || cached.enabledModules);
+  state.serverEnabledModules = cachedServerModules.slice();
+  const cachedUserModules = Array.isArray(cached.userEnabledModules)
+    ? sanitizeEnabledModulesStrict(cached.userEnabledModules)
+    : [];
+  if (cached.hasUserModuleOverride && cachedUserModules.length > 0) {
+    state.hasUserModuleOverride = true;
+    state.userEnabledModules = cachedUserModules.slice();
+    state.enabledModules = cachedUserModules.slice();
+  } else {
+    state.hasUserModuleOverride = false;
+    state.userEnabledModules = null;
+    state.enabledModules = cachedServerModules.slice();
+  }
+  state.moduleOrder = normalizeModuleOrder(cached.moduleOrder);
   const cachedGoals = cached.goals && typeof cached.goals === 'object' ? cached.goals : {};
   state.goal = toFiniteOrNull(cachedGoals.steps) || toFiniteOrNull(cached.goal) || 10000;
   state.maxSteps = toFiniteOrNull(cached.maxSteps) || 100000;
@@ -3853,8 +6604,10 @@ if (cached) {
   });
   state.serverDays = normalizedDays;
   state.lastLoadedAt = cached.savedAt || 0;
-  state.hasSnapshot = true;
-  rebuildDateWindow(cached.todayKey);
+  if (cached.hasData !== false) {
+    state.hasSnapshot = true;
+    rebuildDateWindow(cached.todayKey);
+  }
 }
 
 if (state.config) {

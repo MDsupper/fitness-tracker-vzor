@@ -1,0 +1,336 @@
+<!DOCTYPE html>
+<html lang="sk">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Kroky — MATUS</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config" src="../../tailwind.config.js"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&display=block" rel="stylesheet">
+  <style>
+    .material-symbols-outlined { display: inline-block; width: 1em; height: 1em; line-height: 1 !important; box-sizing: content-box; overflow: hidden; white-space: nowrap; direction: ltr; vertical-align: middle; }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body class="bg-bg-canvas text-text-primary font-body min-h-screen">
+  <div class="max-w-md mx-auto min-h-screen bg-bg-canvas flex flex-col">
+
+    <!-- Shared Top Header -->
+    <header class="sticky top-0 z-20 bg-surface-card border-b border-border-hairline px-outer py-sm flex items-center justify-between gap-sm">
+      <div class="flex flex-col">
+        <h1 data-design-text-token="screen-title" class="font-title text-screen-title text-text-primary">Kroky</h1>
+        <span data-design-text-token="meta" class="font-meta text-meta text-text-muted">MATUS · Nedeľa, 27. 12.</span>
+      </div>
+      <div class="flex items-center gap-sm">
+        <button
+          id="sync-toggle-btn"
+          type="button"
+          aria-label="Prepnúť stav synchronizácie"
+          class="min-h-tap-min inline-flex items-center"
+        >
+          <!-- COMPONENT: badge-success -->
+          <span
+            id="sync-badge-ok"
+            data-component-id="badge-success"
+            data-component-type="badge"
+            data-component-variant="success"
+            role="status"
+            class="inline-flex items-center gap-xs rounded-badge bg-status-ok-bg text-status-ok px-sm py-xs"
+          >
+            <span class="w-2 h-2 rounded-badge bg-status-ok" aria-hidden="true"></span>
+            <span data-design-text-token="badge" class="font-badge text-badge tabular-nums">Synced 27. 12.</span>
+          </span>
+          <!-- COMPONENT: badge-warning -->
+          <span
+            id="sync-badge-offline"
+            data-component-id="badge-warning"
+            data-component-type="badge"
+            data-component-variant="warning"
+            role="status"
+            hidden
+            class="inline-flex items-center gap-xs rounded-badge bg-status-warn-bg text-status-warn px-sm py-xs"
+          >
+            <span class="w-2 h-2 rounded-badge bg-status-warn" aria-hidden="true"></span>
+            <span data-design-text-token="badge" class="font-badge text-badge tabular-nums">Offline · 1 čaká</span>
+          </span>
+        </button>
+        <!-- COMPONENT: button-icon -->
+        <button
+          data-component-id="button-icon"
+          data-component-type="button"
+          data-component-variant="icon"
+          type="button"
+          aria-label="Obnoviť dáta"
+          class="min-h-tap-min min-w-tap-min rounded-control bg-surface-subtle text-text-primary inline-flex items-center justify-center transition-colors duration-state-change ease-state-change hover:bg-surface-active"
+        >
+          <span class="material-symbols-outlined text-[20px]" aria-hidden="true">sync</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- Main Content -->
+    <main class="flex-1 p-outer pb-28 flex flex-col gap-card-gap">
+
+      <!-- Compact Sync Status Bar -->
+      <section aria-label="Stav synchronizácie" class="bg-surface-card rounded-card px-card-pad py-sm flex items-center justify-between gap-sm">
+        <div class="flex items-center gap-sm min-w-0">
+          <span class="material-symbols-outlined text-[18px] text-accent-primary shrink-0" aria-hidden="true">cloud_done</span>
+          <p id="sync-bar-text" data-design-text-token="meta" class="font-meta text-meta text-text-secondary tabular-nums text-balance">
+            Synced 27. 12. · Test Tracker v10 - Ja
+          </p>
+        </div>
+        <button
+          id="simulate-offline-btn"
+          type="button"
+          class="min-h-tap-min px-sm rounded-control text-accent-primary font-body text-body-strong shrink-0 hover:bg-surface-active transition-colors duration-state-change"
+        >
+          <span data-design-text-token="meta" class="font-meta text-meta text-accent-primary">Test offline</span>
+        </button>
+      </section>
+
+      <!-- 2x2 KPI Strip -->
+      <section aria-label="Prehľad metrík" class="grid grid-cols-2 gap-card-gap items-stretch">
+        <!-- KPI 1: 7d Avg Weight -->
+        <article data-component-id="card-elevated" data-component-type="card" data-component-variant="elevated" class="bg-surface-card rounded-card p-card-pad flex flex-col justify-between gap-xs h-full">
+          <span data-design-text-token="section-label" class="font-label text-section-label uppercase text-text-muted">7d priemer váhy</span>
+          <div>
+            <p data-design-text-token="kpi-hero" class="font-kpi text-kpi-hero text-text-primary tabular-nums">104,3 <span class="font-body text-body text-text-secondary">kg</span></p>
+            <p data-design-text-token="meta" class="font-meta text-meta text-status-ok tabular-nums">-0,4 kg za 7 dní</p>
+          </div>
+        </article>
+
+        <!-- KPI 2: Steps -->
+        <article data-component-id="card-elevated" data-component-type="card" data-component-variant="elevated" class="bg-surface-card rounded-card p-card-pad flex flex-col justify-between gap-xs h-full">
+          <span data-design-text-token="section-label" class="font-label text-section-label uppercase text-text-muted">Kroky dnes</span>
+          <div class="flex flex-col gap-xs">
+            <p id="steps-kpi-value" data-design-text-token="kpi-hero" class="font-kpi text-kpi-hero text-text-primary tabular-nums">7 500</p>
+            <p id="steps-kpi-meta" data-design-text-token="meta" class="font-meta text-meta text-text-secondary tabular-nums">Cieľ 10 000 · 75 %</p>
+            <div class="grid grid-cols-2 gap-xs pt-xs" role="group" aria-label="Rýchle pridanie krokov">
+              <button type="button" data-step-inc="100" class="step-inc-btn min-h-tap-min min-w-tap-min px-xs rounded-badge bg-surface-subtle text-accent-primary hover:bg-surface-active font-badge text-badge tabular-nums inline-flex items-center justify-center transition-colors duration-state-change ease-state-change">
+                <span data-design-text-token="badge">+100</span>
+              </button>
+              <button type="button" data-step-inc="200" class="step-inc-btn min-h-tap-min min-w-tap-min px-xs rounded-badge bg-surface-subtle text-accent-primary hover:bg-surface-active font-badge text-badge tabular-nums inline-flex items-center justify-center transition-colors duration-state-change ease-state-change">
+                <span data-design-text-token="badge">+200</span>
+              </button>
+              <button type="button" data-step-inc="500" class="step-inc-btn min-h-tap-min min-w-tap-min px-xs rounded-badge bg-surface-subtle text-accent-primary hover:bg-surface-active font-badge text-badge tabular-nums inline-flex items-center justify-center transition-colors duration-state-change ease-state-change">
+                <span data-design-text-token="badge">+500</span>
+              </button>
+              <button type="button" data-step-inc="1000" class="step-inc-btn min-h-tap-min min-w-tap-min px-xs rounded-badge bg-surface-subtle text-accent-primary hover:bg-surface-active font-badge text-badge tabular-nums inline-flex items-center justify-center transition-colors duration-state-change ease-state-change">
+                <span data-design-text-token="badge">+1 000</span>
+              </button>
+            </div>
+          </div>
+        </article>
+
+        <!-- KPI 3: Avg Kcal -->
+        <article data-component-id="card-elevated" data-component-type="card" data-component-variant="elevated" class="bg-surface-card rounded-card p-card-pad flex flex-col justify-between gap-xs h-full">
+          <span data-design-text-token="section-label" class="font-label text-section-label uppercase text-text-muted">Priemer kcal</span>
+          <div>
+            <p data-design-text-token="kpi-hero" class="font-kpi text-kpi-hero text-text-primary tabular-nums">2 202</p>
+            <p data-design-text-token="meta" class="font-meta text-meta text-text-secondary tabular-nums">Cieľ 2 200 kcal</p>
+          </div>
+        </article>
+
+        <!-- KPI 4: Sleep -->
+        <article data-component-id="card-elevated" data-component-type="card" data-component-variant="elevated" class="bg-surface-card rounded-card p-card-pad flex flex-col justify-between gap-xs h-full">
+          <span data-design-text-token="section-label" class="font-label text-section-label uppercase text-text-muted">Spánok</span>
+          <div>
+            <p data-design-text-token="kpi-hero" class="font-kpi text-kpi-hero text-text-primary tabular-nums">540 <span class="font-body text-body text-text-secondary">m</span></p>
+            <p data-design-text-token="meta" class="font-meta text-meta text-text-secondary tabular-nums">9:00 · Kvalita 4/5</p>
+          </div>
+        </article>
+      </section>
+
+      <!-- Trend Card with Timeframe Toggle -->
+      <section aria-label="Trend krokov" class="bg-surface-card rounded-card p-card-pad flex flex-col gap-card-gap">
+        <div class="flex items-center justify-between gap-sm">
+          <div>
+            <h2 data-design-text-token="card-title" class="font-title text-card-title text-text-primary">Trend krokov</h2>
+            <p id="trend-subtitle" data-design-text-token="meta" class="font-meta text-meta text-text-secondary tabular-nums text-balance">Priemer: 10 314 krokov / deň</p>
+          </div>
+          <!-- Timeframe Toggle -->
+          <div role="tablist" aria-label="Časové obdobie" class="inline-flex p-xs rounded-control bg-surface-subtle gap-xs">
+            <button role="tab" aria-selected="true" data-tf="7d" class="tf-btn min-h-tap-min px-card-gap rounded-control bg-surface-card text-accent-primary font-body text-body-strong tabular-nums transition-colors duration-state-change">7d</button>
+            <button role="tab" aria-selected="false" data-tf="14d" class="tf-btn min-h-tap-min px-card-gap rounded-control text-text-secondary font-body text-body tabular-nums transition-colors duration-state-change">14d</button>
+            <button role="tab" aria-selected="false" data-tf="30d" class="tf-btn min-h-tap-min px-card-gap rounded-control text-text-secondary font-body text-body tabular-nums transition-colors duration-state-change">30d</button>
+          </div>
+        </div>
+
+        <!-- Bar Chart -->
+        <div class="pt-sm">
+          <div class="flex items-center justify-between mb-sm">
+            <span data-design-text-token="meta" class="font-meta text-meta text-text-muted tabular-nums">Cieľ: 10 000</span>
+            <span data-design-text-token="meta" class="font-meta text-meta text-accent-primary tabular-nums">Max: 13 000</span>
+          </div>
+          <div id="chart-bars" class="grid grid-cols-7 gap-sm items-end h-36 border-b border-border-hairline pb-xs">
+            <div class="flex flex-col items-center gap-xs h-full justify-end">
+              <span class="font-meta text-meta text-text-secondary tabular-nums">13k</span>
+              <div class="w-full rounded-control bg-accent-primary h-28"></div>
+              <span class="font-meta text-meta text-text-muted">Po</span>
+            </div>
+            <div class="flex flex-col items-center gap-xs h-full justify-end">
+              <span class="font-meta text-meta text-text-secondary tabular-nums">11k</span>
+              <div class="w-full rounded-control bg-accent-primary h-24"></div>
+              <span class="font-meta text-meta text-text-muted">Ut</span>
+            </div>
+            <div class="flex flex-col items-center gap-xs h-full justify-end">
+              <span class="font-meta text-meta text-text-secondary tabular-nums">10,3k</span>
+              <div class="w-full rounded-control bg-accent-primary h-20"></div>
+              <span class="font-meta text-meta text-text-muted">St</span>
+            </div>
+            <div class="flex flex-col items-center gap-xs h-full justify-end">
+              <span class="font-meta text-meta text-text-secondary tabular-nums">12,6k</span>
+              <div class="w-full rounded-control bg-accent-primary h-28"></div>
+              <span class="font-meta text-meta text-text-muted">Št</span>
+            </div>
+            <div class="flex flex-col items-center gap-xs h-full justify-end">
+              <span class="font-meta text-meta text-text-secondary tabular-nums">11k</span>
+              <div class="w-full rounded-control bg-accent-primary h-24"></div>
+              <span class="font-meta text-meta text-text-muted">Pi</span>
+            </div>
+            <div class="flex flex-col items-center gap-xs h-full justify-end">
+              <span class="font-meta text-meta text-text-secondary tabular-nums">10,3k</span>
+              <div class="w-full rounded-control bg-accent-primary h-20"></div>
+              <span class="font-meta text-meta text-text-muted">So</span>
+            </div>
+            <div class="flex flex-col items-center gap-xs h-full justify-end">
+              <span class="font-meta text-meta text-accent-primary font-body-strong tabular-nums">7,5k</span>
+              <div class="w-full rounded-control bg-surface-active border border-accent-primary h-16"></div>
+              <span class="font-meta text-meta text-accent-primary">Ne</span>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Recent Days List with Compact Note Indicators -->
+      <section aria-label="Posledné dni" class="flex flex-col gap-sm">
+        <h2 data-design-text-token="section-label" class="font-label text-section-label uppercase text-text-muted px-xs">Posledné dni</h2>
+
+        <a href="../den/Den.html" data-component-id="card-interactive" data-component-type="card" data-component-variant="interactive" class="bg-surface-card rounded-card p-card-pad flex items-center justify-between gap-sm hover:bg-surface-active transition-colors duration-state-change">
+          <div class="flex flex-col gap-xs">
+            <div class="flex items-center gap-sm">
+              <span data-design-text-token="body-strong" class="font-body text-body-strong text-text-primary tabular-nums">Ne 27. 12.</span>
+              <span class="inline-flex items-center gap-xs rounded-badge bg-surface-subtle text-text-secondary px-sm py-xs">
+                <span class="material-symbols-outlined text-[14px]" aria-hidden="true">edit_note</span>
+                <span data-design-text-token="meta" class="font-meta text-meta">Poznámka</span>
+              </span>
+            </div>
+            <p data-design-text-token="meta" class="font-meta text-meta text-text-secondary tabular-nums">7 500 krokov · 104,3 kg · 2 202 kcal</p>
+          </div>
+          <span class="material-symbols-outlined text-text-muted text-[20px]" aria-hidden="true">chevron_right</span>
+        </a>
+
+        <a href="../den/Den.html" data-component-id="card-interactive" data-component-type="card" data-component-variant="interactive" class="bg-surface-card rounded-card p-card-pad flex items-center justify-between gap-sm hover:bg-surface-active transition-colors duration-state-change">
+          <div class="flex flex-col gap-xs">
+            <div class="flex items-center gap-sm">
+              <span data-design-text-token="body-strong" class="font-body text-body-strong text-text-primary tabular-nums">So 26. 12.</span>
+              <span class="inline-flex items-center gap-xs rounded-badge bg-status-ok-bg text-status-ok px-sm py-xs">
+                <span data-design-text-token="badge" class="font-badge text-badge">Cieľ</span>
+              </span>
+            </div>
+            <p data-design-text-token="meta" class="font-meta text-meta text-text-secondary tabular-nums">10 300 krokov · 104,5 kg · 2 180 kcal</p>
+          </div>
+          <span class="material-symbols-outlined text-text-muted text-[20px]" aria-hidden="true">chevron_right</span>
+        </a>
+
+        <a href="../den/Den.html" data-component-id="card-interactive" data-component-type="card" data-component-variant="interactive" class="bg-surface-card rounded-card p-card-pad flex items-center justify-between gap-sm hover:bg-surface-active transition-colors duration-state-change">
+          <div class="flex flex-col gap-xs">
+            <div class="flex items-center gap-sm">
+              <span data-design-text-token="body-strong" class="font-body text-body-strong text-text-primary tabular-nums">Pi 25. 12.</span>
+              <span class="inline-flex items-center gap-xs rounded-badge bg-surface-subtle text-text-secondary px-sm py-xs">
+                <span class="material-symbols-outlined text-[14px]" aria-hidden="true">edit_note</span>
+                <span data-design-text-token="meta" class="font-meta text-meta">Poznámka</span>
+              </span>
+            </div>
+            <p data-design-text-token="meta" class="font-meta text-meta text-text-secondary tabular-nums">11 000 krokov · 104,8 kg · 2 240 kcal</p>
+          </div>
+          <span class="material-symbols-outlined text-text-muted text-[20px]" aria-hidden="true">chevron_right</span>
+        </a>
+      </section>
+
+    </main>
+
+    <!-- Shared Bottom Navigation -->
+    <nav aria-label="Hlavná navigácia" class="fixed bottom-0 left-0 right-0 z-30">
+      <div class="max-w-md mx-auto bg-surface-card border-t border-border-hairline px-sm py-xs grid grid-cols-4 gap-xs">
+        <a href="../kroky/Kroky.html" aria-current="page" class="min-h-tap-min rounded-control bg-surface-active text-accent-primary flex flex-col items-center justify-center gap-xs py-xs">
+          <span class="material-symbols-outlined text-[20px]" aria-hidden="true">trending_up</span>
+          <span data-design-text-token="meta" class="font-meta text-meta text-accent-primary">Kroky</span>
+        </a>
+        <a href="../den/Den.html" class="min-h-tap-min rounded-control text-text-secondary hover:bg-surface-subtle flex flex-col items-center justify-center gap-xs py-xs transition-colors duration-state-change">
+          <span class="material-symbols-outlined text-[20px]" aria-hidden="true">calendar_today</span>
+          <span data-design-text-token="meta" class="font-meta text-meta text-text-secondary">Deň</span>
+        </a>
+        <a href="../trening/Trening.html" class="min-h-tap-min rounded-control text-text-secondary hover:bg-surface-subtle flex flex-col items-center justify-center gap-xs py-xs transition-colors duration-state-change">
+          <span class="material-symbols-outlined text-[20px]" aria-hidden="true">fitness_center</span>
+          <span data-design-text-token="meta" class="font-meta text-meta text-text-secondary">Tréning</span>
+        </a>
+        <a href="../nastavenia/Nastavenia.html" class="min-h-tap-min rounded-control text-text-secondary hover:bg-surface-subtle flex flex-col items-center justify-center gap-xs py-xs transition-colors duration-state-change">
+          <span class="material-symbols-outlined text-[20px]" aria-hidden="true">settings</span>
+          <span data-design-text-token="meta" class="font-meta text-meta text-text-secondary">Nastavenia</span>
+        </a>
+      </div>
+    </nav>
+
+  </div>
+
+  <script>
+    (function () {
+      const okBadge = document.getElementById('sync-badge-ok');
+      const offBadge = document.getElementById('sync-badge-offline');
+      const barText = document.getElementById('sync-bar-text');
+      const toggleBtns = [document.getElementById('sync-toggle-btn'), document.getElementById('simulate-offline-btn')];
+      let isOffline = false;
+
+      toggleBtns.forEach(function (btn) {
+        if (!btn) return;
+        btn.addEventListener('click', function () {
+          isOffline = !isOffline;
+          okBadge.hidden = isOffline;
+          offBadge.hidden = !isOffline;
+          barText.textContent = isOffline
+            ? 'Offline režim · 1 zmena čaká na odoslanie'
+            : 'Synced 27. 12. · Test Tracker v10 - Ja';
+        });
+      });
+
+      const tfBtns = document.querySelectorAll('.tf-btn');
+      const subtitle = document.getElementById('trend-subtitle');
+      const subtitles = {
+        '7d': 'Priemer: 10 314 krokov / deň',
+        '14d': 'Priemer: 9 840 krokov / deň',
+        '30d': 'Priemer: 9 420 krokov / deň'
+      };
+      tfBtns.forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          tfBtns.forEach(function (b) {
+            b.setAttribute('aria-selected', 'false');
+            b.classList.remove('bg-surface-card', 'text-accent-primary', 'font-body-strong');
+            b.classList.add('text-text-secondary');
+          });
+          btn.setAttribute('aria-selected', 'true');
+          btn.classList.add('bg-surface-card', 'text-accent-primary', 'font-body-strong');
+          btn.classList.remove('text-text-secondary');
+          subtitle.textContent = subtitles[btn.getAttribute('data-tf')] || subtitles['7d'];
+        });
+      });
+
+      let currentSteps = 7500;
+      const goalSteps = 10000;
+      const stepsValueEl = document.getElementById('steps-kpi-value');
+      const stepsMetaEl = document.getElementById('steps-kpi-meta');
+      document.querySelectorAll('.step-inc-btn').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          const inc = parseInt(btn.getAttribute('data-step-inc') || '0', 10);
+          currentSteps += inc;
+          const formatted = currentSteps.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
+          const pct = Math.round((currentSteps / goalSteps) * 100);
+          if (stepsValueEl) stepsValueEl.textContent = formatted;
+          if (stepsMetaEl) stepsMetaEl.textContent = 'Cieľ 10 000 · ' + pct + ' %';
+        });
+      });
+    })();
+  </script>
+</body>
+</html>

@@ -301,3 +301,1539 @@ test('docs/SYSTEM_FEATURES.md, SHEET_SCHEMA.md, config example, and AGENTS.md pa
     assert.ok(features.includes(id), `Screen/element ${id} missing in docs/SYSTEM_FEATURES.md`);
   }
 });
+
+test('Bottom-up module selection: 5 localStorage keys, all 10 modules in index.html/app.js, hasUserModuleOverride, reset-to-sheet, and training guard', () => {
+  const html = read('index.html');
+  const appJs = stripJsComments(read('app.js'));
+  const trainingJs = stripJsComments(read('training.js'));
+
+  const allowedKeys = new Set([
+    'steps_pwa_config_v1',
+    'steps_pwa_snapshot_v2',
+    'steps_pwa_queue_v2',
+    'steps_pwa_day_mode_v1',
+    'steps_pwa_training_v1'
+  ]);
+  for (const [fileName, src] of [['app.js', appJs], ['training.js', trainingJs]]) {
+    for (const m of src.matchAll(/\bsteps_pwa_[a-z0-9_]+/gi)) {
+      assert.ok(allowedKeys.has(m[0]), `Unexpected localStorage key "${m[0]}" in ${fileName}`);
+    }
+  }
+  assert.equal(allowedKeys.size, 5, 'Exactly 5 localStorage keys must be preserved');
+
+  const modules = [
+    'steps',
+    'weight',
+    'sleep',
+    'kcal',
+    'protein_g',
+    'resting_hr',
+    'navel_cm',
+    'retention_flags',
+    'training',
+    'menstruation'
+  ];
+  for (const mod of modules) {
+    assert.ok(appJs.includes(`${mod}:`), `Module ${mod} missing in MODULE_REGISTRY in app.js`);
+    assert.ok(html.includes(`data-module-toggle="${mod}"`), `Module toggle ${mod} missing in index.html`);
+    assert.ok(html.includes(`data-track-module="${mod}"`), `Module item ${mod} missing in index.html`);
+  }
+
+  for (const id of [
+    'modulesModalBackdrop',
+    'dayModulesBtn',
+    'setupModulesBtn',
+    'modulesPresetMinBtn',
+    'modulesPresetStandardBtn',
+    'modulesPresetAllBtn',
+    'modulesResetBtn',
+    'modulesStatusNote'
+  ]) {
+    assert.ok(html.includes(`id="${id}"`), `Missing module selector element #${id} in index.html`);
+  }
+
+  assert.ok(appJs.includes('hasUserModuleOverride'), 'app.js must track hasUserModuleOverride');
+  assert.ok(appJs.includes('userEnabledModules'), 'app.js must persist userEnabledModules');
+  assert.ok(appJs.includes('serverEnabledModules'), 'app.js must keep serverEnabledModules for reset');
+  assert.ok(appJs.includes('resetModulesToServer'), 'app.js must expose resetModulesToServer');
+  assert.ok(
+    /applyServerSnapshot[\s\S]*?state\.hasUserModuleOverride/.test(appJs),
+    'applyServerSnapshot must respect hasUserModuleOverride'
+  );
+  assert.ok(
+    /setUserEnabledModules[\s\S]*?onProfileUpdated/.test(appJs),
+    'setUserEnabledModules must notify KrokyTraining.onProfileUpdated when training changes'
+  );
+  assert.ok(
+    /resetModulesToServer[\s\S]*?onProfileUpdated/.test(appJs),
+    'resetModulesToServer must notify KrokyTraining.onProfileUpdated when training changes'
+  );
+
+  assert.ok(trainingJs.includes('isTrainingModuleEnabled'), 'training.js must check isModuleEnabled("training")');
+  assert.ok(
+    /isTrainingModuleEnabled[\s\S]*?stopRestTimer[\s\S]*?releaseWakeLock/.test(trainingJs),
+    'training.js must stop timer and release wake lock when training module is disabled'
+  );
+});
+
+test('batch_exact meal slots (R/O/S/V) and optional macros (Kcal, B, S, T) audit', () => {
+  const html = read('index.html');
+  const appJs = stripJsComments(read('app.js'));
+  const codeGs = read('apps-script/Code.gs');
+
+  assert.ok(appJs.includes('batch_exact'), 'app.js must support batch_exact mealStructure');
+  assert.ok(appJs.includes('mealCodes'), 'app.js must support mealCodes');
+  assert.ok(appJs.includes('carbsG'), 'app.js must support carbsG');
+  assert.ok(appJs.includes('fatG'), 'app.js must support fatG');
+  assert.ok(codeGs.includes('carbs_g'), 'Code.gs must support carbs_g');
+  assert.ok(codeGs.includes('fat_g'), 'Code.gs must support fat_g');
+  assert.ok(codeGs.includes('meal_codes'), 'Code.gs must support meal_codes');
+
+  assert.ok(appJs.includes('serializeMealSlots'), 'app.js must serialize R/O/S/V slots into mealCodes');
+  assert.ok(appJs.includes('parseMealCodesToSlots'), 'app.js must parse mealCodes back into R/O/S/V slots');
+
+  const optionalInputIds = [
+    'mealSlotR',
+    'mealSlotO',
+    'mealSlotS',
+    'mealSlotV',
+    'mealCodesRawInput',
+    'batchKcalInput',
+    'batchProteinInput',
+    'batchCarbsInput',
+    'batchFatInput',
+    'optCarbsInput',
+    'optFatInput'
+  ];
+
+  for (const id of optionalInputIds) {
+    assert.ok(html.includes(`id="${id}"`), `Optional field #${id} must exist in index.html`);
+    const tagMatch = html.match(new RegExp(`<input\\b[^>]*\\bid="${id}"[^>]*>`, 'i'));
+    assert.ok(tagMatch, `<input id="${id}"> tag must exist in index.html`);
+    assert.ok(!/\brequired\b/i.test(tagMatch[0]), `Optional field #${id} must NOT have required attribute`);
+  }
+
+  for (const id of ['batchExactCard', 'optionalMacrosCard', 'mealCodesFallbackWrap', 'mealStructureSwitch']) {
+    assert.ok(html.includes(`id="${id}"`), `Missing #${id} in index.html`);
+  }
+
+  const kcalPos = html.indexOf('id="batchKcalInput"');
+  const proteinPos = html.indexOf('id="batchProteinInput"');
+  const carbsPos = html.indexOf('id="batchCarbsInput"');
+  const fatPos = html.indexOf('id="batchFatInput"');
+  assert.ok(
+    kcalPos < proteinPos && proteinPos < carbsPos && carbsPos < fatPos,
+    'batch_exact macro inputs must appear in order: Kcal, Bielkoviny, Sacharidy, Tuky'
+  );
+});
+
+test('Module ordering (moduleOrder) and protein_g vs macros deduplication audit with strict 5 localStorage keys', () => {
+  const html = read('index.html');
+  const appJs = stripJsComments(read('app.js'));
+  const css = read('styles.css').replace(/\/\*[\s\S]*?\*\//g, '');
+
+  const allowedKeys = new Set([
+    'steps_pwa_config_v1',
+    'steps_pwa_snapshot_v2',
+    'steps_pwa_queue_v2',
+    'steps_pwa_day_mode_v1',
+    'steps_pwa_training_v1'
+  ]);
+  for (const m of appJs.matchAll(/\bsteps_pwa_[a-z0-9_]+/gi)) {
+    assert.ok(allowedKeys.has(m[0]), `Forbidden localStorage key literal "${m[0]}" in app.js`);
+  }
+
+  assert.ok(appJs.includes('moduleOrder'), 'app.js must persist moduleOrder inside steps_pwa_snapshot_v2');
+  assert.ok(appJs.includes('DEFAULT_MODULE_ORDER'), 'app.js must define DEFAULT_MODULE_ORDER');
+  assert.ok(appJs.includes('moveModuleOrder'), 'app.js must expose moveModuleOrder');
+  assert.ok(appJs.includes('applyModuleOrderToDom'), 'app.js must reorder Deň DOM nodes via JS');
+  assert.ok(!/(?:^|[;{\s])order\s*:/im.test(css), 'CSS order property remains strictly forbidden');
+
+  assert.ok(appJs.includes('isStandaloneProteinHidden'), 'app.js must deduplicate standalone protein_g in batch_exact');
+  assert.ok(appJs.includes('buildUnifiedMacroDayPatch'), 'app.js must unify protein_g and macros in setDay patch');
+
+  const modules = [
+    'steps',
+    'weight',
+    'kcal',
+    'sleep',
+    'protein_g',
+    'resting_hr',
+    'navel_cm',
+    'retention_flags',
+    'training',
+    'menstruation'
+  ];
+  for (const mod of modules) {
+    assert.ok(html.includes(`data-module-move="${mod}"`), `Order controls missing for module ${mod} in index.html`);
+  }
+  assert.ok(html.includes('id="activityCard"'), '#activityCard must exist for Deň reordering');
+  assert.ok(html.includes('id="dayModulesBar"'), '#dayModulesBar must exist as anchor for Deň reordering');
+});
+
+test('kcal vs batch_exact macros deduplication, unified setDay patch, no required, and strict 5 localStorage keys', async () => {
+  const vm = await import('node:vm');
+  const html = read('index.html');
+  const appJs = stripJsComments(read('app.js'));
+
+  const allowedKeys = new Set([
+    'steps_pwa_config_v1',
+    'steps_pwa_snapshot_v2',
+    'steps_pwa_queue_v2',
+    'steps_pwa_day_mode_v1',
+    'steps_pwa_training_v1'
+  ]);
+  for (const m of appJs.matchAll(/\bsteps_pwa_[a-z0-9_]+/gi)) {
+    assert.ok(allowedKeys.has(m[0]), `Forbidden localStorage key literal "${m[0]}" in app.js`);
+  }
+
+  assert.ok(appJs.includes('isStandaloneKcalHidden'), 'app.js must deduplicate standalone kcal in batch_exact');
+  assert.ok(html.includes('id="moduleSub_kcal"'), '#moduleSub_kcal must exist in index.html');
+  assert.ok(
+    /isStandaloneKcalHidden[\s\S]*?simpleKcalCard\.hidden\s*=\s*true/.test(appJs),
+    'applyModuleVisibility must hide duplicate simpleKcalCard in batch_exact'
+  );
+  assert.ok(
+    /isStandaloneKcalHidden[\s\S]*?detailedKcalCard\.hidden\s*=\s*true/.test(appJs) &&
+    appJs.includes('#dayDetailedView > [data-module="kcal"]'),
+    'applyModuleVisibility must hide duplicate detailed kcal card in batch_exact'
+  );
+
+  for (const id of ['batchKcalInput', 'batchProteinInput', 'batchCarbsInput', 'batchFatInput', 'optCarbsInput', 'optFatInput']) {
+    const tagMatch = html.match(new RegExp(`<input\\b[^>]*\\bid="${id}"[^>]*>`, 'i'));
+    assert.ok(tagMatch, `<input id="${id}"> must exist`);
+    assert.ok(!/\brequired\b/i.test(tagMatch[0]), `Optional macro/kcal field #${id} must NOT have required`);
+  }
+
+  // Behaviorálny test buildUnifiedMacroDayPatch priamo z app.js
+  const fnStart = appJs.indexOf('function buildUnifiedMacroDayPatch(');
+  const fnEnd = appJs.indexOf('function normalizeWorkoutLabels(');
+  assert.ok(fnStart !== -1 && fnEnd > fnStart, 'buildUnifiedMacroDayPatch must be extractable from app.js');
+  const ctx = {
+    toFiniteOrNull: (v) => (v === null || v === undefined || v === '') ? null : (isFinite(Number(v)) ? Number(v) : null)
+  };
+  vm.createContext(ctx);
+  vm.runInContext(appJs.slice(fnStart, fnEnd), ctx);
+
+  // Čiastočné uloženie sacharidov zachová kcal aj proteinG
+  const p1 = ctx.buildUnifiedMacroDayPatch({ carbsG: 180 }, { kcal: 2150, proteinG: 155 });
+  assert.equal(p1.carbsG, 180);
+  assert.equal(p1.kcal, 2150);
+  assert.equal(p1.proteinG, 155);
+
+  // Čiastočné uloženie proteinG zachová kcal (neprepíše ho na null)
+  const p2 = ctx.buildUnifiedMacroDayPatch({ proteinG: 160 }, { kcal: 2150, proteinG: 155 });
+  assert.equal(p2.proteinG, 160);
+  assert.equal(p2.kcal, 2150);
+
+  // Čiastočné uloženie kcal zachová proteinG
+  const p3 = ctx.buildUnifiedMacroDayPatch({ kcal: 2200 }, { kcal: 2150, proteinG: 155 });
+  assert.equal(p3.kcal, 2200);
+  assert.equal(p3.proteinG, 155);
+
+  // Explicitné vymazanie kcal alebo proteinG na null musí zostať null
+  const p4 = ctx.buildUnifiedMacroDayPatch({ kcal: null }, { kcal: 2150, proteinG: 155 });
+  assert.equal(p4.kcal, null);
+  assert.equal(p4.proteinG, 155);
+
+  const p5 = ctx.buildUnifiedMacroDayPatch({ proteinG: null }, { kcal: 2150, proteinG: 155 });
+  assert.equal(p5.proteinG, null);
+  assert.equal(p5.kcal, 2150);
+
+  // Prázdne hodnoty sa nevkladajú a nemakro zmena sa neovplyvní
+  const p6 = ctx.buildUnifiedMacroDayPatch({ carbsG: 120 }, { kcal: null, proteinG: null });
+  assert.equal('kcal' in p6, false);
+  assert.equal('proteinG' in p6, false);
+
+  const p7 = ctx.buildUnifiedMacroDayPatch({ weight: 88.5 }, { kcal: 2150, proteinG: 155 });
+  assert.equal('kcal' in p7, false);
+  assert.equal('proteinG' in p7, false);
+});
+
+test('Unified Deň moduleOrder rendering and batch_exact visibility linked to enabled kcal/protein_g modules', () => {
+  const html = read('index.html');
+  const appJs = stripJsComments(read('app.js'));
+  const css = read('styles.css').replace(/\/\*[\s\S]*?\*\//g, '');
+
+  for (const id of [
+    'batchGoalSummary',
+    'batchPrimaryMacrosGrid',
+    'batchKcalField',
+    'batchProteinField',
+    'batchExtraMacrosDetails',
+    'batchExtraMacrosGrid',
+    'batchCarbsField',
+    'batchFatField'
+  ]) {
+    assert.ok(html.includes(`id="${id}"`), `Missing #${id} in index.html`);
+  }
+
+  assert.ok(/<details\b[^>]*id="batchExtraMacrosDetails"/i.test(html), 'Sacharidy a tuky must be collapsible via <details>');
+  assert.ok(
+    /batchKcalField\.hidden\s*=\s*!kcalEnabled/.test(appJs),
+    'batchKcalField must be hidden when kcal module is disabled'
+  );
+  assert.ok(
+    /batchProteinField\.hidden\s*=\s*!proteinEnabled/.test(appJs),
+    'batchProteinField must be hidden when protein_g module is disabled'
+  );
+  assert.ok(
+    /applyModuleOrderToDom[\s\S]*?batchPrimaryMacrosGrid[\s\S]*?batchExactCard/.test(appJs),
+    'applyModuleOrderToDom must order batchPrimaryMacrosGrid and batchExactCard according to moduleOrder'
+  );
+  assert.ok(!/(?:^|[;{\s])order\s*:/im.test(css), 'CSS order property must remain forbidden');
+  for (const id of ['batchKcalInput', 'batchProteinInput', 'batchCarbsInput', 'batchFatInput', 'mealSlotR', 'mealSlotO', 'mealSlotS', 'mealSlotV']) {
+    const tagMatch = html.match(new RegExp(`<input\\b[^>]*\\bid="${id}"[^>]*>`, 'i'));
+    assert.ok(tagMatch && !/\brequired\b/i.test(tagMatch[0]), `#${id} must exist without required attribute`);
+  }
+});
+
+test('Deň exact 1:1 moduleOrder interleaving for training (AKTIVITA) and navel_cm in both simple and detailed modes', () => {
+  const appJs = stripJsComments(read('app.js'));
+  const css = read('styles.css').replace(/\/\*[\s\S]*?\*\//g, '');
+
+  assert.ok(
+    /\.simple-grid\s*>\s*\.day-card\s*\{[\s\S]*?grid-column:\s*1\s*\/\s*-1/.test(css),
+    '.simple-grid > .day-card must span full row so activityCard/retentionCard/batchExactCard can interleave with navel_cm'
+  );
+  assert.ok(appJs.includes('function buildDayNodes('), 'applyModuleOrderToDom must use buildDayNodes for exact 1:1 Deň order');
+  assert.ok(appJs.includes('detailedNavelCard'), 'app.js must track detailedNavelCard explicitly');
+  assert.ok(appJs.includes("modId === 'training'"), 'buildDayNodes must place training/activityCard according to state.moduleOrder');
+  assert.ok(appJs.includes("modId === 'navel_cm'"), 'buildDayNodes must place navel_cm according to state.moduleOrder');
+  assert.ok(
+    /function switchDayMode[\s\S]*?render\(\);/.test(appJs),
+    'switchDayMode must re-run render() so shared cards move to active mode container'
+  );
+});
+
+test('Unified 3-step onboarding/profile questionnaire: Settings accessibility, strict 5 localStorage keys, no required, safe setConfig patch, and visible sync error state', async () => {
+  const vm = await import('node:vm');
+  const html = read('index.html');
+  const appJs = stripJsComments(read('app.js'));
+  const trainingJs = stripJsComments(read('training.js'));
+
+  // 1. Settings entry point ("Upraviť dotazník / profil") and shared 3-step modal
+  const setupViewMatch = html.match(/<section[^>]*id="setupView"[\s\S]*?<\/section>/i);
+  assert.ok(setupViewMatch, '#setupView must exist in index.html');
+  assert.ok(
+    setupViewMatch[0].includes('id="setupOnboardingBtn"') &&
+    setupViewMatch[0].includes('Upraviť dotazník / profil') &&
+    setupViewMatch[0].includes('aria-controls="onboardingModalBackdrop"'),
+    '#setupView (Nastavenia) must expose #setupOnboardingBtn ("Upraviť dotazník / profil") linked to #onboardingModalBackdrop'
+  );
+
+  for (const id of [
+    'onboardingModalBackdrop',
+    'onboardingForm',
+    'onboardingStepTab1',
+    'onboardingStepTab2',
+    'onboardingStepTab3',
+    'onboardingStep1',
+    'onboardingStep2',
+    'onboardingStep3',
+    'onbClientLabel',
+    'onbGoalTypeGroup',
+    'onbGoalSteps',
+    'onbGoalKcal',
+    'onbGoalProtein',
+    'onbMaintenanceKcal',
+    'onbStartWeight',
+    'onbTargetWeight',
+    'onbHeightCm',
+    'onbModulesList',
+    'onbMealModeGroup',
+    'onbDietModeGroup',
+    'onbActivityProfileGroup',
+    'onbPlannedWorkouts',
+    'onbCoachToneGroup',
+    'onboardingValidationSummary',
+    'onboardingSyncStatus',
+    'onboardingBackBtn',
+    'onboardingNextBtn',
+    'onboardingSaveBtn'
+  ]) {
+    assert.ok(html.includes(`id="${id}"`), `Missing onboarding element #${id} in index.html`);
+  }
+
+  // 2. Zero required attributes inside the onboarding questionnaire
+  const modalStart = html.indexOf('id="onboardingModalBackdrop"');
+  const nextModalStart = html.indexOf('id="modalBackdrop"');
+  assert.ok(modalStart !== -1 && nextModalStart > modalStart, 'onboardingModalBackdrop block must be extractable');
+  const onboardingHtml = html.slice(modalStart, nextModalStart);
+  assert.ok(/<form\b[^>]*id="onboardingForm"[^>]*\bnovalidate\b/i.test(onboardingHtml), '#onboardingForm must have novalidate');
+  const onboardingInputs = [...onboardingHtml.matchAll(/<(?:input|select|textarea)\b[^>]*>/gi)];
+  assert.ok(onboardingInputs.length >= 18, 'Expected onboarding text/number and module checkbox inputs');
+  for (const [tag] of onboardingInputs) {
+    assert.ok(!/\brequired\b/i.test(tag), `Onboarding field must NOT have required attribute: ${tag}`);
+  }
+
+  // 3. Strict preservation of exactly 5 localStorage keys
+  const allowedKeys = new Set([
+    'steps_pwa_config_v1',
+    'steps_pwa_snapshot_v2',
+    'steps_pwa_queue_v2',
+    'steps_pwa_day_mode_v1',
+    'steps_pwa_training_v1'
+  ]);
+  for (const [fileName, src] of [['app.js', appJs], ['training.js', trainingJs]]) {
+    for (const m of src.matchAll(/\bsteps_pwa_[a-z0-9_]+/gi)) {
+      assert.ok(allowedKeys.has(m[0]), `Forbidden localStorage key literal "${m[0]}" in ${fileName}`);
+    }
+  }
+  assert.equal(allowedKeys.size, 5, 'Exactly 5 localStorage keys must be preserved');
+
+  // 4. Wiring checks: auto-open, Settings open, setConfig call, non-silent error handling, immediate render()
+  assert.ok(
+    /setupOnboardingBtn[\s\S]*?openOnboardingModal\s*\(\s*'settings'\s*\)/.test(appJs),
+    '#setupOnboardingBtn must open shared onboarding modal in settings mode'
+  );
+  assert.ok(
+    /isConfigUnpopulated[\s\S]*?openOnboardingModal\s*\(\s*'onboarding'\s*\)/.test(appJs),
+    'Unpopulated Config / first connection must auto-open onboarding modal'
+  );
+  assert.ok(
+    /action:\s*'setConfig'/.test(appJs),
+    'saveOnboardingProfile must send action: setConfig'
+  );
+  assert.ok(
+    /applyOnboardingPatchLocally[\s\S]*?render\(\);/.test(appJs),
+    'applyOnboardingPatchLocally must immediately re-render Deň after saving'
+  );
+  assert.ok(
+    /setOnboardingSyncStatus\s*\(\s*'error'/.test(appJs),
+    'Sync failure must display an explicit error state (never fail silently)'
+  );
+
+  // 5. Behavioral vm test of validateOnboardingField, buildSafeSetConfigPatch, and isConfigUnpopulated
+  const fnStart = appJs.indexOf('function validateOnboardingField(');
+  const fnEnd = appJs.indexOf('function parseLunchFlags(');
+  assert.ok(fnStart !== -1 && fnEnd > fnStart, 'Onboarding pure helpers must be extractable from app.js');
+
+  const ALLOWED_CLIENT_CONFIG_KEYS = [
+    'client_label', 'goal_type', 'start_weight_kg', 'target_weight_kg', 'height_cm', 'birth_year', 'sex',
+    'goal_steps', 'max_steps', 'goal_kcal', 'maintenance_kcal', 'goal_protein_g', 'protein_min_g', 'protein_max_g',
+    'enabled_modules', 'moduleOrder', 'meal_structure', 'meal_mode', 'diet_mode', 'activity_profile',
+    'restaurant_lunch_mode', 'restaurant_lunch_per_week', 'adherence_min_days_14', 'whey_available',
+    'planned_workouts_per_week', 'training_split', 'workout_labels', 'coach_tone', 'report_folder_id', 'report_email'
+  ];
+  const FORBIDDEN_CONFIG_KEYS = [
+    'token', 'STEPS_API_TOKEN', 'api_token', 'schema_version', 'api_version', 'version',
+    'cycle_start', 'timezone'
+  ];
+  const DEFAULT_MODULE_ORDER = [
+    'steps', 'weight', 'kcal', 'sleep', 'protein_g', 'resting_hr', 'navel_cm', 'retention_flags', 'training', 'menstruation'
+  ];
+  const ctx = {
+    ALLOWED_CLIENT_CONFIG_KEYS,
+    FORBIDDEN_CONFIG_KEYS,
+    ALLOWED_GOAL_TYPES: ['redukcia', 'rekompozicia', 'objem', 'udrzanie'],
+    ALLOWED_COACH_TONES: ['kombinovany', 'podporny', 'analyticky', 'ultra_prisny'],
+    ALLOWED_MEAL_STRUCTURES: ['batch_exact', 'hybrid_anchors', 'family_flexible'],
+    ALLOWED_DIET_MODES: ['flat', 'carb_cycling', '5_2_maintenance'],
+    ALLOWED_ACTIVITY_PROFILES: ['steps_only', 'home_light', 'other_sport', 'gym'],
+    formatNum: (n) => String(Math.round(n)),
+    toFiniteOrNull: (v) => (v === null || v === undefined || v === '') ? null : (isFinite(Number(v)) ? Number(v) : null),
+    normalizeEnumOrNull: (raw, allowed) => {
+      const v = typeof raw === 'string' ? raw.trim().toLowerCase() : '';
+      return allowed.indexOf(v) !== -1 ? v : null;
+    },
+    sanitizeEnabledModulesStrict: (list) => {
+      const validSet = new Set(DEFAULT_MODULE_ORDER);
+      return Array.isArray(list) ? list.filter((x) => validSet.has(x)) : [];
+    },
+    normalizeModuleOrder: (raw) => {
+      const out = [];
+      if (Array.isArray(raw)) {
+        for (const x of raw) if (DEFAULT_MODULE_ORDER.includes(x) && !out.includes(x)) out.push(x);
+      }
+      for (const x of DEFAULT_MODULE_ORDER) if (!out.includes(x)) out.push(x);
+      return out;
+    }
+  };
+  vm.createContext(ctx);
+  vm.runInContext(appJs.slice(fnStart, fnEnd), ctx);
+
+  // Empty values never block saving
+  for (const field of ['client_label', 'goal_steps', 'goal_kcal', 'maintenance_kcal', 'goal_protein_g', 'start_weight_kg', 'target_weight_kg', 'height_cm', 'planned_workouts_per_week']) {
+    const emptyRes = ctx.validateOnboardingField(field, '', 100000);
+    assert.equal(emptyRes.valid, true, `Empty value for ${field} must be valid`);
+    assert.equal(emptyRes.value, null);
+  }
+  assert.equal(ctx.validateOnboardingField('goal_steps', 'abc', 100000).valid, false);
+  assert.equal(ctx.validateOnboardingField('goal_steps', '9500', 100000).value, 9500);
+
+  // Safe setConfig patch strips all technical keys and maps all profile keys
+  const patch = ctx.buildSafeSetConfigPatch({
+    client_label: 'Alex',
+    goal_type: 'redukcia',
+    goal_steps: '9000',
+    goal_kcal: '2100',
+    goal_protein_g: '200',
+    enabled_modules: ['steps', 'weight', 'kcal'],
+    moduleOrder: ['kcal', 'steps', 'weight'],
+    meal_mode: 'batch_exact',
+    diet_mode: '5_2_maintenance',
+    activity_profile: 'gym',
+    coach_tone: 'analyticky',
+    token: 'attacker_token_should_never_pass',
+    STEPS_API_TOKEN: 'attacker_secret',
+    schema_version: '999',
+    cycle_start: '2020-01-01',
+    timezone: 'UTC'
+  }, 100000);
+
+  assert.equal(patch.client_label, 'Alex');
+  assert.equal(patch.goal_type, 'redukcia');
+  assert.equal(patch.goal_steps, 9000);
+  assert.equal(patch.goal_kcal, 2100);
+  assert.equal(patch.goal_protein_g, 200);
+  assert.deepEqual(Array.from(patch.enabled_modules), ['steps', 'weight', 'kcal']);
+  assert.equal(patch.moduleOrder[0], 'kcal');
+  assert.equal(patch.meal_structure, 'batch_exact');
+  assert.equal(patch.coach_tone, 'analyticky');
+  for (const forbidden of ['token', 'STEPS_API_TOKEN', 'schema_version', 'cycle_start', 'timezone']) {
+    assert.equal(forbidden in patch, false, `Technical field "${forbidden}" must NEVER be included in setConfig patch`);
+  }
+
+  assert.equal(ctx.isConfigUnpopulated({ configPopulated: false }), true);
+  assert.equal(ctx.isConfigUnpopulated({ configPopulated: true }), false);
+  assert.equal(ctx.isConfigUnpopulated({ clientLabel: 'Klient' }), true);
+  assert.equal(ctx.isConfigUnpopulated({ clientLabel: 'Alex' }), false);
+});
+
+test('Training screen ergonomics: single ← Kroky return pill, no duplicate bars, secondary modal (KROKY_PROGRAM_V1/split/timer), and strict 5 localStorage keys', async () => {
+  const vm = await import('node:vm');
+  const html = read('index.html');
+  const appJs = stripJsComments(read('app.js'));
+  const trainingJs = stripJsComments(read('training.js'));
+
+  // 1. Extract #panelTraining section and verify single return pill (← Kroky)
+  const panelStart = html.indexOf('id="panelTraining"');
+  const editorStart = html.indexOf('id="simpleEditorBackdrop"');
+  assert.ok(panelStart !== -1 && editorStart > panelStart, '#panelTraining block must exist');
+  const panelHtml = html.slice(panelStart, editorStart);
+
+  const backPills = [...panelHtml.matchAll(/class="[^"]*\btraining-back-pill\b[^"]*"/g)];
+  assert.equal(backPills.length, 1, 'Training mode must have EXACTLY ONE return pill (.training-back-pill)');
+  assert.ok(panelHtml.includes('id="trainingTopbar"'), '#trainingTopbar must exist inside #panelTraining');
+  assert.ok(panelHtml.includes('id="trainingBackPill"'), '#trainingBackPill must exist inside #panelTraining');
+  assert.ok(panelHtml.includes('← Kroky'), 'Training return pill must show "← Kroky"');
+  assert.ok(panelHtml.includes('id="trainingManageBtn"'), '#trainingManageBtn must open secondary management modal');
+
+  // 2. Duplicate global chrome hidden in training mode; distracting tools moved out of #gymTrainingWrap
+  assert.ok(
+    /appTopbar\.hidden\s*=\s*isTraining/.test(appJs) && /dateSegmented\.hidden\s*=\s*isTraining/.test(appJs),
+    'app.js must hide #appTopbar and #dateSegmented when in training mode to prevent duplicate bars'
+  );
+  assert.ok(!panelHtml.includes('id="trainingToolsPanel"'), '#trainingToolsPanel must NOT clutter #panelTraining');
+  assert.ok(!panelHtml.includes('id="trainingViewToggleBtn"'), '#trainingViewToggleBtn must be moved to secondary modal');
+  assert.ok(!panelHtml.includes('id="trainingCustomRow"'), '#trainingCustomRow must be moved to secondary modal');
+
+  // 3. Secondary modal contains KROKY_PROGRAM_V1 import, split editor, and timer settings (zero required)
+  const modalStart = html.indexOf('id="trainingManageModalBackdrop"');
+  const nextModalStart = html.indexOf('id="onboardingModalBackdrop"');
+  assert.ok(modalStart !== -1 && nextModalStart > modalStart, '#trainingManageModalBackdrop must exist');
+  const manageModalHtml = html.slice(modalStart, nextModalStart);
+  for (const id of [
+    'trainingManageCloseBtn',
+    'trainingImportInput',
+    'trainingImportApplyBtn',
+    'trainingImportExampleBtn',
+    'trainingImportStatus',
+    'trainingSplitInput',
+    'trainingLabelsInput',
+    'trainingSplitSaveBtn',
+    'trainingCustomRow',
+    'trainingCustomInput',
+    'trainingCustomApplyBtn',
+    'trainingViewToggleBtn',
+    'trainingToolsPanel',
+    'trainingSoundToggleBtn',
+    'trainingVolumeInput',
+    'trainingAodAutoBtn',
+    'trainingExportCsvBtn'
+  ]) {
+    assert.ok(manageModalHtml.includes(`id="${id}"`), `Secondary training modal must contain #${id}`);
+  }
+  assert.ok(manageModalHtml.includes('KROKY_PROGRAM_V1'), 'Secondary modal must document KROKY_PROGRAM_V1 import');
+  for (const [tag] of manageModalHtml.matchAll(/<(?:input|textarea|select)\b[^>]*>/gi)) {
+    assert.ok(!/\brequired\b/i.test(tag), `Secondary training modal input must NOT have required: ${tag}`);
+  }
+
+  // 4. Collapsible optional warmup/ramping and preserved Sets save/history
+  assert.ok(trainingJs.includes('warmup-details'), 'Warmup/ramping must be collapsible (.warmup-details)');
+  assert.ok(trainingJs.includes("action: 'getTraining'"), 'training.js must keep getTraining Sets history');
+  assert.ok(trainingJs.includes('enqueueTrainingOp'), 'training.js must keep saveTraining back-write via enqueueTrainingOp');
+
+  // 5. Behavioral check of parseKrokyProgramV1 (JSON + line format)
+  const fnStart = trainingJs.indexOf('function parseKrokyProgramV1(');
+  const fnEnd = trainingJs.indexOf('function selectWorkoutLabel(');
+  assert.ok(fnStart !== -1 && fnEnd > fnStart, 'parseKrokyProgramV1 must be extractable from training.js');
+  const ctx = {
+    parseIntValue: (raw) => {
+      if (raw === null || raw === undefined || String(raw).trim() === '') return null;
+      const n = parseInt(String(raw).trim(), 10);
+      return Number.isFinite(n) ? n : null;
+    },
+    parseDecimal: (raw) => {
+      if (raw === null || raw === undefined || String(raw).trim() === '') return null;
+      const n = Number(String(raw).trim().replace(',', '.'));
+      return Number.isFinite(n) ? n : null;
+    },
+    round1: (n) => Math.round(n * 10) / 10,
+    normalizeLabels: (raw) => {
+      const arr = Array.isArray(raw) ? raw : (typeof raw === 'string' ? raw.split(',') : []);
+      return arr.map((s) => String(s || '').trim()).filter(Boolean);
+    }
+  };
+  vm.createContext(ctx);
+  vm.runInContext(trainingJs.slice(fnStart, fnEnd), ctx);
+
+  const lineRes = ctx.parseKrokyProgramV1([
+    'KROKY_PROGRAM_V1',
+    'SPLIT: Upper/Lower',
+    'Upper A | Tlak na lavičke | 3 | 8-10 | 120 | Full ramp',
+    'Lower A | Drep s činkou | 3 | 6-8 | 150 | 2x aklim'
+  ].join('\n'));
+  assert.equal(lineRes.ok, true);
+  assert.equal(lineRes.split, 'Upper/Lower');
+  assert.equal(lineRes.exerciseCount, 2);
+  assert.deepEqual(Array.from(lineRes.workoutLabels), ['Upper A', 'Lower A']);
+
+  const jsonRes = ctx.parseKrokyProgramV1(JSON.stringify({
+    format: 'KROKY_PROGRAM_V1',
+    split: 'Full Body',
+    program: {
+      'Full Body A': [{ exerciseName: 'Príťahy kladky', targetSets: 3, targetReps: '10-12', restSec: 90 }]
+    }
+  }));
+  assert.equal(jsonRes.ok, true);
+  assert.equal(jsonRes.exerciseCount, 1);
+
+  assert.equal(ctx.parseKrokyProgramV1('nahodny text bez hlavicky').ok, false);
+
+  // 6. Strict preservation of exactly 5 localStorage keys
+  const allowedKeys = new Set([
+    'steps_pwa_config_v1',
+    'steps_pwa_snapshot_v2',
+    'steps_pwa_queue_v2',
+    'steps_pwa_day_mode_v1',
+    'steps_pwa_training_v1'
+  ]);
+  for (const [fileName, src] of [['app.js', appJs], ['training.js', trainingJs]]) {
+    for (const m of src.matchAll(/\bsteps_pwa_[a-z0-9_]+/gi)) {
+      assert.ok(allowedKeys.has(m[0]), `Forbidden localStorage key literal "${m[0]}" in ${fileName}`);
+    }
+  }
+  assert.equal(allowedKeys.size, 5, 'Exactly 5 localStorage keys must be preserved');
+});
+
+test('Training mode hides global bottomNav completely, preserves ← Kroky return, and enforces 1:1 reference section order', () => {
+  const html = read('index.html');
+  const appJs = stripJsComments(read('app.js'));
+  const css = read('styles.css').replace(/\/\*[\s\S]*?\*\//g, '');
+
+  // 1. Global bottomNav hidden and marked aria-hidden in training mode (both render() and showApp())
+  assert.ok(
+    /if\s*\(el\.bottomNav\)\s*\{[\s\S]*?el\.bottomNav\.hidden\s*=\s*isTraining[\s\S]*?aria-hidden/.test(appJs),
+    'render() must hide el.bottomNav and set aria-hidden in training mode'
+  );
+  assert.ok(
+    /function showApp\(\)[\s\S]*?el\.bottomNav\.hidden\s*=\s*inTraining/.test(appJs),
+    'showApp() must keep el.bottomNav hidden when starting in training mode'
+  );
+  assert.ok(
+    /body\.is-training-mode\s+\.bottom-nav\s*\{[\s\S]*?display\s*:\s*none/.test(css),
+    'styles.css must enforce display: none on .bottom-nav when body.is-training-mode is active'
+  );
+
+  // 2. Topbar has ← Kroky on left, date/title in middle, and Správa on right
+  const topbarMatch = html.match(/<header[^>]*id="trainingTopbar"[\s\S]*?<\/header>/i);
+  assert.ok(topbarMatch, '#trainingTopbar must exist');
+  const topbarHtml = topbarMatch[0];
+  const backIdx = topbarHtml.indexOf('id="trainingBackPill"');
+  const metaIdx = topbarHtml.indexOf('id="trainingDateLabel"');
+  const manageIdx = topbarHtml.indexOf('id="trainingManageBtn"');
+  assert.ok(backIdx !== -1 && metaIdx > backIdx && manageIdx > metaIdx, 'Topbar order must be: ← Kroky | title/date | Správa');
+  assert.ok(topbarHtml.includes('>← Kroky<'), 'Return pill text must be ← Kroky');
+  assert.ok(topbarHtml.includes('>Správa<'), 'Right secondary action text must be Správa');
+
+  // 3. Exact 1:1 vertical section order in #gymTrainingWrap
+  const gymStart = html.indexOf('id="gymTrainingWrap"');
+  const gymEnd = html.indexOf('id="simpleEditorBackdrop"');
+  assert.ok(gymStart !== -1 && gymEnd > gymStart, '#gymTrainingWrap block must exist');
+  const gymHtml = html.slice(gymStart, gymEnd);
+
+  const orderedIds = [
+    'trainingWorkoutChips',
+    'trainingStepNav',
+    'trainingExercises',
+    'trainingStepBar',
+    'trainingAddExerciseBtn',
+    'trainingSaveBtn',
+    'trainingSummaryCard',
+    'trainingHistory'
+  ];
+  let lastPos = -1;
+  for (const id of orderedIds) {
+    const pos = gymHtml.indexOf(`id="${id}"`);
+    assert.ok(pos > lastPos, `Expected #${id} in reference order inside #gymTrainingWrap`);
+    lastPos = pos;
+  }
+  assert.ok(gymHtml.includes('PRAC. SÉRIE') && gymHtml.includes('OBJEM (KG)') && gymHtml.includes('DOKONČENÉ'), 'Summary cards must render PRAC. SÉRIE, OBJEM (KG), DOKONČENÉ');
+});
+
+test('KROKY_PROGRAM_V1 importer: START/END envelope, surrounding prose, day: vs - exercise separation, and Sets history preservation', async () => {
+  const vm = await import('node:vm');
+  const trainingJs = stripJsComments(read('training.js'));
+
+  const fnStart = trainingJs.indexOf('function parseKrokyProgramV1(');
+  const fnEnd = trainingJs.indexOf('function selectWorkoutLabel(');
+  assert.ok(fnStart !== -1 && fnEnd > fnStart, 'parseKrokyProgramV1 and applyProgramImportToStore must be extractable');
+
+  const ctx = {
+    parseIntValue: (raw) => {
+      if (raw === null || raw === undefined || String(raw).trim() === '') return null;
+      const n = parseInt(String(raw).trim(), 10);
+      return Number.isFinite(n) ? n : null;
+    },
+    parseDecimal: (raw) => {
+      if (raw === null || raw === undefined || String(raw).trim() === '') return null;
+      const n = Number(String(raw).trim().replace(',', '.'));
+      return Number.isFinite(n) ? n : null;
+    },
+    round1: (n) => Math.round(n * 10) / 10,
+    normalizeLabels: (raw) => {
+      const arr = Array.isArray(raw) ? raw : (typeof raw === 'string' ? raw.split(',') : []);
+      return arr.map((s) => String(s || '').trim()).filter(Boolean);
+    }
+  };
+  vm.createContext(ctx);
+  vm.runInContext(trainingJs.slice(fnStart, fnEnd), ctx);
+
+  // 1. Obálka KROKY_PROGRAM_V1_START ... KROKY_PROGRAM_V1_END s textom pred/za a riadkami day: / -
+  const wrappedInput = [
+    'Ahoj, tu je tvoj nový plán vo formáte KROKY_PROGRAM_V1:',
+    '',
+    'KROKY_PROGRAM_V1_START',
+    'KROKY_PROGRAM_V1',
+    'split: Upper/Lower',
+    'day: Upper A',
+    '- Tlak na lavičke | 3 | 8-10 | 120 | Full ramp',
+    '- Príťahy kladky v sede | 3 | 10-12 | 90 | 1x aklim',
+    'day: Lower A',
+    '- Drep s činkou | 3 | 6-8 | 150 | Full ramp',
+    '- Rumunský mŕtvy ťah | 3 | 8-10 | 120 | 2x aklim',
+    'KROKY_PROGRAM_V1_END',
+    '',
+    'Daj vedieť po prvom týždni, ako ti plán sedí!'
+  ].join('\n');
+
+  const resWrapped = ctx.parseKrokyProgramV1(wrappedInput);
+  assert.equal(resWrapped.ok, true);
+  assert.equal(resWrapped.split, 'Upper/Lower');
+  assert.equal(resWrapped.exerciseCount, 4);
+  assert.deepEqual(Array.from(resWrapped.workoutLabels), ['Upper A', 'Lower A']);
+  assert.deepEqual(Object.keys(resWrapped.program), ['Upper A', 'Lower A']);
+  assert.deepEqual(
+    Array.from(resWrapped.program['Upper A'], (e) => e.exerciseName),
+    ['Tlak na lavičke', 'Príťahy kladky v sede']
+  );
+  assert.deepEqual(
+    Array.from(resWrapped.program['Lower A'], (e) => e.exerciseName),
+    ['Drep s činkou', 'Rumunský mŕtvy ťah']
+  );
+  assert.equal(resWrapped.program['Upper A'][0].targetSets, 3);
+  assert.equal(resWrapped.program['Upper A'][0].targetReps, '8-10');
+  assert.equal(resWrapped.program['Upper A'][0].restSec, 120);
+  assert.equal(resWrapped.program['Upper A'][0].warmupRule, 'Full ramp');
+
+  // 2. Obálka KROKY_PROGRAM_V1_START ... KROKY_PROGRAM_V1_END bez opakovania hlavičky KROKY_PROGRAM_V1 vnútri
+  const envelopeOnly = [
+    'KROKY_PROGRAM_V1_START',
+    'split: Full Body',
+    'day: Full Body A',
+    '- Drep s činkou | 3x6-8 | 150s | Full ramp',
+    '- Tlak jednoručkami | 3x8-10 | 120s | 2x aklim',
+    'day: Full Body B',
+    '- Mŕtvy ťah | 3x5 | 180s | Full ramp',
+    'KROKY_PROGRAM_V1_END'
+  ].join('\n');
+
+  const resEnvelopeOnly = ctx.parseKrokyProgramV1(envelopeOnly);
+  assert.equal(resEnvelopeOnly.ok, true);
+  assert.equal(resEnvelopeOnly.split, 'Full Body');
+  assert.equal(resEnvelopeOnly.exerciseCount, 3);
+  assert.deepEqual(Array.from(resEnvelopeOnly.workoutLabels), ['Full Body A', 'Full Body B']);
+  assert.equal(resEnvelopeOnly.program['Full Body A'][0].targetSets, 3);
+  assert.equal(resEnvelopeOnly.program['Full Body A'][0].targetReps, '6-8');
+  assert.equal(resEnvelopeOnly.program['Full Body A'][0].restSec, 150);
+
+  // 3. Čistý blok KROKY_PROGRAM_V1 bez _START/_END s textom pred aj za blokom (vrátane "|" v sprievodnom texte)
+  const cleanHeaderInput = [
+    'Posielam aktualizovaný plán:',
+    '',
+    'KROKY_PROGRAM_V1',
+    'split: Push Pull Legs',
+    'day: Push',
+    '- Tlak na šikmej lavičke | 3 | 8-10 | 120 | 2x aklim',
+    '- Upažovanie s jednoručkami | 3 | 12-15 | 60',
+    'day: Pull',
+    '- Zhyby | 3 | 6-10 | 120 | 1x aklim',
+    'day: Legs',
+    '- Leg Press | 4 | 10-12 | 120 | Full ramp',
+    '',
+    'Poznámka po bloku: sleduj techniku | nepridávaj váhu nasilu.'
+  ].join('\n');
+
+  const resClean = ctx.parseKrokyProgramV1(cleanHeaderInput);
+  assert.equal(resClean.ok, true);
+  assert.equal(resClean.split, 'Push Pull Legs');
+  assert.equal(resClean.exerciseCount, 4);
+  assert.deepEqual(Array.from(resClean.workoutLabels), ['Push', 'Pull', 'Legs']);
+  for (const lbl of resClean.workoutLabels) {
+    assert.ok(!lbl.startsWith('-'), `Exercise bullet leaked into workoutLabels: ${lbl}`);
+    assert.ok(!/Tlak|Upažovanie|Zhyby|Leg Press/i.test(lbl), `Exercise name leaked into workoutLabels: ${lbl}`);
+  }
+
+  // 4. Riadky "- " bez predchádzajúceho day: sa nikdy nesmú dostať do workoutLabels
+  const bulletsWithoutDay = [
+    'KROKY_PROGRAM_V1',
+    '- Drep s činkou | 3 | 6-8 | 150',
+    '- Tlak na lavičke | 3 | 8-10 | 120'
+  ].join('\n');
+  assert.equal(ctx.parseKrokyProgramV1(bulletsWithoutDay).ok, false);
+
+  // 5. JSON v obálke KROKY_PROGRAM_V1_START ... KROKY_PROGRAM_V1_END aj s textom pred/za
+  const wrappedJson = [
+    'Tu je JSON verzia:',
+    'KROKY_PROGRAM_V1_START',
+    JSON.stringify({
+      split: 'Upper/Lower',
+      program: {
+        'Upper A': [{ exerciseName: 'Tlak na lavičke', targetSets: 3, targetReps: '8-10', restSec: 120 }]
+      }
+    }),
+    'KROKY_PROGRAM_V1_END',
+    'Hotovo.'
+  ].join('\n');
+  const resWrappedJson = ctx.parseKrokyProgramV1(wrappedJson);
+  assert.equal(resWrappedJson.ok, true);
+  assert.deepEqual(Array.from(resWrappedJson.workoutLabels), ['Upper A']);
+
+  // 6. Import aktualizuje iba Program (split/dni/cviky) a nikdy neprepíše ani nevymaže históriu Sets
+  const existingLastByWorkout = {
+    'Full Body A': {
+      dateKey: '2026-12-20',
+      exercises: [{ exerciseName: 'Drep s činkou', sets: [{ setType: 'working', loadKg: 100, reps: 8 }] }]
+    }
+  };
+  const existingRecentSessions = [
+    { dateKey: '2026-12-20', sessionId: 'tr_20261220_abc', workoutLabel: 'Full Body A', workingSetsCount: 9, workingVolumeKg: 4200 }
+  ];
+  const mockStore = {
+    trainingSplit: 'Full Body',
+    workoutLabels: ['Full Body A', 'Full Body B'],
+    hasCustomLabels: false,
+    program: { 'Full Body A': [{ exerciseName: 'Starý cvik' }] },
+    lastByWorkout: JSON.parse(JSON.stringify(existingLastByWorkout)),
+    recentSessions: JSON.parse(JSON.stringify(existingRecentSessions))
+  };
+
+  assert.equal(ctx.applyProgramImportToStore(mockStore, resWrapped), true);
+  assert.equal(mockStore.trainingSplit, 'Upper/Lower');
+  assert.deepEqual(Array.from(mockStore.workoutLabels), ['Upper A', 'Lower A']);
+  assert.deepEqual(Object.keys(mockStore.program), ['Upper A', 'Lower A']);
+  assert.deepEqual(mockStore.lastByWorkout, existingLastByWorkout, 'Import must NEVER overwrite or clear lastByWorkout (Sets history)');
+  assert.deepEqual(mockStore.recentSessions, existingRecentSessions, 'Import must NEVER overwrite or clear recentSessions (Sets history)');
+
+  // 7. Statická kontrola handleImportProgram: žiadny zápis ani mazanie Sets histórie
+  const handleStart = trainingJs.indexOf('function handleImportProgram(');
+  const handleEnd = trainingJs.indexOf('function handleSaveSplitConfig(');
+  assert.ok(handleStart !== -1 && handleEnd > handleStart);
+  const handleBody = trainingJs.slice(handleStart, handleEnd);
+  assert.ok(handleBody.includes('applyProgramImportToStore('), 'handleImportProgram must delegate to applyProgramImportToStore');
+  assert.ok(!handleBody.includes('lastByWorkout'), 'handleImportProgram must NOT touch lastByWorkout');
+  assert.ok(!handleBody.includes('recentSessions'), 'handleImportProgram must NOT touch recentSessions');
+  assert.ok(!handleBody.includes('enqueueTrainingOp'), 'handleImportProgram must NOT write to Sets via enqueueTrainingOp');
+});
+
+test('Full Config profile mapping, unified setConfig action, goal_protein_g=200, optional sex, and legacy profile backward compatibility', async () => {
+  const vm = await import('node:vm');
+  const html = read('index.html');
+  const appJs = stripJsComments(read('app.js'));
+  const codeGs = read('apps-script/Code.gs');
+  const mockServerJs = read('tests/mock-server.mjs');
+
+  // 1. Unified action name across frontend, Apps Script backend, and mock server
+  assert.ok(/action:\s*'setConfig'/.test(appJs), 'app.js must send action: setConfig');
+  assert.ok(/action === 'setConfig'/.test(codeGs), 'Code.gs must route action === setConfig');
+  assert.ok(/action === 'setConfig'/.test(mockServerJs), 'mock-server.mjs must route action === setConfig');
+
+  // 2. All newly added profile UI fields exist in #onboardingModalBackdrop without required
+  const modalStart = html.indexOf('id="onboardingModalBackdrop"');
+  const modalEnd = html.indexOf('id="modalBackdrop"');
+  assert.ok(modalStart !== -1 && modalEnd > modalStart);
+  const onbHtml = html.slice(modalStart, modalEnd);
+
+  for (const id of [
+    'onbStartWeight', 'onbTargetWeight', 'onbHeightCm', 'onbBirthYear', 'onbSexGroup',
+    'onbGoalTypeGroup', 'onbGoalSteps', 'onbMaxSteps', 'onbGoalKcal', 'onbMaintenanceKcal',
+    'onbGoalProtein', 'onbProteinMin', 'onbProteinMax',
+    'onbModulesList', 'onbPlannedWorkouts', 'onbTrainingSplit', 'onbWorkoutLabels',
+    'onbReportFolderId', 'onbReportEmail', 'onbActivityProfileGroup', 'onbDietModeGroup',
+    'onbMealModeGroup', 'onbRestaurantLunchModeGroup', 'onbRestaurantLunchPerWeek',
+    'onbAdherenceMinDays14', 'onbWheyAvailable'
+  ]) {
+    assert.ok(onbHtml.includes(`id="${id}"`), `Onboarding modal must include #${id}`);
+  }
+  for (const [tag] of onbHtml.matchAll(/<(?:input|select|textarea)\b[^>]*>/gi)) {
+    assert.ok(!/\brequired\b/i.test(tag), `Onboarding field must remain optional (no required): ${tag}`);
+  }
+
+  // 3. Backend whitelist includes all 26+ client-editable Config keys
+  const requiredBackendKeys = [
+    'start_weight_kg', 'target_weight_kg', 'height_cm', 'birth_year', 'sex',
+    'goal_type', 'goal_steps', 'max_steps', 'goal_kcal', 'maintenance_kcal',
+    'goal_protein_g', 'protein_min_g', 'protein_max_g',
+    'enabled_modules', 'planned_workouts_per_week', 'training_split', 'workout_labels',
+    'report_folder_id', 'report_email', 'activity_profile', 'diet_mode', 'meal_structure',
+    'restaurant_lunch_mode', 'restaurant_lunch_per_week', 'adherence_min_days_14', 'whey_available'
+  ];
+  const cwStart = codeGs.indexOf('var CLIENT_WRITABLE_CONFIG_KEYS = [');
+  const cwEnd = codeGs.indexOf('];', cwStart);
+  assert.ok(cwStart !== -1 && cwEnd > cwStart);
+  const cwBlock = codeGs.slice(cwStart, cwEnd);
+  for (const k of requiredBackendKeys) {
+    assert.ok(cwBlock.includes(`'${k}'`), `CLIENT_WRITABLE_CONFIG_KEYS in Code.gs must include '${k}'`);
+  }
+
+  // 4. Behavioral check of buildSafeSetConfigPatch & validateOnboardingField for ALL keys + sex fallback + goal_protein_g=200
+  const fnStart = appJs.indexOf('function validateOnboardingField(');
+  const fnEnd = appJs.indexOf('function parseLunchFlags(');
+  const ALLOWED_CLIENT_CONFIG_KEYS = [
+    'client_label', 'goal_type', 'start_weight_kg', 'target_weight_kg', 'height_cm', 'birth_year', 'sex',
+    'goal_steps', 'max_steps', 'goal_kcal', 'maintenance_kcal', 'goal_protein_g', 'protein_min_g', 'protein_max_g',
+    'enabled_modules', 'moduleOrder', 'meal_structure', 'meal_mode', 'diet_mode', 'activity_profile',
+    'restaurant_lunch_mode', 'restaurant_lunch_per_week', 'adherence_min_days_14', 'whey_available',
+    'planned_workouts_per_week', 'training_split', 'workout_labels', 'coach_tone', 'report_folder_id', 'report_email'
+  ];
+  const FORBIDDEN_CONFIG_KEYS = ['token', 'STEPS_API_TOKEN', 'api_token', 'schema_version', 'api_version', 'version', 'cycle_start', 'timezone'];
+  const DEFAULT_MODULE_ORDER = ['steps', 'weight', 'kcal', 'sleep', 'protein_g', 'resting_hr', 'navel_cm', 'retention_flags', 'training', 'menstruation'];
+  const ctx = {
+    ALLOWED_CLIENT_CONFIG_KEYS,
+    FORBIDDEN_CONFIG_KEYS,
+    ALLOWED_GOAL_TYPES: ['redukcia', 'rekompozicia', 'objem', 'udrzanie'],
+    ALLOWED_COACH_TONES: ['kombinovany', 'podporny', 'analyticky', 'ultra_prisny'],
+    ALLOWED_MEAL_STRUCTURES: ['batch_exact', 'hybrid_anchors', 'family_flexible'],
+    ALLOWED_DIET_MODES: ['flat', 'carb_cycling', '5_2_maintenance'],
+    ALLOWED_ACTIVITY_PROFILES: ['steps_only', 'home_light', 'other_sport', 'gym'],
+    formatNum: (n) => String(Math.round(n)),
+    toFiniteOrNull: (v) => (v === null || v === undefined || v === '') ? null : (isFinite(Number(v)) ? Number(v) : null),
+    normalizeEnumOrNull: (raw, allowed) => {
+      const v = typeof raw === 'string' ? raw.trim().toLowerCase() : '';
+      return allowed.indexOf(v) !== -1 ? v : null;
+    },
+    sanitizeEnabledModulesStrict: (list) => {
+      const validSet = new Set(DEFAULT_MODULE_ORDER);
+      return Array.isArray(list) ? list.filter((x) => validSet.has(x)) : [];
+    },
+    normalizeModuleOrder: (raw) => {
+      const out = [];
+      if (Array.isArray(raw)) {
+        for (const x of raw) if (DEFAULT_MODULE_ORDER.includes(x) && !out.includes(x)) out.push(x);
+      }
+      for (const x of DEFAULT_MODULE_ORDER) if (!out.includes(x)) out.push(x);
+      return out;
+    }
+  };
+  vm.createContext(ctx);
+  vm.runInContext(appJs.slice(fnStart, fnEnd), ctx);
+
+  // Full profile mapping including aliases (goal, steps) and goal_protein_g = 200
+  const fullPatch = ctx.buildSafeSetConfigPatch({
+    start_weight_kg: '88,4',
+    target_weight_kg: '80,0',
+    height_cm: '182',
+    birth_year: '1989',
+    sex: 'Muž',
+    goal: 'redukcia',
+    steps: '12000',
+    max_steps: '150000',
+    goal_kcal: '2300',
+    maintenance_kcal: '2750',
+    goal_protein_g: '200',
+    protein_min_g: '180',
+    protein_max_g: '220',
+    enabled_modules: ['steps', 'weight', 'kcal', 'protein_g', 'training'],
+    planned_workouts_per_week: '4',
+    training_split: 'Upper/Lower',
+    workout_labels: 'Upper A, Lower A, Upper B, Lower B',
+    report_folder_id: 'DriveFolderDemo12345',
+    report_email: 'client@example.invalid',
+    activity_profile: 'gym',
+    diet_mode: '5_2_maintenance',
+    meal_structure: 'batch_exact',
+    restaurant_lunch_mode: 'occasional',
+    restaurant_lunch_per_week: '2',
+    adherence_min_days_14: '12',
+    whey_available: true
+  }, 100000);
+
+  assert.equal(fullPatch.start_weight_kg, 88.4);
+  assert.equal(fullPatch.target_weight_kg, 80);
+  assert.equal(fullPatch.height_cm, 182);
+  assert.equal(fullPatch.birth_year, 1989);
+  assert.equal(fullPatch.sex, 'male');
+  assert.equal(fullPatch.goal_type, 'redukcia');
+  assert.equal(fullPatch.goal_steps, 12000);
+  assert.equal(fullPatch.max_steps, 150000);
+  assert.equal(fullPatch.goal_kcal, 2300);
+  assert.equal(fullPatch.maintenance_kcal, 2750);
+  assert.equal(fullPatch.goal_protein_g, 200);
+  assert.equal(fullPatch.protein_min_g, 180);
+  assert.equal(fullPatch.protein_max_g, 220);
+  assert.equal(fullPatch.planned_workouts_per_week, 4);
+  assert.equal(fullPatch.training_split, 'Upper/Lower');
+  assert.equal(fullPatch.workout_labels, 'Upper A, Lower A, Upper B, Lower B');
+  assert.equal(fullPatch.report_folder_id, 'DriveFolderDemo12345');
+  assert.equal(fullPatch.report_email, 'client@example.invalid');
+  assert.equal(fullPatch.activity_profile, 'gym');
+  assert.equal(fullPatch.diet_mode, '5_2_maintenance');
+  assert.equal(fullPatch.meal_structure, 'batch_exact');
+  assert.equal(fullPatch.restaurant_lunch_mode, 'occasional');
+  assert.equal(fullPatch.restaurant_lunch_per_week, 2);
+  assert.equal(fullPatch.adherence_min_days_14, 12);
+  assert.equal(fullPatch.whey_available, true);
+
+  // Optional sex & legacy profile backward compatibility (missing/empty sex never blocks)
+  assert.equal(ctx.validateOnboardingField('sex', '', 100000).valid, true);
+  assert.equal(ctx.validateOnboardingField('sex', '', 100000).value, '');
+  assert.equal(ctx.validateOnboardingField('sex', null, 100000).valid, true);
+  assert.equal(ctx.normalizeSex(undefined), '');
+  assert.equal(ctx.normalizeSex('žena'), 'female');
+  assert.equal(ctx.normalizeSex('neznama_hodnota'), '');
+
+  const legacyPatch = ctx.buildSafeSetConfigPatch({
+    client_label: 'Starší profil',
+    goal_steps: '10000',
+    goal_protein_g: '200',
+    sex: '',
+    birth_year: '',
+    report_folder_id: '',
+    report_email: ''
+  }, 100000);
+  assert.equal(legacyPatch.goal_protein_g, 200);
+  assert.equal(legacyPatch.sex, '');
+  assert.equal(legacyPatch.birth_year, null);
+  assert.equal(legacyPatch.report_folder_id, '');
+  assert.equal(legacyPatch.report_email, '');
+  assert.equal(ctx.isConfigUnpopulated({ clientLabel: 'Starší profil' }), false);
+});
+
+test('Config JSON snapshot Export/Import in Nastavenia: excludes secrets/history, ignores unknown keys, preserves enabled_modules and goals when missing', async () => {
+  const vm = await import('node:vm');
+  const html = read('index.html');
+  const appJs = stripJsComments(read('app.js'));
+  const trainingJs = stripJsComments(read('training.js'));
+
+  // 1. UI controls in #setupView (Nastavenia), zero required on backup inputs, strict 5 localStorage keys
+  const setupStart = html.indexOf('id="setupView"');
+  const appViewStart = html.indexOf('id="appView"');
+  assert.ok(setupStart !== -1 && appViewStart > setupStart);
+  const setupHtml = html.slice(setupStart, appViewStart);
+
+  for (const id of [
+    'setupConfigBackupSection',
+    'configExportBtn',
+    'configCopyBtn',
+    'configImportFileInput',
+    'configImportFileBtn',
+    'configImportPasteDetails',
+    'configImportTextarea',
+    'configImportApplyBtn',
+    'configBackupStatus'
+  ]) {
+    assert.ok(setupHtml.includes(`id="${id}"`), `Nastavenia (#setupView) must contain #${id}`);
+  }
+  assert.ok(setupHtml.includes('Exportovať konfiguráciu'), 'Export button label must be present');
+  assert.ok(setupHtml.includes('Obnoviť konfiguráciu'), 'Restore button label must be present');
+
+  const backupStart = setupHtml.indexOf('id="setupConfigBackupSection"');
+  const backupHtml = setupHtml.slice(backupStart);
+  for (const [tag] of backupHtml.matchAll(/<(?:input|textarea|select)\b[^>]*>/gi)) {
+    assert.ok(!/\brequired\b/i.test(tag), `Backup/restore input must NOT have required: ${tag}`);
+  }
+
+  const allowedKeys = new Set([
+    'steps_pwa_config_v1',
+    'steps_pwa_snapshot_v2',
+    'steps_pwa_queue_v2',
+    'steps_pwa_day_mode_v1',
+    'steps_pwa_training_v1'
+  ]);
+  for (const [fileName, src] of [['app.js', appJs], ['training.js', trainingJs]]) {
+    for (const m of src.matchAll(/\bsteps_pwa_[a-z0-9_]+/gi)) {
+      assert.ok(allowedKeys.has(m[0]), `Forbidden localStorage key literal "${m[0]}" in ${fileName}`);
+    }
+  }
+
+  // 2. Wiring check: restore triggers local update, UI render, training profile update, and setConfig sync
+  assert.ok(/handleRestoreConfigSnapshot[\s\S]*?applyOnboardingPatchLocally\(patch\)/.test(appJs));
+  assert.ok(/handleRestoreConfigSnapshot[\s\S]*?action:\s*'setConfig'/.test(appJs));
+  assert.ok(/handleRestoreConfigSnapshot[\s\S]*?onProfileUpdated/.test(appJs));
+
+  // 3. Extract and run buildConfigSnapshotExport + parseConfigSnapshotImport in vm
+  const fnStart = appJs.indexOf('function validateOnboardingField(');
+  const fnEnd = appJs.indexOf('function parseLunchFlags(');
+  assert.ok(fnStart !== -1 && fnEnd > fnStart);
+
+  const ALLOWED_CLIENT_CONFIG_KEYS = [
+    'client_label', 'goal_type', 'start_weight_kg', 'target_weight_kg', 'height_cm', 'birth_year', 'sex',
+    'goal_steps', 'max_steps', 'goal_kcal', 'maintenance_kcal', 'goal_protein_g', 'protein_min_g', 'protein_max_g',
+    'enabled_modules', 'moduleOrder', 'meal_structure', 'meal_mode', 'diet_mode', 'activity_profile',
+    'restaurant_lunch_mode', 'restaurant_lunch_per_week', 'adherence_min_days_14', 'whey_available',
+    'planned_workouts_per_week', 'training_split', 'workout_labels', 'coach_tone', 'report_folder_id', 'report_email'
+  ];
+  const FORBIDDEN_CONFIG_KEYS = ['token', 'STEPS_API_TOKEN', 'api_token', 'schema_version', 'api_version', 'version', 'cycle_start', 'timezone'];
+  const DEFAULT_MODULE_ORDER = ['steps', 'weight', 'kcal', 'sleep', 'protein_g', 'resting_hr', 'navel_cm', 'retention_flags', 'training', 'menstruation'];
+  const ctx = {
+    ALLOWED_CLIENT_CONFIG_KEYS,
+    FORBIDDEN_CONFIG_KEYS,
+    ALLOWED_GOAL_TYPES: ['redukcia', 'rekompozicia', 'objem', 'udrzanie'],
+    ALLOWED_COACH_TONES: ['kombinovany', 'podporny', 'analyticky', 'ultra_prisny'],
+    ALLOWED_MEAL_STRUCTURES: ['batch_exact', 'hybrid_anchors', 'family_flexible'],
+    ALLOWED_DIET_MODES: ['flat', 'carb_cycling', '5_2_maintenance'],
+    ALLOWED_ACTIVITY_PROFILES: ['steps_only', 'home_light', 'other_sport', 'gym'],
+    formatNum: (n) => String(Math.round(n)),
+    toFiniteOrNull: (v) => (v === null || v === undefined || v === '') ? null : (isFinite(Number(v)) ? Number(v) : null),
+    normalizeEnumOrNull: (raw, allowed) => {
+      const v = typeof raw === 'string' ? raw.trim().toLowerCase() : '';
+      return allowed.indexOf(v) !== -1 ? v : null;
+    },
+    sanitizeEnabledModulesStrict: (list) => {
+      const validSet = new Set(DEFAULT_MODULE_ORDER);
+      return Array.isArray(list) ? list.filter((x) => validSet.has(x)) : [];
+    },
+    normalizeModuleOrder: (raw) => {
+      const out = [];
+      if (Array.isArray(raw)) {
+        for (const x of raw) if (DEFAULT_MODULE_ORDER.includes(x) && !out.includes(x)) out.push(x);
+      }
+      for (const x of DEFAULT_MODULE_ORDER) if (!out.includes(x)) out.push(x);
+      return out;
+    }
+  };
+  vm.createContext(ctx);
+  vm.runInContext(appJs.slice(fnStart, fnEnd), ctx);
+
+  // 4. Export excludes apiUrl, token, Data, Sets, Body_Measures even when present on state
+  const sensitiveState = {
+    config: { apiUrl: 'https://script.google.com/macros/s/demo/exec', token: 'SUPER_SECRET_TOKEN_0123456789abcdef' },
+    apiUrl: 'https://script.google.com/macros/s/demo/exec',
+    token: 'SUPER_SECRET_TOKEN_0123456789abcdef',
+    serverDays: { '2026-12-27': { steps: 9500, weight: 82.1 } },
+    Data: [{ date: '2026-12-27', steps: 9500 }],
+    Sets: [{ date: '2026-12-27', exerciseName: 'Drep', loadKg: 100, reps: 8 }],
+    Body_Measures: [{ date: '2026-12-27', navel_cm: 85 }],
+    clientLabel: 'Alex',
+    goalType: 'redukcia',
+    startWeightKg: 88.5,
+    targetWeightKg: 80.0,
+    heightCm: 182,
+    birthYear: 1991,
+    sex: 'male',
+    goal: 11000,
+    maxSteps: 120000,
+    goals: { steps: 11000, kcal: 2200, proteinG: 200 },
+    maintenanceKcal: 2650,
+    proteinMinG: 180,
+    proteinMaxG: 220,
+    enabledModules: ['steps', 'weight', 'kcal', 'protein_g', 'training'],
+    moduleOrder: ['training', 'steps', 'weight', 'kcal', 'protein_g'],
+    mealStructure: 'batch_exact',
+    dietMode: '5_2_maintenance',
+    activityProfile: 'gym',
+    restaurantLunchMode: 'occasional',
+    restaurantLunchPerWeek: 2,
+    adherenceMinDays14: 12,
+    wheyAvailable: true,
+    plannedWorkoutsPerWeek: 4,
+    trainingSplit: 'Upper/Lower',
+    workoutLabels: ['Upper A', 'Lower A'],
+    coachTone: 'analyticky',
+    reportFolderId: 'DriveFolderDemo12345',
+    reportEmail: 'client@example.invalid'
+  };
+
+  const exported = ctx.buildConfigSnapshotExport(sensitiveState);
+  const exportedJson = JSON.stringify(exported);
+
+  assert.equal(exported.schema_version, 'kroky_config_v1');
+  assert.ok(typeof exported.saved_at === 'string' && exported.saved_at.length >= 20);
+  assert.equal(exported.config.goal_protein_g, 200);
+  assert.equal(exported.config.sex, 'male');
+  assert.equal(exported.config.birth_year, 1991);
+  assert.equal(exported.config.training_split, 'Upper/Lower');
+  assert.equal(exported.config.workout_labels, 'Upper A, Lower A');
+  assert.deepEqual(Array.from(exported.config.enabled_modules), ['steps', 'weight', 'kcal', 'protein_g', 'training']);
+
+  // Security check: ZERO secrets or Data/Sets/Body_Measures anywhere in serialized export
+  for (const forbiddenNeedle of ['SUPER_SECRET_TOKEN', 'script.google.com', '"apiUrl"', '"token"', '"Data"', '"Sets"', '"Body_Measures"', '"serverDays"']) {
+    assert.equal(exportedJson.includes(forbiddenNeedle), false, `Exported JSON must NEVER contain ${forbiddenNeedle}`);
+  }
+  for (const forbiddenKey of ['apiUrl', 'token', 'STEPS_API_TOKEN', 'Data', 'Sets', 'Body_Measures', 'serverDays', 'days', 'sets']) {
+    assert.equal(forbiddenKey in exported, false, `Top-level export must not contain ${forbiddenKey}`);
+    assert.equal(forbiddenKey in exported.config, false, `Export config must not contain ${forbiddenKey}`);
+  }
+
+  // Round-trip import of our own export succeeds cleanly
+  const roundTrip = ctx.parseConfigSnapshotImport(exportedJson, 100000);
+  assert.equal(roundTrip.ok, true);
+  assert.equal(roundTrip.patch.goal_protein_g, 200);
+  assert.equal(roundTrip.patch.sex, 'male');
+  assert.equal(roundTrip.patch.activity_profile, 'gym');
+  assert.equal(roundTrip.ignoredKeys.length, 0);
+
+  // 5. Import ignores unknown/forbidden keys without throwing an error
+  const withUnknowns = ctx.parseConfigSnapshotImport(JSON.stringify({
+    schema_version: 'kroky_config_v1',
+    saved_at: '2026-12-27T10:00:00.000Z',
+    config: {
+      goal_protein_g: 200,
+      sex: 'female',
+      unknown_custom_field: 'should_be_ignored',
+      another_future_key: { nested: true },
+      token: 'hijack_token_value',
+      apiUrl: 'https://evil.example.invalid/exec',
+      Sets: [{ exerciseName: 'Evil' }],
+      Data: [{ steps: 99999 }]
+    }
+  }), 100000);
+
+  assert.equal(withUnknowns.ok, true);
+  assert.equal(withUnknowns.appliedCount, 2);
+  assert.equal(withUnknowns.patch.goal_protein_g, 200);
+  assert.equal(withUnknowns.patch.sex, 'female');
+  assert.equal('unknown_custom_field' in withUnknowns.patch, false);
+  assert.equal('token' in withUnknowns.patch, false);
+  assert.equal('apiUrl' in withUnknowns.patch, false);
+  assert.equal('Sets' in withUnknowns.patch, false);
+  assert.equal('Data' in withUnknowns.patch, false);
+  assert.ok(Array.from(withUnknowns.ignoredKeys).includes('unknown_custom_field'));
+  assert.ok(Array.from(withUnknowns.ignoredKeys).includes('token'));
+
+  // 6. Missing or empty enabled_modules and goals in imported JSON MUST NOT disable existing modules or wipe existing goals
+  const partialImport = ctx.parseConfigSnapshotImport(JSON.stringify({
+    schema_version: 'kroky_config_v1',
+    config: {
+      client_label: 'Obnovený klient',
+      sex: 'male',
+      enabled_modules: [],
+      moduleOrder: [],
+      goal_steps: '',
+      goal_kcal: null,
+      goal_protein_g: '',
+      maintenance_kcal: null,
+      protein_min_g: '',
+      protein_max_g: null
+    }
+  }), 100000);
+
+  assert.equal(partialImport.ok, true);
+  assert.equal(partialImport.patch.client_label, 'Obnovený klient');
+  assert.equal(partialImport.patch.sex, 'male');
+  assert.equal('enabled_modules' in partialImport.patch, false, 'Empty/missing enabled_modules must NOT enter patch or disable active modules');
+  assert.equal('moduleOrder' in partialImport.patch, false, 'Empty/missing moduleOrder must NOT overwrite user module order');
+  assert.equal('goal_steps' in partialImport.patch, false, 'Empty goal_steps must NOT wipe existing steps goal');
+  assert.equal('goal_kcal' in partialImport.patch, false, 'Null goal_kcal must NOT wipe existing kcal goal');
+  assert.equal('goal_protein_g' in partialImport.patch, false, 'Empty goal_protein_g must NOT wipe existing protein goal');
+  assert.equal('maintenance_kcal' in partialImport.patch, false, 'Null maintenance_kcal must NOT wipe existing maintenance kcal');
+
+  // Invalid JSON / empty / unknown-only rejected gracefully
+  assert.equal(ctx.parseConfigSnapshotImport('{invalid json', 100000).ok, false);
+  assert.equal(ctx.parseConfigSnapshotImport('', 100000).ok, false);
+  assert.equal(ctx.parseConfigSnapshotImport(JSON.stringify({ token: 'secret', foo: 'bar' }), 100000).ok, false);
+});
+
+test('Training Sets memory (working-only), exercise_name normalization, workout_label fallback, last-weight button, and RPE selector', async () => {
+  const vm = await import('node:vm');
+  const trainingJs = stripJsComments(read('training.js'));
+
+  // Extract pure history, last-weight, RPE, and save-sets helpers from training.js
+  const fnStart = trainingJs.indexOf('function normalizeExerciseName(');
+  const fnEnd = trainingJs.indexOf('function isSetBeatingPr(');
+  assert.ok(fnStart !== -1 && fnEnd > fnStart, 'Training memory and RPE helpers must be extractable from training.js');
+
+  const ctx = {
+    SET_TYPES: ['working', 'warmup', 'backoff', 'drop'],
+    RPE_OPTIONS: ['', '6', '6.5', '7', '7.5', '8', '8.5', '9', '9.5', '10'],
+    store: { lastByWorkout: {}, recentSessions: [] },
+    parseDecimal: (raw) => {
+      if (raw === null || raw === undefined || String(raw).trim() === '') return null;
+      const n = Number(String(raw).trim().replace(',', '.'));
+      return Number.isFinite(n) ? n : null;
+    },
+    parseIntValue: (raw) => {
+      if (raw === null || raw === undefined || String(raw).trim() === '') return null;
+      const s = String(raw).trim();
+      if (!/^-?\d+$/.test(s)) return null;
+      const n = parseInt(s, 10);
+      return Number.isFinite(n) ? n : null;
+    },
+    round1: (n) => Math.round(n * 10) / 10,
+    formatLoad: (n) => (Number(n) % 1 === 0 ? String(Math.round(n)) : Number(n).toFixed(1).replace('.', ','))
+  };
+  vm.createContext(ctx);
+  vm.runInContext(trainingJs.slice(fnStart, fnEnd), ctx);
+
+  // 1. Exercise name normalization (trim, lowercase, dashes, whitespace)
+  assert.equal(ctx.normalizeExerciseName('  Leg Press – šikmý  '), 'leg press - šikmý');
+  assert.equal(ctx.normalizeExerciseName('Leg Press—šikmý'), 'leg press - šikmý');
+  assert.equal(ctx.normalizeExerciseName('leg   press -   šikmý'), 'leg press - šikmý');
+  assert.equal(ctx.normalizeExerciseName('RDL−činka'), 'rdl - činka');
+
+  // 2. Working-only filtering (strictly ignores warmup, backoff, drop) + workout_label preference & cross-workout fallback
+  const historySource = {
+    lastByWorkout: {
+      'Full Body A': {
+        dateKey: '2026-12-20',
+        workoutLabel: 'Full Body A',
+        exercises: [
+          {
+            exerciseName: 'Leg Press – šikmý',
+            sets: [
+              { setType: 'warmup', loadKg: 200, reps: 5 },
+              { setType: 'working', loadKg: 144, reps: 10 },
+              { setType: 'backoff', loadKg: 120, reps: 12 },
+              { setType: 'drop', loadKg: 100, reps: 15 }
+            ]
+          }
+        ]
+      },
+      'Lower A': {
+        dateKey: '2026-12-24',
+        workoutLabel: 'Lower A',
+        exercises: [
+          {
+            exerciseName: '  leg  press - šikmý ',
+            sets: [
+              { setType: 'warmup', loadKg: 180, reps: 4 },
+              { setType: 'working', loadKg: 150, reps: 8 }
+            ]
+          }
+        ]
+      }
+    },
+    recentSessions: [
+      {
+        dateKey: '2026-12-18',
+        workoutLabel: 'Full Body A',
+        exercises: [
+          {
+            exerciseName: 'Leg Press-šikmý',
+            sets: [
+              { setType: 'working', loadKg: 140, reps: 10 }
+            ]
+          }
+        ]
+      }
+    ]
+  };
+
+  // Prefers matching workout_label ('Full Body A' -> 144 kg × 10), PR across all working sets (150 kg × 8, NOT 200 kg warmup!)
+  const hSame = ctx.computeExerciseHistory('Full Body A', 'Leg Press - šikmý', historySource);
+  assert.equal(hSame.lastSet.loadKg, 144);
+  assert.equal(hSame.lastSet.reps, 10);
+  assert.equal(hSame.lastSet.date, '2026-12-20');
+  assert.equal(hSame.pr.loadKg, 150);
+  assert.equal(hSame.pr.reps, 8);
+  assert.equal(hSame.pr.volumeKg, 1440); // max single-set volume: 144 × 10 = 1440 > 150 × 8 = 1200
+
+  // Fallback to newest working record from ANY workout when new Program uses a different workout_label ('Legs Day')
+  const hFallback = ctx.computeExerciseHistory('Legs Day', 'LEG PRESS — šikmý', historySource);
+  assert.equal(hFallback.lastSet.loadKg, 150);
+  assert.equal(hFallback.lastSet.reps, 8);
+  assert.equal(hFallback.lastSet.date, '2026-12-24');
+  assert.equal(hFallback.pr.loadKg, 150);
+
+  // Warmup-only exercise must report NO history (lastSet: null, pr: null)
+  const warmupOnlySource = {
+    sets: [
+      { date: '2026-12-25', workoutLabel: 'Push', exerciseName: 'Bench Press', set_type: 'warmup', load_kg: 60, reps: 8 }
+    ]
+  };
+  const hNone = ctx.computeExerciseHistory('Push', 'Bench Press', warmupOnlySource);
+  assert.equal(hNone.lastSet, null);
+  assert.equal(hNone.pr, null);
+
+  // 3. Apply last weight button fills ONLY draft working sets, never mutates historySource
+  const draftSets = [
+    { setType: 'warmup', loadKg: '', reps: '' },
+    { setType: 'working', loadKg: '', reps: '' },
+    { setType: 'working', loadKg: '', reps: '' }
+  ];
+  assert.equal(ctx.applyLastWeightToDraftSets(draftSets, hSame.lastSet), 2);
+  assert.equal(draftSets[0].loadKg, '');
+  assert.equal(draftSets[1].loadKg, '144');
+  assert.equal(draftSets[2].loadKg, '144');
+  assert.equal(ctx.applyLastWeightToDraftSets(draftSets, null), 0);
+
+  // 4. RPE snapping, target_rir -> RPE fallback, and priority order (range 6-10)
+  assert.equal(ctx.snapRpeToOption(7.5), '7.5');
+  assert.equal(ctx.snapRpeToOption(7.0), '7');
+  assert.equal(ctx.snapRpeToOption(7.7), '7.5'); // snapped to nearest 0.5
+  assert.equal(ctx.snapRpeToOption(5), '6');     // clamped to 6
+  assert.equal(ctx.snapRpeToOption(11), '10');   // clamped to 10
+  assert.equal(ctx.snapRpeToOption(''), '');
+  assert.equal(ctx.snapRpeToOption(null), '');
+
+  assert.equal(ctx.convertTargetRirToRpe(2.5), '7.5');
+  assert.equal(ctx.convertTargetRirToRpe(3), '7');
+  assert.equal(ctx.convertTargetRirToRpe(0), '10');
+  assert.equal(ctx.convertTargetRirToRpe(5), '6'); // 10 - 5 = 5 -> clamped to 6
+  assert.equal(ctx.convertTargetRirToRpe(''), '');
+  assert.equal(ctx.convertTargetRirToRpe(null), '');
+
+  // Priority: 1. existing rpe -> 2. target_rpe (direct, no conversion) -> 3. target_rir (10 - rir) -> 4. empty
+  assert.equal(ctx.resolveDefaultSetRpe('8.5', 7.5, 2, false), '8.5');
+  assert.equal(ctx.resolveDefaultSetRpe('', 7.5, 1, false), '7.5');
+  assert.equal(ctx.resolveDefaultSetRpe('', 7.0, null, false), '7');
+  assert.equal(ctx.resolveDefaultSetRpe('', null, 2.5, false), '7.5');
+  assert.equal(ctx.resolveDefaultSetRpe('', null, 2, false), '8');
+  assert.equal(ctx.resolveDefaultSetRpe('', 5, null, false), '6');
+  assert.equal(ctx.resolveDefaultSetRpe('', 11, null, false), '10');
+  assert.equal(ctx.resolveDefaultSetRpe('', null, null, false), '');
+  assert.equal(ctx.resolveDefaultSetRpe('', 7.5, 2, true), ''); // user explicitly cleared RPE
+
+  // 5. Empty RPE never blocks saving a training session; non-empty RPE saves into rpe column
+  const saveRes = ctx.buildTrainingSaveSets({
+    exercises: [
+      {
+        exerciseName: 'Leg Press - šikmý',
+        targetReps: '8-10',
+        sets: [
+          { setType: 'working', loadKg: '144', reps: '10', rir: '', rpe: '', note: '' },
+          { setType: 'working', loadKg: '144', reps: '9', rir: '', rpe: '7.5', note: '' }
+        ]
+      }
+    ]
+  });
+  assert.equal(saveRes.ok, true);
+  assert.equal(saveRes.sets.length, 2);
+  assert.equal(saveRes.sets[0].rpe, null);
+  assert.equal(saveRes.sets[1].rpe, 7.5);
+  assert.equal(saveRes.workingVolumeKg, 2736);
+
+  // 6. UI markup checks in training.js: Posledné, Bez histórie, Použiť poslednú váhu, set-rpe-select (and NO set-rir-select)
+  assert.ok(trainingJs.includes('Posledné:'), 'training.js must render Posledné: reference');
+  assert.ok(trainingJs.includes('Bez histórie'), 'training.js must render neutral Bez histórie when empty');
+  assert.ok(trainingJs.includes('Použiť poslednú váhu'), 'training.js must render Použiť poslednú váhu button');
+  assert.ok(trainingJs.includes('set-rpe-select'), 'training.js must render RPE dropdown (.set-rpe-select)');
+  assert.ok(!trainingJs.includes('set-rir-select'), 'training.js must replace .set-rir-select with .set-rpe-select');
+});
+
+test('Daily note (Data.note): UI in Deň, optional empty note, 400-char limit, load/save normalization, and preserving all other day metrics', async () => {
+  const vm = await import('node:vm');
+  const html = read('index.html');
+  const appJs = stripJsComments(read('app.js'));
+  const codeGs = read('apps-script/Code.gs');
+
+  // 1. UI check inside #panelDay (no required attribute, strict CSP, maxlength=400)
+  const dayStart = html.indexOf('id="panelDay"');
+  const trainStart = html.indexOf('id="panelTraining"');
+  assert.ok(dayStart !== -1 && trainStart > dayStart);
+  const dayHtml = html.slice(dayStart, trainStart);
+  assert.ok(dayHtml.includes('id="dayNoteCard"'), '#dayNoteCard must exist inside #panelDay');
+  assert.ok(dayHtml.includes('id="dayNoteInput"'), '#dayNoteInput must exist inside #panelDay');
+  assert.ok(dayHtml.includes('id="dayNoteCounter"'), '#dayNoteCounter must exist inside #panelDay');
+  const textareaMatch = dayHtml.match(/<textarea\b[^>]*\bid="dayNoteInput"[^>]*>/i);
+  assert.ok(textareaMatch, '<textarea id="dayNoteInput"> must exist');
+  assert.ok(!/\brequired\b/i.test(textareaMatch[0]), '#dayNoteInput must NOT have required attribute');
+  assert.ok(/maxlength="400"/i.test(textareaMatch[0]), '#dayNoteInput must enforce maxlength="400"');
+
+  // 2. Wiring check in app.js and Code.gs (no new localStorage keys, note auto-append helper)
+  assert.ok(appJs.includes('DAY_NOTE_MAX_LEN = 400'));
+  assert.ok(appJs.includes('normalizeDayNoteText('));
+  assert.ok(appJs.includes('buildDayNotePatch('));
+  assert.ok(/el\.dayNoteInput\.value\s*=\s*day\.note\s*\|\|\s*''/.test(appJs), 'renderDayPanel must load existing note or empty string');
+  assert.ok(codeGs.includes('function ensureDataNoteHeader('), 'Code.gs must auto-append missing note header to Data without shifting columns');
+
+  const allowedKeys = new Set([
+    'steps_pwa_config_v1',
+    'steps_pwa_snapshot_v2',
+    'steps_pwa_queue_v2',
+    'steps_pwa_day_mode_v1',
+    'steps_pwa_training_v1'
+  ]);
+  for (const m of appJs.matchAll(/\bsteps_pwa_[a-z0-9_]+/gi)) {
+    assert.ok(allowedKeys.has(m[0]), `Forbidden localStorage key literal "${m[0]}" in app.js`);
+  }
+
+  // 3. Behavioral vm test of normalizeDayNoteText, buildDayNotePatch, and buildUnifiedMacroDayPatch
+  const macroStart = appJs.indexOf('function buildUnifiedMacroDayPatch(');
+  const macroEnd = appJs.indexOf('function normalizeWorkoutLabels(');
+  const noteStart = appJs.indexOf('function normalizeDayNoteText(');
+  const noteEnd = appJs.indexOf('function normalizeWorkoutLabels(');
+  assert.ok(macroStart !== -1 && noteStart !== -1 && noteEnd > noteStart);
+
+  const ctx = {
+    DAY_NOTE_MAX_LEN: 400,
+    toFiniteOrNull: (v) => (v === null || v === undefined || v === '') ? null : (isFinite(Number(v)) ? Number(v) : null)
+  };
+  vm.createContext(ctx);
+  vm.runInContext(appJs.slice(macroStart, macroEnd), ctx);
+
+  // Normalization & 400-char cap
+  assert.equal(ctx.normalizeDayNoteText(''), null);
+  assert.equal(ctx.normalizeDayNoteText('   \n  '), null);
+  assert.equal(ctx.normalizeDayNoteText(null), null);
+  assert.equal(ctx.normalizeDayNoteText(undefined), null);
+  assert.equal(ctx.normalizeDayNoteText('  Dobrý spánok a energia  '), 'Dobrý spánok a energia');
+  assert.equal(ctx.normalizeDayNoteText('A'.repeat(450)).length, 400);
+
+  // Existing day with full metrics
+  const existingDay = {
+    steps: 11200,
+    weight: 82.4,
+    kcal: 2250,
+    navelCm: 85.0,
+    sleepDuration: '7:45',
+    sleepDurationMin: 465,
+    sleepQuality: 4,
+    training: true,
+    note: null
+  };
+
+  // Saving a note produces ONLY { note } patch and preserves every other metric when merged
+  const patch1 = ctx.buildDayNotePatch('  Skvelý pocit po tréningu  ', existingDay);
+  assert.deepEqual(Object.assign({}, patch1), { note: 'Skvelý pocit po tréningu' });
+  const unified1 = ctx.buildUnifiedMacroDayPatch(patch1, existingDay);
+  assert.deepEqual(Array.from(Object.keys(unified1)), ['note']);
+  const merged1 = Object.assign({}, existingDay, unified1);
+  assert.equal(merged1.note, 'Skvelý pocit po tréningu');
+  assert.equal(merged1.steps, 11200);
+  assert.equal(merged1.weight, 82.4);
+  assert.equal(merged1.kcal, 2250);
+  assert.equal(merged1.navelCm, 85.0);
+  assert.equal(merged1.sleepDurationMin, 465);
+  assert.equal(merged1.sleepQuality, 4);
+  assert.equal(merged1.training, true);
+
+  // No-op when unchanged
+  assert.equal(ctx.buildDayNotePatch('Skvelý pocit po tréningu', merged1), null);
+  assert.equal(ctx.buildDayNotePatch('', existingDay), null);
+  assert.equal(ctx.buildDayNotePatch('   ', existingDay), null);
+
+  // Clearing an existing note emits { note: null } without touching any other metric
+  const clearPatch = ctx.buildDayNotePatch('   ', merged1);
+  assert.deepEqual(Object.assign({}, clearPatch), { note: null });
+  const mergedCleared = Object.assign({}, merged1, ctx.buildUnifiedMacroDayPatch(clearPatch, merged1));
+  assert.equal(mergedCleared.note, null);
+  assert.equal(mergedCleared.steps, 11200);
+  assert.equal(mergedCleared.weight, 82.4);
+  assert.equal(mergedCleared.kcal, 2250);
+  assert.equal(mergedCleared.navelCm, 85.0);
+  assert.equal(mergedCleared.sleepDurationMin, 465);
+  assert.equal(mergedCleared.training, true);
+});

@@ -77,7 +77,7 @@ Apps Script vyhľadáva stĺpce **výlučne podľa názvu hlavičky v riadku 1**
 | `carbs_g` | Celé číslo | `0` – `1500` (alebo `null`) | Denný príjem sacharidov v gramoch (`carbsG`). | `carbs`, `sacharidy`, `sacharidy_g` |
 | `fat_g` | Celé číslo | `0` – `500` (alebo `null`) | Denný príjem tukov v gramoch (`fatG`). | `fat`, `tuky`, `tuky_g` |
 | `meal_codes` | Text | max. 120 znakov (sanitizovaný) | Kódy jedál alebo snackov (`mealCodes`). | `meals`, `kody_jedal` |
-| `note` | Text | max. 200 znakov (sanitizovaný) | Voľná denná poznámka (`note`). | `poznamka`, `poznámka`, `notes` |
+| `note` | Text | max. 400 znakov (sanitizovaný) | Voľná denná poznámka (`note`). Ak stĺpec chýba v staršom hárku `Data`, automaticky sa doplní na koniec hlavičky bez posunu existujúcich stĺpcov. | `poznamka`, `poznámka`, `notes` |
 
 ### Nové profilové stĺpce `v10.0.0` pre `5+2`, `hybrid_anchors` a pohyb (12 stĺpcov)
 

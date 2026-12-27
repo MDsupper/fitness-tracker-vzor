@@ -1290,3 +1290,206 @@ test('getTraining & saveTraining: validation, sanitization, opId dedup, idempote
   const orderPairs = perTypeSess.exercises[0].sets.map((s) => [s.setType, s.setNo]);
   assert.deepEqual(orderPairs, [['warmup', 1], ['working', 1], ['working', 2]]);
 });
+
+test('setConfig: updates allowed client keys, preserves col C and 29 Config rows, ignores technical keys, logs Settings_History, and toggles configPopulated', () => {
+  const env = createGasEnv({ includeToken: false });
+  env.ctx.setupTemplate();
+  const rawToken = env.props.getProperty('STEPS_API_TOKEN');
+
+  // Fresh template config must report configPopulated === false
+  const initialGet = env.post({ token: rawToken, action: 'get' });
+  assert.equal(initialGet.ok, true);
+  assert.equal(initialGet.data.configPopulated, false);
+
+  // Preserve custom column C description before setConfig
+  const cfgSheet = env.sheets.get('Config');
+  cfgSheet.getRange(2, 3).setValue('Vlastný popis C nedotknutý');
+
+  const opId = 'cfg_op_0000000000000001';
+  const res = env.post({
+    token: rawToken,
+    action: 'setConfig',
+    opId,
+    config: {
+      client_label: 'Alex',
+      goal: 'redukcia',
+      start_weight_kg: 86.5,
+      target_weight_kg: 78.0,
+      height_cm: 181,
+      birth_year: 1991,
+      sex: 'male',
+      steps: 9500,
+      max_steps: 120000,
+      goal_kcal: 2050,
+      maintenance_kcal: 2550,
+      goal_protein_g: 200,
+      protein_min_g: 180,
+      protein_max_g: 220,
+      enabled_modules: ['steps', 'weight', 'kcal', 'protein_g'],
+      moduleOrder: ['kcal', 'protein_g', 'steps', 'weight'],
+      meal_structure: 'batch_exact',
+      diet_mode: '5_2_maintenance',
+      activity_profile: 'gym',
+      restaurant_lunch_mode: 'occasional',
+      restaurant_lunch_per_week: 2,
+      adherence_min_days_14: 12,
+      whey_available: true,
+      planned_workouts_per_week: 4,
+      training_split: 'Upper/Lower',
+      workout_labels: 'Upper A, Lower A, Upper B, Lower B',
+      coach_tone: 'analyticky',
+      report_folder_id: 'DriveFolderDemo12345',
+      report_email: 'client@example.invalid',
+      // Forbidden technical keys that MUST be ignored
+      token: 'hijacked_token_000000000000000000000000',
+      STEPS_API_TOKEN: 'hijacked_secret',
+      schema_version: '999',
+      cycle_start: '2020-01-01',
+      timezone: 'UTC'
+    }
+  });
+
+  assert.equal(res.ok, true);
+  assert.equal(res.data.deduplicated, false);
+  assert.equal(res.data.configPopulated, true);
+  assert.equal(res.data.clientLabel, 'Alex');
+  assert.equal(res.data.goalType, 'redukcia');
+  assert.equal(res.data.startWeightKg, 86.5);
+  assert.equal(res.data.targetWeightKg, 78);
+  assert.equal(res.data.heightCm, 181);
+  assert.equal(res.data.birthYear, 1991);
+  assert.equal(res.data.sex, 'male');
+  assert.equal(res.data.goal, 9500);
+  assert.equal(res.data.maxSteps, 120000);
+  assert.equal(res.data.goals.kcal, 2050);
+  assert.equal(res.data.maintenanceKcal, 2550);
+  assert.equal(res.data.goals.proteinG, 200);
+  assert.equal(res.data.proteinMinG, 180);
+  assert.equal(res.data.proteinMaxG, 220);
+  assert.deepEqual(Array.from(res.data.enabledModules), ['steps', 'weight', 'kcal', 'protein_g']);
+  assert.equal(res.data.moduleOrder[0], 'kcal');
+  assert.equal(res.data.mealStructure, 'batch_exact');
+  assert.equal(res.data.dietMode, '5_2_maintenance');
+  assert.equal(res.data.activityProfile, 'gym');
+  assert.equal(res.data.restaurantLunchMode, 'occasional');
+  assert.equal(res.data.restaurantLunchPerWeek, 2);
+  assert.equal(res.data.adherenceMinDays14, 12);
+  assert.equal(res.data.wheyAvailable, true);
+  assert.equal(res.data.plannedWorkoutsPerWeek, 4);
+  assert.equal(res.data.trainingSplit, 'Upper/Lower');
+  assert.deepEqual(Array.from(res.data.workoutLabels), ['Upper A', 'Lower A', 'Upper B', 'Lower B']);
+  assert.equal(res.data.coachTone, 'analyticky');
+  assert.equal(res.data.reportFolderId, 'DriveFolderDemo12345');
+  assert.equal(res.data.reportEmail, 'client@example.invalid');
+  assert.ok(res.data.ignoredKeys.includes('token'));
+  assert.ok(res.data.ignoredKeys.includes('schema_version'));
+  assert.ok(res.data.ignoredKeys.includes('cycle_start'));
+  assert.ok(res.data.ignoredKeys.includes('timezone'));
+
+  // Technical fields & col C & 29-row Config structure remain completely intact
+  assert.equal(env.props.getProperty('STEPS_API_TOKEN'), rawToken);
+  assert.equal(cfgSheet.getLastRow(), 30, 'Config must stay strictly 1 header + 29 keys');
+  assert.equal(cfgSheet.getRange(2, 3).getValue(), 'Vlastný popis C nedotknutý');
+
+  const afterGet = env.post({ token: rawToken, action: 'get' });
+  assert.equal(afterGet.ok, true);
+  assert.equal(afterGet.data.configPopulated, true);
+  assert.equal(afterGet.data.timezone, 'Europe/Bratislava');
+  assert.equal(afterGet.data.maxSteps, 120000);
+  assert.equal(afterGet.data.goals.proteinG, 200);
+  assert.equal(afterGet.data.sex, 'male');
+  assert.equal(afterGet.data.birthYear, 1991);
+  assert.equal(afterGet.data.reportFolderId, 'DriveFolderDemo12345');
+  assert.equal(afterGet.data.reportEmail, 'client@example.invalid');
+  assert.equal(afterGet.data.moduleOrder[0], 'kcal');
+
+  // Action alias compatibility (saveConfig / updateConfig / setProfile) never returns UNKNOWN_ACTION
+  const aliasRes = env.post({
+    token: rawToken,
+    action: 'saveConfig',
+    config: { sex: '', goal_protein_g: 200 }
+  });
+  assert.equal(aliasRes.ok, true);
+  assert.equal(aliasRes.data.sex, '');
+  assert.equal(aliasRes.data.goals.proteinG, 200);
+
+  // Settings_History records changed historical keys with effective_from
+  const histSheet = env.sheets.get('Settings_History');
+  assert.ok(histSheet.getLastRow() >= 2, 'Settings_History must record profile changes');
+
+  // opId deduplication
+  const dup = env.post({
+    token: rawToken,
+    action: 'setConfig',
+    opId,
+    config: { goal_steps: 5000 }
+  });
+  assert.equal(dup.ok, true);
+  assert.equal(dup.data.deduplicated, true);
+  assert.equal(dup.data.goal, 9500);
+});
+
+test('Data.note: auto-appends missing note column without shifting existing headers, supports 400 chars, clears empty, and preserves all other day fields', () => {
+  const todayKey = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Europe/Bratislava',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit'
+  }).format(new Date());
+
+  const legacyHeaders = [
+    'date', 'steps', 'weight_kg', 'sleep_duration_min', 'sleep_quality',
+    'training_done', 'activity_type', 'workout_label', 'kcal', 'navel_cm'
+  ];
+  const env = createGasEnv({
+    dataRows: [
+      legacyHeaders.slice(),
+      [todayKey, 9100, 81.2, 465, 4, true, 'Silový trening', 'Full Body A', 2150, 84.5]
+    ]
+  });
+
+  // 1. Writing note on legacy Data appends 'note' at the END without shifting existing columns
+  const longNote = 'Dobrý tréning, energia stabilná. ' + 'x'.repeat(420);
+  const saveRes = env.post({
+    token: TEST_TOKEN,
+    action: 'setDay',
+    dateKey: todayKey,
+    day: { note: longNote }
+  });
+  assert.equal(saveRes.ok, true);
+
+  const dataSheet = env.sheets.get('Data');
+  const headerRow = dataSheet._rows[0];
+  assert.deepEqual(headerRow.slice(0, legacyHeaders.length), legacyHeaders, 'Existing headers must NOT shift');
+  assert.equal(headerRow[legacyHeaders.length], 'note', 'Missing note column must be appended at the end');
+
+  // Verify saved note capped at 400 chars and ALL other metrics preserved verbatim
+  assert.equal(saveRes.data.day.note.length, 400);
+  assert.equal(saveRes.data.day.steps, 9100);
+  assert.equal(saveRes.data.day.weight, 81.2);
+  assert.equal(saveRes.data.day.sleepDurationMin, 465);
+  assert.equal(saveRes.data.day.sleepQuality, 4);
+  assert.equal(saveRes.data.day.training, true);
+  assert.equal(saveRes.data.day.kcal, 2150);
+  assert.equal(saveRes.data.day.navelCm, 84.5);
+
+  // 2. Empty/whitespace note clears note to null without blocking or touching other fields
+  const clearRes = env.post({
+    token: TEST_TOKEN,
+    action: 'setDay',
+    dateKey: todayKey,
+    day: { note: '   ' }
+  });
+  assert.equal(clearRes.ok, true);
+  assert.equal(clearRes.data.day.note, null);
+  assert.equal(clearRes.data.day.steps, 9100);
+  assert.equal(clearRes.data.day.weight, 81.2);
+  assert.equal(clearRes.data.day.kcal, 2150);
+  assert.equal(clearRes.data.day.navelCm, 84.5);
+
+  // 3. setupTemplate() is idempotent and does not duplicate 'note'
+  const headerCountBefore = dataSheet._rows[0].length;
+  env.ctx.setupTemplate();
+  assert.equal(dataSheet._rows[0].length, headerCountBefore);
+  assert.equal(dataSheet._rows[0].filter((h) => h === 'note').length, 1);
+});

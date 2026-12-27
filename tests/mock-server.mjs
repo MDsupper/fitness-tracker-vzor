@@ -525,6 +525,15 @@ function createProfileState(profile) {
       'navel_cm',
       'protein_g'
     ],
+    moduleOrder: null,
+    startWeightKg: null,
+    targetWeightKg: null,
+    heightCm: null,
+    birthYear: null,
+    sex: '',
+    reportFolderId: '',
+    reportEmail: '',
+    configPopulated: true,
     days,
     program,
     sets,
@@ -920,6 +929,15 @@ function handleMockApi(payload, res, profile) {
           proteinG: state.goalProteinG
         },
         enabledModules: state.enabledModules,
+        moduleOrder: state.moduleOrder,
+        startWeightKg: state.startWeightKg,
+        targetWeightKg: state.targetWeightKg,
+        heightCm: state.heightCm,
+        birthYear: state.birthYear,
+        sex: state.sex,
+        reportFolderId: state.reportFolderId,
+        reportEmail: state.reportEmail,
+        configPopulated: state.configPopulated,
         todayKey,
         yesterdayKey: shiftDateKey(todayKey, -1),
         recentKeys,
@@ -1138,6 +1156,97 @@ function handleMockApi(payload, res, profile) {
     state.days[dateKey] = curr;
     if (opId) state.opIds.add(opId);
     return sendJson(res, 200, { ok: true, data: { day: curr, deduplicated: false } });
+  }
+
+  if (
+    action === 'setConfig' ||
+    action === 'saveConfig' ||
+    action === 'updateConfig' ||
+    action === 'setProfile' ||
+    action === 'saveProfile'
+  ) {
+    const raw = (payload.config || payload.patch) && typeof (payload.config || payload.patch) === 'object'
+      ? (payload.config || payload.patch)
+      : null;
+    if (!raw || Array.isArray(raw)) {
+      return sendJson(res, 200, { ok: false, code: 'INVALID_CONFIG', error: 'Neplatný objekt konfigurácie.' });
+    }
+    const validated = typeof reportEngine.validateConfigPatch === 'function'
+      ? reportEngine.validateConfigPatch(raw, { maxSteps: state.maxSteps })
+      : { ok: true, configUpdates: {}, moduleOrder: null, ignoredKeys: [] };
+    if (!validated.ok) {
+      return sendJson(res, 200, { ok: false, code: validated.code || 'INVALID_CONFIG', error: validated.error });
+    }
+    const u = validated.configUpdates || {};
+    if (Object.prototype.hasOwnProperty.call(u, 'client_label')) state.clientLabel = u.client_label;
+    if (Object.prototype.hasOwnProperty.call(u, 'goal_type')) state.goalType = u.goal_type;
+    if (Object.prototype.hasOwnProperty.call(u, 'start_weight_kg')) state.startWeightKg = u.start_weight_kg === '' ? null : u.start_weight_kg;
+    if (Object.prototype.hasOwnProperty.call(u, 'target_weight_kg')) state.targetWeightKg = u.target_weight_kg === '' ? null : u.target_weight_kg;
+    if (Object.prototype.hasOwnProperty.call(u, 'height_cm')) state.heightCm = u.height_cm === '' ? null : u.height_cm;
+    if (Object.prototype.hasOwnProperty.call(u, 'birth_year')) state.birthYear = u.birth_year === '' ? null : u.birth_year;
+    if (Object.prototype.hasOwnProperty.call(u, 'sex')) state.sex = u.sex || '';
+    if (Object.prototype.hasOwnProperty.call(u, 'goal_steps')) state.goalSteps = u.goal_steps;
+    if (Object.prototype.hasOwnProperty.call(u, 'max_steps')) state.maxSteps = u.max_steps;
+    if (Object.prototype.hasOwnProperty.call(u, 'goal_kcal')) state.goalKcal = u.goal_kcal;
+    if (Object.prototype.hasOwnProperty.call(u, 'maintenance_kcal')) state.maintenanceKcal = u.maintenance_kcal === '' ? null : u.maintenance_kcal;
+    if (Object.prototype.hasOwnProperty.call(u, 'goal_protein_g')) state.goalProteinG = u.goal_protein_g;
+    if (Object.prototype.hasOwnProperty.call(u, 'protein_min_g')) state.proteinMinG = u.protein_min_g === '' ? null : u.protein_min_g;
+    if (Object.prototype.hasOwnProperty.call(u, 'protein_max_g')) state.proteinMaxG = u.protein_max_g === '' ? null : u.protein_max_g;
+    if (Object.prototype.hasOwnProperty.call(u, 'enabled_modules')) state.enabledModules = String(u.enabled_modules).split(',').filter(Boolean);
+    if (Object.prototype.hasOwnProperty.call(u, 'meal_structure')) state.mealStructure = u.meal_structure;
+    if (Object.prototype.hasOwnProperty.call(u, 'diet_mode')) state.dietMode = u.diet_mode;
+    if (Object.prototype.hasOwnProperty.call(u, 'activity_profile')) state.activityProfile = u.activity_profile;
+    if (Object.prototype.hasOwnProperty.call(u, 'restaurant_lunch_mode')) state.restaurantLunchMode = u.restaurant_lunch_mode;
+    if (Object.prototype.hasOwnProperty.call(u, 'restaurant_lunch_per_week')) state.restaurantLunchPerWeek = u.restaurant_lunch_per_week === '' ? 0 : u.restaurant_lunch_per_week;
+    if (Object.prototype.hasOwnProperty.call(u, 'adherence_min_days_14')) state.adherenceMinDays14 = u.adherence_min_days_14;
+    if (Object.prototype.hasOwnProperty.call(u, 'whey_available')) state.wheyAvailable = Boolean(u.whey_available);
+    if (Object.prototype.hasOwnProperty.call(u, 'planned_workouts_per_week')) state.plannedWorkoutsPerWeek = u.planned_workouts_per_week;
+    if (Object.prototype.hasOwnProperty.call(u, 'training_split')) state.trainingSplit = u.training_split || 'Full Body';
+    if (Object.prototype.hasOwnProperty.call(u, 'workout_labels')) state.workoutLabels = String(u.workout_labels).split(',').map((s) => s.trim()).filter(Boolean);
+    if (Object.prototype.hasOwnProperty.call(u, 'coach_tone')) state.coachTone = u.coach_tone;
+    if (Object.prototype.hasOwnProperty.call(u, 'report_folder_id')) state.reportFolderId = u.report_folder_id || '';
+    if (Object.prototype.hasOwnProperty.call(u, 'report_email')) state.reportEmail = u.report_email || '';
+    if (Array.isArray(validated.moduleOrder)) state.moduleOrder = validated.moduleOrder.slice();
+    state.configPopulated = true;
+
+    return sendJson(res, 200, {
+      ok: true,
+      data: {
+        version: state.version,
+        clientLabel: state.clientLabel,
+        coachTone: state.coachTone,
+        goalType: state.goalType,
+        startWeightKg: state.startWeightKg,
+        targetWeightKg: state.targetWeightKg,
+        heightCm: state.heightCm,
+        birthYear: state.birthYear,
+        sex: state.sex,
+        goal: state.goalSteps,
+        maxSteps: state.maxSteps,
+        goals: { steps: state.goalSteps, kcal: state.goalKcal, proteinG: state.goalProteinG },
+        enabledModules: state.enabledModules,
+        moduleOrder: state.moduleOrder,
+        configPopulated: true,
+        activityProfile: state.activityProfile,
+        dietMode: state.dietMode,
+        mealStructure: state.mealStructure,
+        maintenanceKcal: state.maintenanceKcal,
+        proteinMinG: state.proteinMinG,
+        proteinMaxG: state.proteinMaxG,
+        restaurantLunchMode: state.restaurantLunchMode,
+        restaurantLunchPerWeek: state.restaurantLunchPerWeek,
+        adherenceMinDays14: state.adherenceMinDays14,
+        wheyAvailable: state.wheyAvailable,
+        plannedWorkoutsPerWeek: state.plannedWorkoutsPerWeek,
+        trainingSplit: state.trainingSplit,
+        workoutLabels: state.workoutLabels,
+        reportFolderId: state.reportFolderId,
+        reportEmail: state.reportEmail,
+        updatedKeys: Object.keys(u).concat(Array.isArray(validated.moduleOrder) ? ['moduleOrder'] : []),
+        ignoredKeys: validated.ignoredKeys || [],
+        deduplicated: false
+      }
+    });
   }
 
   if (action === 'report') {

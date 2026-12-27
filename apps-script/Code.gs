@@ -20,11 +20,79 @@ var MIN_TOKEN_LENGTH = 32;
 var MAX_PAYLOAD_BYTES = 65536;
 var LOCK_TIMEOUT_MS = 10000;
 var WRITE_WINDOW_DAYS = 7;
+var DAY_NOTE_MAX_LEN = 400;
 
 var OP_ID_LIMIT = 300;
 var OP_ID_CHUNK_PREFIX = 'STEPS_OP_IDS_';
 var OP_ID_COUNT_KEY = 'STEPS_OP_IDS_COUNT';
 var OP_ID_CHUNK_MAX_BYTES = 7500;
+var MODULE_ORDER_PROP_KEY = 'STEPS_MODULE_ORDER';
+var CONFIG_POPULATED_PROP_KEY = 'STEPS_CONFIG_POPULATED';
+
+var ALLOWED_GOAL_TYPES = [
+  'redukcia',
+  'rekompozicia',
+  'objem',
+  'udrzanie'
+];
+
+var ALLOWED_SEX_VALUES = [
+  'male',
+  'female',
+  'other'
+];
+
+var CLIENT_WRITABLE_CONFIG_KEYS = [
+  'client_label',
+  'goal_type',
+  'start_weight_kg',
+  'target_weight_kg',
+  'height_cm',
+  'birth_year',
+  'sex',
+  'goal_steps',
+  'max_steps',
+  'goal_kcal',
+  'maintenance_kcal',
+  'goal_protein_g',
+  'protein_min_g',
+  'protein_max_g',
+  'enabled_modules',
+  'meal_structure',
+  'diet_mode',
+  'activity_profile',
+  'restaurant_lunch_mode',
+  'restaurant_lunch_per_week',
+  'adherence_min_days_14',
+  'whey_available',
+  'planned_workouts_per_week',
+  'training_split',
+  'workout_labels',
+  'coach_tone',
+  'report_folder_id',
+  'report_email'
+];
+
+var HISTORICAL_CONFIG_KEYS = [
+  'goal_type',
+  'goal_steps',
+  'max_steps',
+  'goal_kcal',
+  'maintenance_kcal',
+  'goal_protein_g',
+  'protein_min_g',
+  'protein_max_g',
+  'enabled_modules',
+  'meal_structure',
+  'diet_mode',
+  'activity_profile',
+  'restaurant_lunch_mode',
+  'restaurant_lunch_per_week',
+  'adherence_min_days_14',
+  'whey_available',
+  'planned_workouts_per_week',
+  'coach_tone'
+];
 
 var DEFAULT_TIMEZONE = 'Europe/Bratislava';
 var DEFAULT_COACH_TONE = 'kombinovany';
@@ -1521,10 +1589,10 @@ function validateDayPatch(input, maxSteps) {
 
   if (hasOwn.call(input, 'note')) {
     var ntRaw = input.note;
-    if (ntRaw === null || ntRaw === '') {
+    if (ntRaw === null || ntRaw === undefined || ntRaw === '') {
       patch.note = null;
     } else {
-      var nt = sanitizeTextForSheet(ntRaw, 200);
+      var nt = sanitizeTextForSheet(ntRaw, DAY_NOTE_MAX_LEN);
       patch.note = nt || null;
     }
   }
@@ -1695,6 +1763,445 @@ function validateDayPatch(input, maxSteps) {
   return { ok: true, patch: patch };
 }
 
+function normalizeSexOrEmpty(raw) {
+  if (raw === null || raw === undefined) return '';
+  var s = String(raw).trim();
+  if (!s) return '';
+  var norm = normalizeHeaderKey(s);
+  if (!norm || norm === 'none' || norm === 'unspecified' || norm === 'neuvedene') return '';
+  if (norm === 'male' || norm === 'm' || norm === 'muz') return 'male';
+  if (norm === 'female' || norm === 'f' || norm === 'z' || norm === 'zena') return 'female';
+  if (norm === 'other' || norm === 'ine' || norm === 'x') return 'other';
+  return '';
+}
+
+function parseSexStrict(raw) {
+  if (raw === null || raw === undefined) return { valid: true, value: '' };
+  var s = String(raw).trim();
+  if (!s) return { valid: true, value: '' };
+  var norm = normalizeHeaderKey(s);
+  if (!norm || norm === 'none' || norm === 'unspecified' || norm === 'neuvedene') {
+    return { valid: true, value: '' };
+  }
+  var mapped = normalizeSexOrEmpty(s);
+  if (!mapped) {
+    return { valid: false, value: '' };
+  }
+  return { valid: true, value: mapped };
+}
+
+/**
+ * Validate and normalize a client-editable `setConfig` patch.
+ * Strictly allowlists client profile fields; technical/security fields (token,
+ * STEPS_API_TOKEN, schema_version, cycle_start, timezone, etc.) are NEVER written.
+ * @param {*} rawInput
+ * @param {Object=} currentCfg
+ * @return {{ ok: boolean, code?: string, error?: string, configUpdates?: Object, moduleOrder?: Array<string>|null, ignoredKeys?: Array<string> }}
+ */
+function validateConfigPatch(rawInput, currentCfg) {
+  if (!rawInput || typeof rawInput !== 'object' || Array.isArray(rawInput)) {
+    return { ok: false, code: 'INVALID_CONFIG', error: 'Neplatný objekt konfigurácie.' };
+  }
+
+  var stepCap = currentCfg && typeof currentCfg.maxSteps === 'number' && currentCfg.maxSteps > 0
+    ? Math.round(currentCfg.maxSteps)
+    : DEFAULT_MAX_STEPS;
+
+  var rawMaxSteps = rawInput.max_steps !== undefined ? rawInput.max_steps : rawInput.maxSteps;
+  if (rawMaxSteps !== undefined && rawMaxSteps !== null && rawMaxSteps !== '') {
+    var preMaxSteps = parseBoundedInt(rawMaxSteps, 1000, 500000);
+    if (preMaxSteps !== null) {
+      stepCap = preMaxSteps;
+    }
+  }
+
+  var aliasMap = {
+    client_label: 'client_label',
+    clientlabel: 'client_label',
+    goal_type: 'goal_type',
+    goaltype: 'goal_type',
+    goal: 'goal_type',
+    start_weight_kg: 'start_weight_kg',
+    startweightkg: 'start_weight_kg',
+    target_weight_kg: 'target_weight_kg',
+    targetweightkg: 'target_weight_kg',
+    height_cm: 'height_cm',
+    heightcm: 'height_cm',
+    birth_year: 'birth_year',
+    birthyear: 'birth_year',
+    sex: 'sex',
+    goal_steps: 'goal_steps',
+    goalsteps: 'goal_steps',
+    steps: 'goal_steps',
+    max_steps: 'max_steps',
+    maxsteps: 'max_steps',
+    goal_kcal: 'goal_kcal',
+    goalkcal: 'goal_kcal',
+    maintenance_kcal: 'maintenance_kcal',
+    maintenancekcal: 'maintenance_kcal',
+    goal_protein_g: 'goal_protein_g',
+    goalproteing: 'goal_protein_g',
+    protein_min_g: 'protein_min_g',
+    proteinming: 'protein_min_g',
+    protein_max_g: 'protein_max_g',
+    proteinmaxg: 'protein_max_g',
+    enabled_modules: 'enabled_modules',
+    enabledmodules: 'enabled_modules',
+    module_order: 'moduleOrder',
+    moduleorder: 'moduleOrder',
+    meal_mode: 'meal_structure',
+    mealmode: 'meal_structure',
+    meal_structure: 'meal_structure',
+    mealstructure: 'meal_structure',
+    diet_mode: 'diet_mode',
+    dietmode: 'diet_mode',
+    activity_profile: 'activity_profile',
+    activityprofile: 'activity_profile',
+    restaurant_lunch_mode: 'restaurant_lunch_mode',
+    restaurantlunchmode: 'restaurant_lunch_mode',
+    restaurant_lunch_per_week: 'restaurant_lunch_per_week',
+    restaurantlunchperweek: 'restaurant_lunch_per_week',
+    adherence_min_days_14: 'adherence_min_days_14',
+    adherencemindays14: 'adherence_min_days_14',
+    whey_available: 'whey_available',
+    wheyavailable: 'whey_available',
+    planned_workouts_per_week: 'planned_workouts_per_week',
+    plannedworkoutsperweek: 'planned_workouts_per_week',
+    training_split: 'training_split',
+    trainingsplit: 'training_split',
+    workout_labels: 'workout_labels',
+    workoutlabels: 'workout_labels',
+    coach_tone: 'coach_tone',
+    coachtone: 'coach_tone',
+    report_folder_id: 'report_folder_id',
+    reportfolderid: 'report_folder_id',
+    report_email: 'report_email',
+    reportemail: 'report_email'
+  };
+
+  var configUpdates = {};
+  var moduleOrder = null;
+  var ignoredKeys = [];
+  var inputKeys = Object.keys(rawInput);
+
+  for (var i = 0; i < inputKeys.length; i++) {
+    var rawKey = inputKeys[i];
+    var normKey = normalizeHeaderKey(rawKey).replace(/_/g, '');
+    var canonical = aliasMap[normalizeHeaderKey(rawKey)] || aliasMap[normKey] || null;
+    if (!canonical) {
+      ignoredKeys.push(rawKey);
+      continue;
+    }
+
+    var val = rawInput[rawKey];
+    if (canonical === 'client_label') {
+      if (val === null || val === undefined || val === '') {
+        configUpdates.client_label = '';
+      } else {
+        configUpdates.client_label = sanitizeTextForSheet(val, 60);
+      }
+    } else if (canonical === 'goal_type') {
+      if (val === null || val === undefined || val === '') {
+        continue;
+      }
+      var gt = _normalizeEnum(val, ALLOWED_GOAL_TYPES, null);
+      if (!gt) {
+        return { ok: false, code: 'INVALID_CONFIG', error: 'Neplatný typ cieľa (redukcia, rekompozicia, objem, udrzanie).' };
+      }
+      configUpdates.goal_type = gt;
+    } else if (canonical === 'start_weight_kg') {
+      if (val === null || val === undefined || val === '') {
+        configUpdates.start_weight_kg = '';
+      } else {
+        var sw = parseBoundedFloat1(val, 30.0, 250.0);
+        if (sw === null) {
+          return { ok: false, code: 'INVALID_CONFIG', error: 'Počiatočná hmotnosť musí byť 30,0–250,0 kg.' };
+        }
+        configUpdates.start_weight_kg = sw;
+      }
+    } else if (canonical === 'target_weight_kg') {
+      if (val === null || val === undefined || val === '') {
+        configUpdates.target_weight_kg = '';
+      } else {
+        var tw = parseBoundedFloat1(val, 30.0, 250.0);
+        if (tw === null) {
+          return { ok: false, code: 'INVALID_CONFIG', error: 'Cieľová hmotnosť musí byť 30,0–250,0 kg.' };
+        }
+        configUpdates.target_weight_kg = tw;
+      }
+    } else if (canonical === 'height_cm') {
+      if (val === null || val === undefined || val === '') {
+        configUpdates.height_cm = '';
+      } else {
+        var hc = parseBoundedInt(val, 100, 250);
+        if (hc === null) {
+          return { ok: false, code: 'INVALID_CONFIG', error: 'Výška musí byť celé číslo 100–250 cm.' };
+        }
+        configUpdates.height_cm = hc;
+      }
+    } else if (canonical === 'birth_year') {
+      if (val === null || val === undefined || val === '') {
+        configUpdates.birth_year = '';
+      } else {
+        var by = parseBoundedInt(val, 1920, 2020);
+        if (by === null) {
+          return { ok: false, code: 'INVALID_CONFIG', error: 'Rok narodenia musí byť celé číslo 1920–2020.' };
+        }
+        configUpdates.birth_year = by;
+      }
+    } else if (canonical === 'sex') {
+      var parsedSex = parseSexStrict(val);
+      if (!parsedSex.valid) {
+        return { ok: false, code: 'INVALID_CONFIG', error: 'Neplatné pohlavie (male, female, other alebo prázdne).' };
+      }
+      configUpdates.sex = parsedSex.value;
+    } else if (canonical === 'goal_steps') {
+      if (val === null || val === undefined || val === '') {
+        continue;
+      }
+      var gs = parseBoundedInt(val, 100, stepCap);
+      if (gs === null) {
+        return { ok: false, code: 'INVALID_CONFIG', error: 'Cieľ krokov musí byť celé číslo 100–' + stepCap + '.' };
+      }
+      configUpdates.goal_steps = gs;
+    } else if (canonical === 'max_steps') {
+      if (val === null || val === undefined || val === '') {
+        continue;
+      }
+      var msCap = parseBoundedInt(val, 1000, 500000);
+      if (msCap === null) {
+        return { ok: false, code: 'INVALID_CONFIG', error: 'Maximum krokov musí byť celé číslo 1000–500000.' };
+      }
+      configUpdates.max_steps = msCap;
+    } else if (canonical === 'goal_kcal') {
+      if (val === null || val === undefined || val === '') {
+        continue;
+      }
+      var gk = parseBoundedInt(val, 500, 12000);
+      if (gk === null) {
+        return { ok: false, code: 'INVALID_CONFIG', error: 'Cieľ kalórií musí byť celé číslo 500–12000 kcal.' };
+      }
+      configUpdates.goal_kcal = gk;
+    } else if (canonical === 'maintenance_kcal') {
+      if (val === null || val === undefined || val === '') {
+        configUpdates.maintenance_kcal = '';
+      } else {
+        var mk = parseBoundedInt(val, 500, 12000);
+        if (mk === null) {
+          return { ok: false, code: 'INVALID_CONFIG', error: 'Udržiavacie kalórie musia byť celé číslo 500–12000 kcal.' };
+        }
+        configUpdates.maintenance_kcal = mk;
+      }
+    } else if (canonical === 'goal_protein_g') {
+      if (val === null || val === undefined || val === '') {
+        continue;
+      }
+      var gp = parseBoundedInt(val, 20, 500);
+      if (gp === null) {
+        return { ok: false, code: 'INVALID_CONFIG', error: 'Cieľ bielkovín musí byť celé číslo 20–500 g.' };
+      }
+      configUpdates.goal_protein_g = gp;
+    } else if (canonical === 'protein_min_g') {
+      if (val === null || val === undefined || val === '') {
+        configUpdates.protein_min_g = '';
+      } else {
+        var pmin = parseBoundedInt(val, 20, 500);
+        if (pmin === null) {
+          return { ok: false, code: 'INVALID_CONFIG', error: 'Minimum bielkovín musí byť 20–500 g.' };
+        }
+        configUpdates.protein_min_g = pmin;
+      }
+    } else if (canonical === 'protein_max_g') {
+      if (val === null || val === undefined || val === '') {
+        configUpdates.protein_max_g = '';
+      } else {
+        var pmax = parseBoundedInt(val, 20, 500);
+        if (pmax === null) {
+          return { ok: false, code: 'INVALID_CONFIG', error: 'Maximum bielkovín musí byť 20–500 g.' };
+        }
+        configUpdates.protein_max_g = pmax;
+      }
+    } else if (canonical === 'enabled_modules') {
+      var list = Array.isArray(val) ? val : (typeof val === 'string' ? val.split(',') : null);
+      if (!list) {
+        return { ok: false, code: 'INVALID_CONFIG', error: 'Neplatný zoznam sledovaných modulov.' };
+      }
+      var cleanMods = [];
+      for (var m = 0; m < list.length; m++) {
+        var mid = normalizeHeaderKey(list[m]);
+        if (mid && ALLOWED_MODULES.indexOf(mid) !== -1 && cleanMods.indexOf(mid) === -1) {
+          cleanMods.push(mid);
+        }
+      }
+      if (cleanMods.length === 0) {
+        return { ok: false, code: 'INVALID_CONFIG', error: 'Aspoň jeden modul musí ostať zapnutý.' };
+      }
+      configUpdates.enabled_modules = cleanMods.join(',');
+    } else if (canonical === 'moduleOrder') {
+      var orderList = Array.isArray(val) ? val : (typeof val === 'string' ? val.split(',') : null);
+      if (!orderList) {
+        return { ok: false, code: 'INVALID_CONFIG', error: 'Neplatné poradie modulov.' };
+      }
+      var cleanOrder = [];
+      for (var o = 0; o < orderList.length; o++) {
+        var oid = normalizeHeaderKey(orderList[o]);
+        if (oid && ALLOWED_MODULES.indexOf(oid) !== -1 && cleanOrder.indexOf(oid) === -1) {
+          cleanOrder.push(oid);
+        }
+      }
+      for (var ao = 0; ao < ALLOWED_MODULES.length; ao++) {
+        if (cleanOrder.indexOf(ALLOWED_MODULES[ao]) === -1) {
+          cleanOrder.push(ALLOWED_MODULES[ao]);
+        }
+      }
+      moduleOrder = cleanOrder;
+    } else if (canonical === 'meal_structure') {
+      if (val === null || val === undefined || val === '') {
+        continue;
+      }
+      var ms = _normalizeEnum(val, ALLOWED_MEAL_STRUCTURES, null);
+      if (!ms) {
+        return { ok: false, code: 'INVALID_CONFIG', error: 'Neplatný režim jedla (batch_exact, hybrid_anchors, family_flexible).' };
+      }
+      configUpdates.meal_structure = ms;
+    } else if (canonical === 'diet_mode') {
+      if (val === null || val === undefined || val === '') {
+        continue;
+      }
+      var dm = _normalizeEnum(val, ALLOWED_DIET_MODES, null);
+      if (!dm) {
+        return { ok: false, code: 'INVALID_CONFIG', error: 'Neplatný stravovací režim (flat, carb_cycling, 5_2_maintenance).' };
+      }
+      configUpdates.diet_mode = dm;
+    } else if (canonical === 'activity_profile') {
+      if (val === null || val === undefined || val === '') {
+        continue;
+      }
+      var ap = _normalizeEnum(val, ALLOWED_ACTIVITY_PROFILES, null);
+      if (!ap) {
+        return { ok: false, code: 'INVALID_CONFIG', error: 'Neplatný profil pohybu (gym, home_light, steps_only, other_sport).' };
+      }
+      configUpdates.activity_profile = ap;
+    } else if (canonical === 'restaurant_lunch_mode') {
+      if (val === null || val === undefined || val === '') {
+        continue;
+      }
+      var rlm = _normalizeEnum(val, ALLOWED_RESTAURANT_LUNCH_MODES, null);
+      if (!rlm) {
+        return { ok: false, code: 'INVALID_CONFIG', error: 'Neplatný režim reštauračných obedov (none, occasional, regular).' };
+      }
+      configUpdates.restaurant_lunch_mode = rlm;
+    } else if (canonical === 'restaurant_lunch_per_week') {
+      if (val === null || val === undefined || val === '') {
+        configUpdates.restaurant_lunch_per_week = '';
+      } else {
+        var rlpw = parseBoundedInt(val, 0, 14);
+        if (rlpw === null) {
+          return { ok: false, code: 'INVALID_CONFIG', error: 'Počet reštauračných obedov za týždeň musí byť 0–14.' };
+        }
+        configUpdates.restaurant_lunch_per_week = rlpw;
+      }
+    } else if (canonical === 'adherence_min_days_14') {
+      if (val === null || val === undefined || val === '') {
+        continue;
+      }
+      var amd = parseBoundedInt(val, 1, 14);
+      if (amd === null) {
+        return { ok: false, code: 'INVALID_CONFIG', error: 'Minimálny počet dní v režime za 14 dní musí byť 1–14.' };
+      }
+      configUpdates.adherence_min_days_14 = amd;
+    } else if (canonical === 'whey_available') {
+      if (val === null || val === undefined || val === '') {
+        continue;
+      }
+      if (typeof val === 'boolean') {
+        configUpdates.whey_available = val;
+      } else {
+        var wStr = String(val).trim().toLowerCase();
+        if (wStr === 'true' || wStr === '1' || wStr === 'ano' || wStr === 'áno' || wStr === 'yes') {
+          configUpdates.whey_available = true;
+        } else if (wStr === 'false' || wStr === '0' || wStr === 'nie' || wStr === 'no') {
+          configUpdates.whey_available = false;
+        } else {
+          return { ok: false, code: 'INVALID_CONFIG', error: 'Neplatná hodnota pre proteínový doplnok (true/false).' };
+        }
+      }
+    } else if (canonical === 'planned_workouts_per_week') {
+      if (val === null || val === undefined || val === '') {
+        continue;
+      }
+      var pw = parseBoundedInt(val, 0, 14);
+      if (pw === null) {
+        return { ok: false, code: 'INVALID_CONFIG', error: 'Plánované tréningy musia byť celé číslo 0–14.' };
+      }
+      configUpdates.planned_workouts_per_week = pw;
+    } else if (canonical === 'training_split') {
+      if (val === null || val === undefined || val === '') {
+        configUpdates.training_split = '';
+      } else {
+        configUpdates.training_split = sanitizeTextForSheet(val, 60);
+      }
+    } else if (canonical === 'workout_labels') {
+      if (val === null || val === undefined || val === '') {
+        continue;
+      }
+      var rawLabels = Array.isArray(val) ? val : String(val).split(',');
+      var cleanLabels = [];
+      for (var wl = 0; wl < rawLabels.length; wl++) {
+        var cleanedLbl = sanitizeTextForSheet(rawLabels[wl], 60);
+        if (cleanedLbl && cleanLabels.indexOf(cleanedLbl) === -1) {
+          cleanLabels.push(cleanedLbl);
+          if (cleanLabels.length >= 12) break;
+        }
+      }
+      if (cleanLabels.length > 0) {
+        configUpdates.workout_labels = cleanLabels.join(',');
+      }
+    } else if (canonical === 'coach_tone') {
+      if (val === null || val === undefined || val === '') {
+        continue;
+      }
+      var ct = _normalizeEnum(val, ALLOWED_COACH_TONES, null);
+      if (!ct) {
+        return { ok: false, code: 'INVALID_CONFIG', error: 'Neplatný tón kouča (kombinovany, podporny, analyticky, ultra_prisny).' };
+      }
+      configUpdates.coach_tone = ct;
+    } else if (canonical === 'report_folder_id') {
+      if (val === null || val === undefined || val === '') {
+        configUpdates.report_folder_id = '';
+      } else {
+        var fid = String(val).trim();
+        if (!/^[a-zA-Z0-9_][a-zA-Z0-9_-]{9,127}$/.test(fid)) {
+          return { ok: false, code: 'INVALID_CONFIG', error: 'Neplatné ID priečinka Google Drive (10–128 znakov A-Z, 0-9, _, -).' };
+        }
+        configUpdates.report_folder_id = fid;
+      }
+    } else if (canonical === 'report_email') {
+      if (val === null || val === undefined || val === '') {
+        configUpdates.report_email = '';
+      } else {
+        var eml = String(val).trim();
+        if (eml.length > 120 || !/^[^\s@=+\-]+[^\s@]*@[^\s@]+\.[^\s@]+$/.test(eml)) {
+          return { ok: false, code: 'INVALID_CONFIG', error: 'Neplatná e-mailová adresa pre reporty.' };
+        }
+        configUpdates.report_email = eml;
+      }
+    }
+  }
+
+  if (typeof configUpdates.protein_min_g === 'number' && typeof configUpdates.protein_max_g === 'number' &&
+      configUpdates.protein_min_g > configUpdates.protein_max_g) {
+    return { ok: false, code: 'INVALID_CONFIG', error: 'Minimum bielkovín nesmie byť vyššie ako maximum.' };
+  }
+
+  return {
+    ok: true,
+    configUpdates: configUpdates,
+    moduleOrder: moduleOrder,
+    ignoredKeys: ignoredKeys
+  };
+}
+
 /**
  * Validate a requested report period strictly (14 or 30 days).
  * @param {*} raw
@@ -1746,7 +2253,7 @@ function parseSheetRow(rowValues, colMap, timezone) {
   var ntRaw = cell('note');
   var note = ntRaw === '' || ntRaw === null || ntRaw === undefined
     ? null
-    : sanitizeTextForSheet(ntRaw, 200) || null;
+    : sanitizeTextForSheet(ntRaw, DAY_NOTE_MAX_LEN) || null;
 
   var lmnRaw = cell('lunch_menu_note');
   var lunchMenuNote = lmnRaw === '' || lmnRaw === null || lmnRaw === undefined
@@ -2315,6 +2822,16 @@ function getScriptProps() {
   return PropertiesService.getScriptProperties();
 }
 
+function ensureDataNoteHeader(sheet) {
+  if (!sheet || sheet.getLastRow() < 1 || sheet.getLastColumn() < 1) return;
+  var lastCol = sheet.getLastColumn();
+  var headerRow = sheet.getRange(1, 1, 1, lastCol).getValues()[0];
+  var resolved = resolveHeaderMap(headerRow);
+  if (resolved.map.note === undefined) {
+    sheet.getRange(1, lastCol + 1).setValue('note');
+  }
+}
+
 function ensureDataSheet(ss) {
   var sheet = ss.getSheetByName(DATA_SHEET_NAME);
   if (!sheet) {
@@ -2324,7 +2841,9 @@ function ensureDataSheet(ss) {
   }
   if (sheet.getLastRow() === 0 || sheet.getLastColumn() === 0) {
     sheet.getRange(1, 1, 1, DATA_HEADERS.length).setValues([DATA_HEADERS]);
+    return sheet;
   }
+  ensureDataNoteHeader(sheet);
   return sheet;
 }
 
@@ -2381,6 +2900,11 @@ function loadAppConfig() {
   var proteinMinG = parseBoundedInt(rawMap.protein_min_g, 20, 500);
   var proteinMaxG = parseBoundedInt(rawMap.protein_max_g, 20, 500);
   var goalProteinG = parseBoundedInt(rawMap.goal_protein_g, 20, 500);
+  var startWeightKg = parseBoundedFloat1(rawMap.start_weight_kg, 30.0, 250.0);
+  var targetWeightKg = parseBoundedFloat1(rawMap.target_weight_kg, 30.0, 250.0);
+  var heightCm = parseBoundedInt(rawMap.height_cm, 100, 250);
+  var birthYear = parseBoundedInt(rawMap.birth_year, 1920, 2020);
+  var sex = normalizeSexOrEmpty(rawMap.sex);
   var plannedWorkouts = parseBoundedInt(rawMap.planned_workouts_per_week, 0, 14);
   var restaurantLunchPerWeek = parseBoundedInt(rawMap.restaurant_lunch_per_week, 0, 14);
   var adherenceMinDays14 = parseBoundedInt(rawMap.adherence_min_days_14, 1, 14);
@@ -2415,19 +2939,70 @@ function loadAppConfig() {
     reportEmail = '';
   }
 
+  var storedModuleOrder = null;
+  var rawModuleOrder = props.getProperty(MODULE_ORDER_PROP_KEY);
+  if (rawModuleOrder) {
+    try {
+      var parsedOrder = JSON.parse(rawModuleOrder);
+      if (Array.isArray(parsedOrder) && parsedOrder.length > 0) {
+        var cleanOrder = [];
+        for (var mo = 0; mo < parsedOrder.length; mo++) {
+          var oid = normalizeHeaderKey(parsedOrder[mo]);
+          if (oid && ALLOWED_MODULES.indexOf(oid) !== -1 && cleanOrder.indexOf(oid) === -1) {
+            cleanOrder.push(oid);
+          }
+        }
+        if (cleanOrder.length > 0) storedModuleOrder = cleanOrder;
+      }
+    } catch (_) {}
+  }
+
+  var resolvedGoalKcal = goalKcal !== null ? goalKcal : DEFAULT_GOAL_KCAL;
+  var resolvedGoalProteinG = goalProteinG !== null ? goalProteinG : DEFAULT_GOAL_PROTEIN_G;
+  var resolvedPlannedWorkouts = plannedWorkouts !== null ? plannedWorkouts : DEFAULT_PLANNED_WORKOUTS_PER_WEEK;
+  var configPopulatedFlag = props.getProperty(CONFIG_POPULATED_PROP_KEY) === '1';
+  var hasCustomConfigValues = Boolean(
+    (clientLabelRaw && clientLabelRaw !== 'Klient') ||
+    startWeightKg !== null ||
+    targetWeightKg !== null ||
+    heightCm !== null ||
+    birthYear !== null ||
+    Boolean(sex) ||
+    maintenanceKcal !== null ||
+    proteinMinG !== null ||
+    proteinMaxG !== null ||
+    resolvedGoalSteps !== DEFAULT_GOAL_STEPS ||
+    resolvedMaxSteps !== DEFAULT_MAX_STEPS ||
+    resolvedGoalKcal !== DEFAULT_GOAL_KCAL ||
+    resolvedGoalProteinG !== DEFAULT_GOAL_PROTEIN_G ||
+    activityProfile !== DEFAULT_ACTIVITY_PROFILE ||
+    dietMode !== DEFAULT_DIET_MODE ||
+    mealStructure !== DEFAULT_MEAL_STRUCTURE ||
+    coachTone !== DEFAULT_COACH_TONE ||
+    goalType !== DEFAULT_GOAL_TYPE ||
+    resolvedPlannedWorkouts !== DEFAULT_PLANNED_WORKOUTS_PER_WEEK
+  );
+
   return {
     clientLabel: clientLabelRaw,
     timezone: timezone,
     coachTone: coachTone,
     goalType: goalType,
+    startWeightKg: startWeightKg,
+    targetWeightKg: targetWeightKg,
+    heightCm: heightCm,
+    birthYear: birthYear,
+    sex: sex,
     goalSteps: resolvedGoalSteps,
     maxSteps: resolvedMaxSteps,
-    goalKcal: goalKcal !== null ? goalKcal : DEFAULT_GOAL_KCAL,
+    goalKcal: resolvedGoalKcal,
     maintenanceKcal: maintenanceKcal,
     proteinMinG: proteinMinG,
     proteinMaxG: proteinMaxG,
-    goalProteinG: goalProteinG !== null ? goalProteinG : DEFAULT_GOAL_PROTEIN_G,
+    goalProteinG: resolvedGoalProteinG,
     enabledModules: validateEnabledModules(rawMap.enabled_modules),
+    moduleOrder: storedModuleOrder,
+    configPopulated: configPopulatedFlag || hasCustomConfigValues,
     activityProfile: activityProfile,
     dietMode: dietMode,
     mealStructure: mealStructure,
@@ -2435,7 +3010,7 @@ function loadAppConfig() {
     restaurantLunchPerWeek: restaurantLunchPerWeek !== null ? restaurantLunchPerWeek : DEFAULT_RESTAURANT_LUNCH_PER_WEEK,
     adherenceMinDays14: adherenceMinDays14 !== null ? adherenceMinDays14 : DEFAULT_ADHERENCE_MIN_DAYS_14,
     wheyAvailable: wheyAvailable,
-    plannedWorkoutsPerWeek: plannedWorkouts !== null ? plannedWorkouts : DEFAULT_PLANNED_WORKOUTS_PER_WEEK,
+    plannedWorkoutsPerWeek: resolvedPlannedWorkouts,
     trainingSplit: trainingSplit,
     workoutLabels: workoutLabels,
     reportFolderId: reportFolderId,
@@ -2640,7 +3215,7 @@ function writeRowFields(sheet, ctx, dateKey, rowNumber, fieldsToWrite) {
   var textLimits = {
     workoutLabel: 60,
     mealCodes: 120,
-    note: 200,
+    note: DAY_NOTE_MAX_LEN,
     dayKind: 30,
     anchorBreakfast: 30,
     anchorDinner: 30,
@@ -2849,6 +3424,11 @@ function handleGet(cfg) {
     timezone: cfg.timezone,
     coachTone: cfg.coachTone,
     goalType: cfg.goalType,
+    startWeightKg: cfg.startWeightKg,
+    targetWeightKg: cfg.targetWeightKg,
+    heightCm: cfg.heightCm,
+    birthYear: cfg.birthYear,
+    sex: cfg.sex,
     goal: cfg.goalSteps,
     maxSteps: cfg.maxSteps,
     goals: {
@@ -2857,6 +3437,8 @@ function handleGet(cfg) {
       proteinG: cfg.goalProteinG
     },
     enabledModules: cfg.enabledModules,
+    moduleOrder: cfg.moduleOrder,
+    configPopulated: cfg.configPopulated,
     activityProfile: cfg.activityProfile,
     dietMode: cfg.dietMode,
     mealStructure: cfg.mealStructure,
@@ -2870,6 +3452,8 @@ function handleGet(cfg) {
     plannedWorkoutsPerWeek: cfg.plannedWorkoutsPerWeek,
     trainingSplit: cfg.trainingSplit,
     workoutLabels: cfg.workoutLabels,
+    reportFolderId: cfg.reportFolderId,
+    reportEmail: cfg.reportEmail,
     todayKey: todayKey,
     yesterdayKey: yesterdayKey,
     recentKeys: recentKeys,
@@ -3346,6 +3930,199 @@ function handleWriteAction(action, payload, cfg) {
   }
 }
 
+function handleSetConfig(payload, cfg) {
+  var rawPatch = payload && (payload.config || payload.patch);
+  var validated = validateConfigPatch(rawPatch, cfg);
+  if (!validated.ok) {
+    return errResponse(validated.code, validated.error);
+  }
+
+  var opId = normalizeOpId(payload.opId);
+  var lock = LockService.getScriptLock();
+  if (!lock.tryLock(LOCK_TIMEOUT_MS)) {
+    return errResponse('LOCK_TIMEOUT', 'Server je zaneprázdnený, skúste znova.');
+  }
+
+  try {
+    var props = getScriptProps();
+    var opHistory = loadOpIdHistory(props);
+    if (opId && opHistory.indexOf(opId) !== -1) {
+      var currentCfg = loadAppConfig();
+      return okResponse({
+        version: API_VERSION,
+        clientLabel: currentCfg.clientLabel,
+        coachTone: currentCfg.coachTone,
+        goalType: currentCfg.goalType,
+        startWeightKg: currentCfg.startWeightKg,
+        targetWeightKg: currentCfg.targetWeightKg,
+        heightCm: currentCfg.heightCm,
+        birthYear: currentCfg.birthYear,
+        sex: currentCfg.sex,
+        goal: currentCfg.goalSteps,
+        maxSteps: currentCfg.maxSteps,
+        goals: {
+          steps: currentCfg.goalSteps,
+          kcal: currentCfg.goalKcal,
+          proteinG: currentCfg.goalProteinG
+        },
+        enabledModules: currentCfg.enabledModules,
+        moduleOrder: currentCfg.moduleOrder,
+        configPopulated: currentCfg.configPopulated,
+        activityProfile: currentCfg.activityProfile,
+        dietMode: currentCfg.dietMode,
+        mealStructure: currentCfg.mealStructure,
+        maintenanceKcal: currentCfg.maintenanceKcal,
+        proteinMinG: currentCfg.proteinMinG,
+        proteinMaxG: currentCfg.proteinMaxG,
+        restaurantLunchMode: currentCfg.restaurantLunchMode,
+        restaurantLunchPerWeek: currentCfg.restaurantLunchPerWeek,
+        adherenceMinDays14: currentCfg.adherenceMinDays14,
+        wheyAvailable: currentCfg.wheyAvailable,
+        plannedWorkoutsPerWeek: currentCfg.plannedWorkoutsPerWeek,
+        trainingSplit: currentCfg.trainingSplit,
+        workoutLabels: currentCfg.workoutLabels,
+        reportFolderId: currentCfg.reportFolderId,
+        reportEmail: currentCfg.reportEmail,
+        updatedKeys: [],
+        ignoredKeys: validated.ignoredKeys,
+        deduplicated: true
+      });
+    }
+
+    var ss = getSpreadsheet();
+    var cfgSheet = ss.getSheetByName(CONFIG_SHEET_NAME);
+    if (!cfgSheet) {
+      cfgSheet = ss.insertSheet(CONFIG_SHEET_NAME);
+      cfgSheet.getRange(1, 1, 1, 3).setValues([['key', 'value', 'description']]);
+    } else if (cfgSheet.getLastRow() === 0 || cfgSheet.getLastColumn() === 0) {
+      cfgSheet.getRange(1, 1, 1, 3).setValues([['key', 'value', 'description']]);
+    }
+
+    var existingRows = {};
+    var existingVals = {};
+    var lastRow = cfgSheet.getLastRow();
+    if (lastRow >= 2) {
+      var kv = cfgSheet.getRange(2, 1, lastRow - 1, Math.min(2, Math.max(2, cfgSheet.getLastColumn()))).getValues();
+      for (var r = 0; r < kv.length; r++) {
+        var kNorm = normalizeHeaderKey(kv[r][0]);
+        if (kNorm) {
+          existingRows[kNorm] = r + 2;
+          existingVals[kNorm] = kv[r].length > 1 ? kv[r][1] : '';
+        }
+      }
+    }
+
+    var updates = validated.configUpdates;
+    var updateKeys = Object.keys(updates);
+    var updatedKeys = [];
+    var historyRowsToAppend = [];
+    var todayKey = getTodayKeyForTz(cfg.timezone);
+    var textConfigKeys = {
+      client_label: true,
+      goal_type: true,
+      sex: true,
+      enabled_modules: true,
+      meal_structure: true,
+      diet_mode: true,
+      activity_profile: true,
+      restaurant_lunch_mode: true,
+      training_split: true,
+      workout_labels: true,
+      coach_tone: true,
+      report_folder_id: true,
+      report_email: true
+    };
+
+    for (var i = 0; i < updateKeys.length; i++) {
+      var key = updateKeys[i];
+      if (CLIENT_WRITABLE_CONFIG_KEYS.indexOf(key) === -1) continue;
+      var nextVal = updates[key];
+      var rowNum = existingRows[key];
+      var prevVal = rowNum ? existingVals[key] : '';
+      if (rowNum) {
+        var cell = cfgSheet.getRange(rowNum, 2);
+        if (textConfigKeys[key]) cell.setNumberFormat('@');
+        cell.setValue(nextVal);
+      } else {
+        var meta = CONFIG_TEMPLATE_ROWS[key] || { description: '' };
+        var appendRowIdx = cfgSheet.getLastRow() + 1;
+        cfgSheet.getRange(appendRowIdx, 1, 1, 3).setValues([[key, nextVal, meta.description]]);
+        if (textConfigKeys[key]) cfgSheet.getRange(appendRowIdx, 2).setNumberFormat('@');
+      }
+      updatedKeys.push(key);
+
+      if (HISTORICAL_CONFIG_KEYS.indexOf(key) !== -1 && String(prevVal) !== String(nextVal)) {
+        historyRowsToAppend.push([todayKey, key, String(nextVal), 'PWA profil']);
+      }
+    }
+
+    if (historyRowsToAppend.length > 0) {
+      var histSheet = ensureNamedSheetWithHeaders(ss, SETTINGS_HISTORY_SHEET_NAME, SETTINGS_HISTORY_HEADERS);
+      var histStart = histSheet.getLastRow() + 1;
+      histSheet.getRange(histStart, 1, historyRowsToAppend.length, 4).setNumberFormat('@');
+      histSheet.getRange(histStart, 1, historyRowsToAppend.length, 4).setValues(historyRowsToAppend);
+    }
+
+    if (validated.moduleOrder && validated.moduleOrder.length > 0) {
+      props.setProperty(MODULE_ORDER_PROP_KEY, JSON.stringify(validated.moduleOrder));
+      updatedKeys.push('moduleOrder');
+    }
+
+    props.setProperty(CONFIG_POPULATED_PROP_KEY, '1');
+    SpreadsheetApp.flush();
+
+    if (opId) {
+      opHistory.push(opId);
+      saveOpIdHistory(props, opHistory);
+    }
+
+    var refreshedCfg = loadAppConfig();
+    safeRefreshCoachSummary(refreshedCfg, 14);
+
+    return okResponse({
+      version: API_VERSION,
+      clientLabel: refreshedCfg.clientLabel,
+      coachTone: refreshedCfg.coachTone,
+      goalType: refreshedCfg.goalType,
+      startWeightKg: refreshedCfg.startWeightKg,
+      targetWeightKg: refreshedCfg.targetWeightKg,
+      heightCm: refreshedCfg.heightCm,
+      birthYear: refreshedCfg.birthYear,
+      sex: refreshedCfg.sex,
+      goal: refreshedCfg.goalSteps,
+      maxSteps: refreshedCfg.maxSteps,
+      goals: {
+        steps: refreshedCfg.goalSteps,
+        kcal: refreshedCfg.goalKcal,
+        proteinG: refreshedCfg.goalProteinG
+      },
+      enabledModules: refreshedCfg.enabledModules,
+      moduleOrder: refreshedCfg.moduleOrder,
+      configPopulated: true,
+      activityProfile: refreshedCfg.activityProfile,
+      dietMode: refreshedCfg.dietMode,
+      mealStructure: refreshedCfg.mealStructure,
+      maintenanceKcal: refreshedCfg.maintenanceKcal,
+      proteinMinG: refreshedCfg.proteinMinG,
+      proteinMaxG: refreshedCfg.proteinMaxG,
+      restaurantLunchMode: refreshedCfg.restaurantLunchMode,
+      restaurantLunchPerWeek: refreshedCfg.restaurantLunchPerWeek,
+      adherenceMinDays14: refreshedCfg.adherenceMinDays14,
+      wheyAvailable: refreshedCfg.wheyAvailable,
+      plannedWorkoutsPerWeek: refreshedCfg.plannedWorkoutsPerWeek,
+      trainingSplit: refreshedCfg.trainingSplit,
+      workoutLabels: refreshedCfg.workoutLabels,
+      reportFolderId: refreshedCfg.reportFolderId,
+      reportEmail: refreshedCfg.reportEmail,
+      updatedKeys: updatedKeys,
+      ignoredKeys: validated.ignoredKeys,
+      deduplicated: false
+    });
+  } finally {
+    lock.releaseLock();
+  }
+}
+
 function handleReportAction(payload, cfg) {
   var check = validateReportDays(payload.days);
   if (!check.ok) {
@@ -3408,6 +4185,8 @@ function setupTemplate() {
       sheetsCreated.push(spec.name);
     } else if (sh.getLastRow() === 0 || sh.getLastColumn() === 0) {
       sh.getRange(1, 1, 1, spec.headers.length).setValues([spec.headers]);
+    } else if (spec.name === DATA_SHEET_NAME) {
+      ensureDataNoteHeader(sh);
     }
   }
 
@@ -3590,6 +4369,15 @@ function doPost(e) {
     }
     if (action === 'refreshCoachSummary') {
       return handleRefreshCoachSummary(payload, cfg);
+    }
+    if (
+      action === 'setConfig' ||
+      action === 'saveConfig' ||
+      action === 'updateConfig' ||
+      action === 'setProfile' ||
+      action === 'saveProfile'
+    ) {
+      return handleSetConfig(payload, cfg);
     }
     if (action === 'report') {
       return handleReportAction(payload, cfg);
