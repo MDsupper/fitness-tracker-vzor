@@ -4,6 +4,7 @@
   const STORAGE_TRAINING_KEY = 'steps_pwa_training_v1';
   const DEFAULT_WORKOUT_LABELS = ['Full Body A', 'Full Body B', 'Full Body C'];
   const SET_TYPES = ['working', 'warmup', 'backoff', 'drop'];
+  const RIR_OPTIONS = ['', '0', '0.5', '1', '1.5', '2', '2.5', '3', '3.5', '4', '4.5', '5'];
   const WEIGHT_STEPS = [2.5, 1, 5, 0.5];
   const RING_CIRCUMFERENCE = 69.115;
   const SET_TYPE_META = {
@@ -428,28 +429,76 @@
     return out.length > 0 ? out : DEFAULT_WORKOUT_LABELS.slice();
   }
 
+  function normalizeExerciseName(raw) {
+    if (typeof raw !== 'string') return '';
+    return raw
+      .trim()
+      .toLowerCase()
+      .replace(/[\u2010-\u2015\u2212]/g, '-')
+      .replace(/\s*-\s*/g, ' - ')
+      .replace(/\s+/g, ' ');
+  }
+
+  function snapRirToOption(rawVal) {
+    const n = parseDecimal(rawVal);
+    if (n === null || !isFinite(n)) return '';
+    const clamped = Math.max(0, Math.min(5, n));
+    const snapped = Math.round(clamped * 2) / 2;
+    return snapped % 1 === 0 ? String(Math.round(snapped)) : snapped.toFixed(1);
+  }
+
+  function convertTargetRpeToRir(targetRpe) {
+    const rpe = parseDecimal(targetRpe);
+    if (rpe === null || !isFinite(rpe)) return '';
+    return snapRirToOption(10 - rpe);
+  }
+
+  function resolveDefaultSetRir(existingRir, targetRir, targetRpe, rirTouched) {
+    if (existingRir !== null && existingRir !== undefined && String(existingRir).trim() !== '') {
+      const snappedExisting = snapRirToOption(existingRir);
+      return snappedExisting !== '' ? snappedExisting : String(existingRir).trim();
+    }
+    if (rirTouched) return '';
+    if (targetRir !== null && targetRir !== undefined && String(targetRir).trim() !== '') {
+      const fromTargetRir = snapRirToOption(targetRir);
+      if (fromTargetRir !== '') return fromTargetRir;
+    }
+    if (targetRpe !== null && targetRpe !== undefined && String(targetRpe).trim() !== '') {
+      return convertTargetRpeToRir(targetRpe);
+    }
+    return '';
+  }
+
   // Podporuje Array formát z Code.gs groupSetsIntoSessions, objektový slovník aj ploché pole sets.
-  function extractWorkingSetsFromSession(entry, targetLower) {
-    if (!entry || !targetLower) return { date: null, sets: [] };
+  // Striktne filtruje výhradne set_type === 'working' a páruje cez normalizeExerciseName.
+  function extractWorkingSetsFromSession(entry, targetNorm, fallbackWorkoutLabel) {
+    if (!entry || !targetNorm) return { date: null, workoutLabel: fallbackWorkoutLabel || null, sets: [] };
 
     let date = null;
+    let entryWorkoutLabel = fallbackWorkoutLabel || null;
     let rawSets = [];
 
     if (Array.isArray(entry)) {
       rawSets = entry;
     } else if (typeof entry === 'object') {
       date = entry.dateKey || entry.date || null;
+      if (typeof entry.workoutLabel === 'string' && entry.workoutLabel.trim()) {
+        entryWorkoutLabel = entry.workoutLabel.trim();
+      } else if (typeof entry.workout_label === 'string' && entry.workout_label.trim()) {
+        entryWorkoutLabel = entry.workout_label.trim();
+      }
+
       if (Array.isArray(entry.exercises)) {
         entry.exercises.forEach(item => {
           if (!item || typeof item !== 'object') return;
-          const itemName = typeof item.exerciseName === 'string' ? item.exerciseName.trim().toLowerCase() : '';
-          if (itemName === targetLower && Array.isArray(item.sets)) {
+          const itemRawName = item.exerciseName !== undefined ? item.exerciseName : item.exercise_name;
+          if (normalizeExerciseName(itemRawName) === targetNorm && Array.isArray(item.sets)) {
             rawSets = rawSets.concat(item.sets);
           }
         });
       } else if (entry.exercises && typeof entry.exercises === 'object') {
         Object.keys(entry.exercises).forEach(k => {
-          if (k.trim().toLowerCase() === targetLower && Array.isArray(entry.exercises[k])) {
+          if (normalizeExerciseName(k) === targetNorm && Array.isArray(entry.exercises[k])) {
             rawSets = rawSets.concat(entry.exercises[k]);
           }
         });
@@ -459,107 +508,292 @@
       }
     }
 
-    const workingSets = rawSets.filter(s => {
-      if (!s || typeof s !== 'object') return false;
-      const name = typeof s.exerciseName === 'string' ? s.exerciseName.trim().toLowerCase() : '';
-      if (name && name !== targetLower) return false;
-      const setType = typeof s.setType === 'string' ? s.setType.trim().toLowerCase() : 'working';
-      return setType === 'working';
-    });
+    const workingSets = [];
+    for (let i = 0; i < rawSets.length; i++) {
+      const s = rawSets[i];
+      if (!s || typeof s !== 'object') continue;
+      const rawName = s.exerciseName !== undefined ? s.exerciseName : s.exercise_name;
+      if (typeof rawName === 'string' && rawName.trim() && normalizeExerciseName(rawName) !== targetNorm) {
+        continue;
+      }
+      const rawType = s.setType !== undefined ? s.setType : s.set_type;
+      const setType = typeof rawType === 'string' && rawType.trim() ? rawType.trim().toLowerCase() : 'working';
+      if (setType !== 'working') continue;
 
-    return { date: date, sets: workingSets };
+      const rawLoad = s.loadKg !== undefined ? s.loadKg : s.load_kg;
+      const loadVal = parseDecimal(rawLoad);
+      const repsVal = parseIntValue(s.reps);
+      const setDate = s.dateKey || s.date || date || null;
+      const setWorkout = (typeof s.workoutLabel === 'string' && s.workoutLabel.trim())
+        ? s.workoutLabel.trim()
+        : ((typeof s.workout_label === 'string' && s.workout_label.trim()) ? s.workout_label.trim() : entryWorkoutLabel);
+
+      workingSets.push({
+        loadKg: loadVal !== null ? round1(loadVal) : null,
+        reps: repsVal,
+        setType: 'working',
+        setNo: parseIntValue(s.setNo !== undefined ? s.setNo : s.set_no),
+        date: setDate,
+        workoutLabel: setWorkout
+      });
+    }
+
+    if (!date && workingSets.length > 0) {
+      date = workingSets[workingSets.length - 1].date || null;
+    }
+
+    return { date: date, workoutLabel: entryWorkoutLabel, sets: workingSets };
   }
 
-  function getLastSetsForExercise(workoutLabel, exerciseName) {
-    if (!workoutLabel || !exerciseName) return { date: null, sets: [] };
-    const entry = store.lastByWorkout && store.lastByWorkout[workoutLabel];
-    if (!entry) return { date: null, sets: [] };
-    const target = exerciseName.trim().toLowerCase();
-    return extractWorkingSetsFromSession(entry, target);
-  }
+  function computeExerciseHistory(workoutLabel, exerciseName, historySource) {
+    const empty = {
+      date: null,
+      workoutLabel: null,
+      lastSets: [],
+      lastSet: null,
+      lastWeight: null,
+      lastRepsText: '',
+      pr: null,
+      prWeight: null,
+      prReps: null,
+      prVolumeKg: null
+    };
+    const targetNorm = normalizeExerciseName(exerciseName);
+    if (!targetNorm) return empty;
 
-  function computeExerciseHistory(workoutLabel, exerciseName) {
-    const empty = { date: null, lastSets: [], lastWeight: null, lastRepsText: '', prWeight: null, prReps: null };
-    if (!exerciseName || !exerciseName.trim()) return empty;
-    const target = exerciseName.trim().toLowerCase();
+    const srcStore = historySource && typeof historySource === 'object' ? historySource : store;
+    const targetWorkoutNorm = typeof workoutLabel === 'string' ? workoutLabel.trim().toLowerCase() : '';
 
-    // Posledné working série (preferuj daný workoutLabel v lastByWorkout alebo recentSessions)
-    let bestLast = getLastSetsForExercise(workoutLabel, exerciseName);
-    const sessions = Array.isArray(store.recentSessions) ? store.recentSessions.slice() : [];
-    sessions.sort((a, b) => String((b && (b.dateKey || b.date)) || '').localeCompare(String((a && (a.dateKey || a.date)) || '')));
+    // Zbieraj všetky zdroje histórie Sets (lastByWorkout, recentSessions aj prípadné ploché pole sets)
+    const candidates = [];
+    if (srcStore.lastByWorkout && typeof srcStore.lastByWorkout === 'object') {
+      Object.keys(srcStore.lastByWorkout).forEach(k => {
+        const entry = srcStore.lastByWorkout[k];
+        if (!entry) return;
+        const extracted = extractWorkingSetsFromSession(entry, targetNorm, k);
+        if (extracted.sets.length > 0) {
+          candidates.push(extracted);
+        }
+      });
+    }
 
+    const sessions = Array.isArray(srcStore.recentSessions) ? srcStore.recentSessions : [];
     for (let i = 0; i < sessions.length; i++) {
       const ses = sessions[i];
-      if (!ses || (workoutLabel && ses.workoutLabel !== workoutLabel)) continue;
-      const found = extractWorkingSetsFromSession(ses, target);
-      if (found.sets.length > 0) {
-        if (!bestLast.sets.length || (found.date && (!bestLast.date || found.date > bestLast.date))) {
-          bestLast = found;
-        }
-        break;
+      if (!ses) continue;
+      const extracted = extractWorkingSetsFromSession(ses, targetNorm, ses.workoutLabel || ses.workout_label || null);
+      if (extracted.sets.length > 0) {
+        candidates.push(extracted);
       }
     }
 
-    // Skutočné PR zo všetkých dostupných working sérií (lastByWorkout + recentSessions)
-    const allSources = [];
-    if (store.lastByWorkout && typeof store.lastByWorkout === 'object') {
-      Object.keys(store.lastByWorkout).forEach(k => {
-        if (store.lastByWorkout[k]) allSources.push(store.lastByWorkout[k]);
+    if (Array.isArray(srcStore.sets) && srcStore.sets.length > 0) {
+      const byGroup = {};
+      srcStore.sets.forEach(row => {
+        if (!row || typeof row !== 'object') return;
+        const rowName = row.exerciseName !== undefined ? row.exerciseName : row.exercise_name;
+        if (normalizeExerciseName(rowName) !== targetNorm) return;
+        const dKey = String(row.dateKey || row.date || '');
+        const wLbl = String(row.workoutLabel || row.workout_label || '').trim();
+        const gKey = dKey + '||' + wLbl;
+        if (!byGroup[gKey]) {
+          byGroup[gKey] = { date: dKey || null, workoutLabel: wLbl || null, sets: [] };
+        }
+        byGroup[gKey].sets.push(row);
+      });
+      Object.keys(byGroup).forEach(gk => {
+        const extracted = extractWorkingSetsFromSession(byGroup[gk], targetNorm, byGroup[gk].workoutLabel);
+        if (extracted.sets.length > 0) {
+          candidates.push(extracted);
+        }
       });
     }
-    sessions.forEach(ses => {
-      if (ses) allSources.push(ses);
-    });
 
+    if (candidates.length === 0) return empty;
+
+    // Zoraď od najnovšieho dátumu
+    candidates.sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
+
+    // Prioritizuj rovnaký workout_label; ak chýba, použi najnovší záznam cviku z akéhokoľvek tréningu
+    let bestSameWorkout = null;
+    let bestAnyWorkout = candidates[0];
+    if (targetWorkoutNorm) {
+      for (let i = 0; i < candidates.length; i++) {
+        const cLbl = typeof candidates[i].workoutLabel === 'string' ? candidates[i].workoutLabel.trim().toLowerCase() : '';
+        if (cLbl === targetWorkoutNorm) {
+          bestSameWorkout = candidates[i];
+          break;
+        }
+      }
+    }
+    const bestLast = bestSameWorkout || bestAnyWorkout;
+
+    // Výpočet PR (najvyššie load_kg + najvyšší objem jednej série load_kg × reps) výhradne z working sérií
     let prWeight = null;
     let prReps = null;
-    allSources.forEach(src => {
-      const extracted = extractWorkingSetsFromSession(src, target);
-      extracted.sets.forEach(s => {
-        const load = parseDecimal(s.loadKg);
-        const reps = parseIntValue(s.reps) || 0;
+    let prDate = null;
+    let prVolumeKg = null;
+
+    candidates.forEach(cand => {
+      cand.sets.forEach(s => {
+        const load = s.loadKg;
+        const reps = s.reps !== null ? s.reps : 0;
         if (load === null || load <= 0) return;
         if (prWeight === null || load > prWeight || (load === prWeight && reps > (prReps || 0))) {
           prWeight = round1(load);
           prReps = reps;
+          prDate = s.date || cand.date || null;
+        }
+        if (reps > 0) {
+          const vol = round1(load * reps);
+          if (prVolumeKg === null || vol > prVolumeKg) {
+            prVolumeKg = vol;
+          }
         }
       });
     });
 
-    // Spracovanie súhrnu posledného výkonu
-    let lastWeight = null;
-    let lastRepsText = '';
     const lastSets = bestLast.sets || [];
-    if (lastSets.length > 0) {
-      const loads = lastSets.map(s => parseDecimal(s.loadKg));
-      const validLoads = loads.filter(v => v !== null && v > 0);
-      if (validLoads.length > 0) {
-        lastWeight = round1(validLoads[0]);
-      }
-      const allSameLoad = validLoads.length === lastSets.length && validLoads.every(v => Math.abs(v - validLoads[0]) < 0.01);
-      if (allSameLoad) {
-        const repsList = lastSets.map(s => parseIntValue(s.reps)).filter(v => v !== null);
-        lastRepsText = formatLoad(lastWeight) + ' kg' + (repsList.length > 0 ? ' (' + repsList.join(', ') + ')' : '');
-      } else {
-        const parts = lastSets.slice(0, 5).map(s => {
-          const l = parseDecimal(s.loadKg);
-          const r = parseIntValue(s.reps);
-          if (l !== null && r !== null) return formatLoad(l) + '×' + r;
-          if (l !== null) return formatLoad(l) + ' kg';
-          if (r !== null) return '×' + r;
-          return '';
-        }).filter(Boolean);
-        lastRepsText = parts.join(', ');
-      }
+    const validLoadSets = lastSets.filter(s => s.loadKg !== null && s.loadKg > 0);
+    const fallbackLoadSets = validLoadSets.length > 0
+      ? validLoadSets
+      : lastSets.filter(s => s.loadKg !== null);
+    const chosenLast = fallbackLoadSets.length > 0 ? fallbackLoadSets[fallbackLoadSets.length - 1] : null;
+    const lastSet = chosenLast
+      ? {
+          loadKg: round1(chosenLast.loadKg),
+          reps: chosenLast.reps,
+          date: chosenLast.date || bestLast.date || null,
+          workoutLabel: chosenLast.workoutLabel || bestLast.workoutLabel || null
+        }
+      : null;
+
+    const lastWeight = lastSet ? lastSet.loadKg : null;
+    let lastRepsText = '';
+    if (lastSet) {
+      lastRepsText = formatLoad(lastSet.loadKg) + ' kg' +
+        (lastSet.reps !== null && lastSet.reps > 0 ? ' × ' + lastSet.reps : '');
     }
 
+    const pr = prWeight !== null
+      ? { loadKg: prWeight, reps: prReps, volumeKg: prVolumeKg, date: prDate }
+      : null;
+
     return {
-      date: bestLast.date,
+      date: lastSet ? lastSet.date : bestLast.date,
+      workoutLabel: lastSet ? lastSet.workoutLabel : bestLast.workoutLabel,
       lastSets: lastSets,
+      lastSet: lastSet,
       lastWeight: lastWeight,
       lastRepsText: lastRepsText,
+      pr: pr,
       prWeight: prWeight,
-      prReps: prReps
+      prReps: prReps,
+      prVolumeKg: prVolumeKg
+    };
+  }
+
+  function applyLastWeightToDraftSets(sets, lastSet) {
+    if (!Array.isArray(sets) || !lastSet || lastSet.loadKg === null || lastSet.loadKg === undefined || !isFinite(Number(lastSet.loadKg))) {
+      return 0;
+    }
+    const formatted = formatLoad(round1(Number(lastSet.loadKg)));
+    const working = sets.filter(s => s && s.setType === 'working');
+    if (working.length === 0) return 0;
+    const empties = working.filter(s => !String(s.loadKg || '').trim());
+    const targets = empties.length > 0 ? empties : working;
+    targets.forEach(s => { s.loadKg = formatted; });
+    return targets.length;
+  }
+
+  function buildTrainingSaveSets(draft) {
+    const payloadSets = [];
+    let workingSetsCount = 0;
+    let workingVolumeKg = 0;
+    let validationError = null;
+
+    ((draft && draft.exercises) || []).forEach((ex, exIdx) => {
+      if (validationError) return;
+      const exName = typeof ex.exerciseName === 'string' ? ex.exerciseName.trim().slice(0, 80) : '';
+      const setNoByType = {};
+      (ex.sets || []).forEach(s => {
+        if (validationError) return;
+        const loadStr = String(s.loadKg || '').trim();
+        const repsStr = String(s.reps || '').trim();
+        const noteStr = String(s.note || '').trim();
+        if (!loadStr && !repsStr && !noteStr) return;
+
+        if (!exName) {
+          validationError = 'Vyplň názov cviku pre pridané série.';
+          return;
+        }
+
+        const loadVal = loadStr ? parseDecimal(loadStr) : 0;
+        if (loadVal === null || loadVal < 0 || loadVal > 500) {
+          validationError = 'Záťaž pri cviku "' + exName + '" musí byť 0–500 kg.';
+          return;
+        }
+
+        const repsVal = repsStr ? parseIntValue(repsStr) : 0;
+        if (repsVal === null || repsVal < 0 || repsVal > 200) {
+          validationError = 'Opakovania pri cviku "' + exName + '" musia byť 0–200.';
+          return;
+        }
+
+        const rirRaw = String(s.rir !== undefined && s.rir !== null ? s.rir : '').trim();
+        const rirVal = rirRaw ? parseDecimal(rirRaw) : null;
+        if (rirRaw && (rirVal === null || rirVal < 0 || rirVal > 10)) {
+          validationError = 'RIR musí byť 0–10.';
+          return;
+        }
+
+        const rpeRaw = String(s.rpe !== undefined && s.rpe !== null ? s.rpe : '').trim();
+        const rpeVal = rpeRaw ? parseDecimal(rpeRaw) : null;
+        if (rpeRaw && (rpeVal === null || rpeVal < 1 || rpeVal > 10)) {
+          validationError = 'RPE musí byť 1–10.';
+          return;
+        }
+
+        const setType = SET_TYPES.indexOf(s.setType) !== -1 ? s.setType : 'working';
+        setNoByType[setType] = (setNoByType[setType] || 0) + 1;
+        const setNo = setNoByType[setType];
+
+        payloadSets.push({
+          exerciseOrder: Math.max(1, Math.min(99, exIdx + 1)),
+          exerciseName: exName,
+          muscleGroup: String(ex.muscleGroup || '').trim().slice(0, 40),
+          equipment: String(ex.equipment || '').trim().slice(0, 60),
+          equipmentSetting: String(ex.equipmentSetting || '').trim().slice(0, 60),
+          setType: setType,
+          setNo: Math.max(1, Math.min(99, setNo)),
+          loadKg: round1(loadVal),
+          reps: repsVal,
+          targetReps: String(ex.targetReps || '').trim().slice(0, 30),
+          rir: rirVal !== null ? round1(rirVal) : null,
+          rpe: rpeVal !== null ? round1(rpeVal) : null,
+          restSec: ex.restSec ? Math.max(0, Math.min(1200, Math.round(Number(ex.restSec)))) : null,
+          note: noteStr.slice(0, 200)
+        });
+
+        if (setType === 'working') {
+          workingSetsCount += 1;
+          workingVolumeKg += round1(loadVal) * repsVal;
+        }
+      });
+    });
+
+    if (validationError) {
+      return { ok: false, error: validationError, sets: [], workingSetsCount: 0, workingVolumeKg: 0 };
+    }
+    if (payloadSets.length === 0) {
+      return { ok: false, error: 'Vyplň aspoň jednu sériu pred uložením.', sets: [], workingSetsCount: 0, workingVolumeKg: 0 };
+    }
+    return {
+      ok: true,
+      error: null,
+      sets: payloadSets,
+      workingSetsCount: workingSetsCount,
+      workingVolumeKg: round1(workingVolumeKg)
     };
   }
 
@@ -685,6 +919,9 @@
 
     return list.map((ex, idx) => {
       const targetSets = Math.max(1, Math.min(12, parseIntValue(ex.targetSets) || 3));
+      const targetRir = ex.targetRir !== undefined && ex.targetRir !== null ? ex.targetRir : null;
+      const targetRpe = ex.targetRpe !== undefined && ex.targetRpe !== null ? ex.targetRpe : null;
+      const defaultRir = resolveDefaultSetRir('', targetRir, targetRpe, false);
       const sets = [];
       for (let i = 0; i < targetSets; i++) {
         sets.push({
@@ -692,7 +929,8 @@
           setType: 'working',
           loadKg: '',
           reps: '',
-          rir: '',
+          rir: defaultRir,
+          rirTouched: false,
           rpe: '',
           note: '',
           done: false
@@ -712,8 +950,8 @@
         warmupDone: {},
         targetSets: targetSets,
         targetReps: ex.targetReps !== undefined && ex.targetReps !== null ? String(ex.targetReps) : '',
-        targetRir: ex.targetRir !== undefined && ex.targetRir !== null ? ex.targetRir : null,
-        targetRpe: ex.targetRpe !== undefined && ex.targetRpe !== null ? ex.targetRpe : null,
+        targetRir: targetRir,
+        targetRpe: targetRpe,
         restSec: parseIntValue(ex.restSec) || 90,
         tempo: ex.tempo || '',
         progressionRule: ex.progressionRule || '',
@@ -1605,14 +1843,53 @@
   }
 
   function formatHistoryBannerText(hist) {
+    if (!hist || (!hist.lastSet && !hist.pr)) {
+      return 'Bez histórie';
+    }
+    const app = getApp();
     const parts = [];
-    if (hist.lastRepsText) {
-      parts.push('Minule: ' + hist.lastRepsText);
+    if (hist.lastSet && hist.lastSet.loadKg !== null) {
+      let lastPart = 'Posledné: ' + formatLoad(hist.lastSet.loadKg) + ' kg';
+      if (hist.lastSet.reps !== null && hist.lastSet.reps > 0) {
+        lastPart += ' × ' + hist.lastSet.reps;
+      }
+      if (hist.lastSet.date) {
+        const dStr = (app && typeof app.formatShortDate === 'function' && /^\d{4}-\d{2}-\d{2}$/.test(hist.lastSet.date))
+          ? app.formatShortDate(hist.lastSet.date)
+          : hist.lastSet.date;
+        lastPart += ' (' + dStr + ')';
+      }
+      parts.push(lastPart);
     }
-    if (hist.prWeight !== null && hist.prWeight > 0) {
-      parts.push('PR: ' + formatLoad(hist.prWeight) + ' kg' + (hist.prReps ? ' × ' + hist.prReps : ''));
+    if (hist.pr && hist.pr.loadKg !== null && hist.pr.loadKg > 0) {
+      let prPart = 'PR: ' + formatLoad(hist.pr.loadKg) + ' kg';
+      if (hist.pr.reps !== null && hist.pr.reps > 0) {
+        prPart += ' × ' + hist.pr.reps;
+      }
+      parts.push(prPart);
     }
-    return parts.join(' · ');
+    return parts.length > 0 ? parts.join(' · ') : 'Bez histórie';
+  }
+
+  function applyLastWeightToExercise(ex, draft, hist) {
+    const app = getApp();
+    if (!ex || !hist || !hist.lastSet || hist.lastSet.loadKg === null || hist.lastSet.loadKg < 0) {
+      if (app) app.showToast('Pre tento cvik nie je k dispozícii posledná váha.');
+      return;
+    }
+    const updatedCount = applyLastWeightToDraftSets(ex.sets, hist.lastSet);
+    if (updatedCount === 0) return;
+    if (!ex.estWeightTouched) {
+      ex.estWeight = formatLoad(round1(hist.lastSet.loadKg));
+    }
+    draft.updatedAt = Date.now();
+    saveStore();
+    vibrateIfAllowed(8);
+    if (app) {
+      app.showToast('Posledná váha ' + formatLoad(round1(hist.lastSet.loadKg)) + ' kg doplnená do ' + updatedCount + ' prac. sérií.');
+    }
+    renderExercises(draft);
+    updateSummaryDom();
   }
 
   function applyRpeTone(el, rawValue) {
@@ -1923,26 +2200,37 @@
         card.appendChild(meta);
       }
 
-      // História: Minule + skutočné PR + živý odznak NOVÝ PR!
+      // História zo Sets (working): Posledné + PR alebo neutrálne "Bez histórie" + tlačidlo "Použiť poslednú váhu"
       const hist = computeExerciseHistory(draft.workoutLabel, ex.exerciseName);
+      const hasHistory = Boolean(hist && (hist.lastSet || hist.pr));
+      const hasLastWeight = Boolean(hist && hist.lastSet && hist.lastSet.loadKg !== null && hist.lastSet.loadKg >= 0);
       const histText = formatHistoryBannerText(hist);
       const prBadgeEl = document.createElement('span');
       prBadgeEl.className = 'exercise-pr-badge';
       prBadgeEl.textContent = 'NOVÝ PR!';
       prBadgeEl.hidden = !exerciseHasNewPr(ex, hist);
 
-      if (histText || !prBadgeEl.hidden) {
-        const lastRow = document.createElement('div');
-        lastRow.className = 'exercise-last-row';
-        if (histText) {
-          const lastEl = document.createElement('div');
-          lastEl.className = 'exercise-last';
-          lastEl.textContent = histText;
-          lastRow.appendChild(lastEl);
-        }
-        lastRow.appendChild(prBadgeEl);
-        card.appendChild(lastRow);
-      }
+      const lastRow = document.createElement('div');
+      lastRow.className = 'exercise-last-row';
+
+      const lastEl = document.createElement('div');
+      lastEl.className = 'exercise-last' + (hasHistory ? '' : ' is-empty');
+      lastEl.textContent = histText;
+      lastRow.appendChild(lastEl);
+      lastRow.appendChild(prBadgeEl);
+
+      const useLastBtn = document.createElement('button');
+      useLastBtn.type = 'button';
+      useLastBtn.className = 'exercise-use-last-btn';
+      useLastBtn.textContent = 'Použiť poslednú váhu';
+      useLastBtn.disabled = !hasLastWeight;
+      useLastBtn.setAttribute('aria-label', hasLastWeight
+        ? 'Použiť poslednú váhu ' + formatLoad(hist.lastSet.loadKg) + ' kg'
+        : 'Použiť poslednú váhu — bez histórie');
+      useLastBtn.addEventListener('click', () => applyLastWeightToExercise(ex, draft, hist));
+      lastRow.appendChild(useLastBtn);
+
+      card.appendChild(lastRow);
 
       // Zbaliteľné nastavenie zariadenia
       const settingWrap = document.createElement('div');
@@ -2217,33 +2505,35 @@
         repsStepper.appendChild(repsInput);
         repsStepper.appendChild(repsPlus);
 
+        const rirSelect = document.createElement('select');
+        rirSelect.className = 'set-rir-select';
+        rirSelect.setAttribute('aria-label', 'RIR pre sériu ' + (setIdx + 1) + ' (voliteľné)');
+        RIR_OPTIONS.forEach(optVal => {
+          const opt = document.createElement('option');
+          opt.value = optVal;
+          opt.textContent = optVal === '' ? 'RIR —' : 'RIR ' + optVal.replace('.', ',');
+          rirSelect.appendChild(opt);
+        });
+        const resolvedRir = resolveDefaultSetRir(s.rir, ex.targetRir, ex.targetRpe, Boolean(s.rirTouched));
+        if (!s.rirTouched && (s.rir === undefined || s.rir === null || String(s.rir).trim() === '') && resolvedRir !== '') {
+          s.rir = resolvedRir;
+        }
+        rirSelect.value = RIR_OPTIONS.indexOf(resolvedRir) !== -1 ? resolvedRir : '';
+        rirSelect.addEventListener('change', () => {
+          s.rir = rirSelect.value;
+          s.rirTouched = true;
+          draft.updatedAt = Date.now();
+          scheduleSaveStore();
+        });
+
         controlsRow.appendChild(kgStepper);
         controlsRow.appendChild(repsStepper);
+        controlsRow.appendChild(rirSelect);
         item.appendChild(controlsRow);
 
         if (isExpanded) {
           const extra = document.createElement('div');
           extra.className = 'set-extra';
-
-          const rirField = document.createElement('div');
-          rirField.className = 'set-extra-field';
-          const rirLbl = document.createElement('span');
-          rirLbl.className = 'set-extra-label';
-          rirLbl.textContent = 'RIR';
-          const rirInput = document.createElement('input');
-          rirInput.type = 'text';
-          rirInput.inputMode = 'decimal';
-          rirInput.className = 'set-input';
-          rirInput.placeholder = ex.targetRir !== null && ex.targetRir !== undefined && ex.targetRir !== '' ? String(ex.targetRir) : '0–10';
-          rirInput.value = s.rir !== undefined && s.rir !== null ? String(s.rir) : '';
-          rirInput.setAttribute('aria-label', 'RIR pre sériu ' + (setIdx + 1));
-          rirInput.addEventListener('input', () => {
-            s.rir = rirInput.value;
-            draft.updatedAt = Date.now();
-            scheduleSaveStore();
-          });
-          rirField.appendChild(rirLbl);
-          rirField.appendChild(rirInput);
 
           const rpeField = document.createElement('div');
           rpeField.className = 'set-extra-field';
@@ -2301,7 +2591,6 @@
             updateSummaryDom();
           });
 
-          extra.appendChild(rirField);
           extra.appendChild(rpeField);
           extra.appendChild(noteField);
           extra.appendChild(delBtn);
@@ -2332,7 +2621,8 @@
           setType: 'working',
           loadKg: prev ? prev.loadKg : '',
           reps: '',
-          rir: '',
+          rir: resolveDefaultSetRir('', ex.targetRir, ex.targetRpe, false),
+          rirTouched: false,
           rpe: '',
           note: '',
           done: false
@@ -2966,90 +3256,14 @@
       return;
     }
 
-    const payloadSets = [];
-    let workingSetsCount = 0;
-    let workingVolumeKg = 0;
-    let validationError = null;
-
-    (draft.exercises || []).forEach((ex, exIdx) => {
-      if (validationError) return;
-      const exName = typeof ex.exerciseName === 'string' ? ex.exerciseName.trim().slice(0, 80) : '';
-      const setNoByType = {};
-      (ex.sets || []).forEach(s => {
-        if (validationError) return;
-        const loadStr = String(s.loadKg || '').trim();
-        const repsStr = String(s.reps || '').trim();
-        const noteStr = String(s.note || '').trim();
-        if (!loadStr && !repsStr && !noteStr) return;
-
-        if (!exName) {
-          validationError = 'Vyplň názov cviku pre pridané série.';
-          return;
-        }
-
-        const loadVal = loadStr ? parseDecimal(loadStr) : 0;
-        if (loadVal === null || loadVal < 0 || loadVal > 500) {
-          validationError = 'Záťaž pri cviku "' + exName + '" musí byť 0–500 kg.';
-          return;
-        }
-
-        const repsVal = repsStr ? parseIntValue(repsStr) : 0;
-        if (repsVal === null || repsVal < 0 || repsVal > 200) {
-          validationError = 'Opakovania pri cviku "' + exName + '" musia byť 0–200.';
-          return;
-        }
-
-        const rirRaw = String(s.rir || '').trim();
-        const rirVal = rirRaw ? parseDecimal(rirRaw) : null;
-        if (rirRaw && (rirVal === null || rirVal < 0 || rirVal > 10)) {
-          validationError = 'RIR musí byť 0–10.';
-          return;
-        }
-
-        const rpeRaw = String(s.rpe || '').trim();
-        const rpeVal = rpeRaw ? parseDecimal(rpeRaw) : null;
-        if (rpeRaw && (rpeVal === null || rpeVal < 1 || rpeVal > 10)) {
-          validationError = 'RPE musí byť 1–10.';
-          return;
-        }
-
-        const setType = SET_TYPES.indexOf(s.setType) !== -1 ? s.setType : 'working';
-        setNoByType[setType] = (setNoByType[setType] || 0) + 1;
-        const setNo = setNoByType[setType];
-
-        payloadSets.push({
-          exerciseOrder: Math.max(1, Math.min(99, exIdx + 1)),
-          exerciseName: exName,
-          muscleGroup: String(ex.muscleGroup || '').trim().slice(0, 40),
-          equipment: String(ex.equipment || '').trim().slice(0, 60),
-          equipmentSetting: String(ex.equipmentSetting || '').trim().slice(0, 60),
-          setType: setType,
-          setNo: Math.max(1, Math.min(99, setNo)),
-          loadKg: round1(loadVal),
-          reps: repsVal,
-          targetReps: String(ex.targetReps || '').trim().slice(0, 30),
-          rir: rirVal !== null ? round1(rirVal) : null,
-          rpe: rpeVal !== null ? round1(rpeVal) : null,
-          restSec: ex.restSec ? Math.max(0, Math.min(1200, Math.round(Number(ex.restSec)))) : null,
-          note: noteStr.slice(0, 200)
-        });
-
-        if (setType === 'working') {
-          workingSetsCount += 1;
-          workingVolumeKg += round1(loadVal) * repsVal;
-        }
-      });
-    });
-
-    if (validationError) {
-      app.showToast(validationError);
+    const built = buildTrainingSaveSets(draft);
+    if (!built.ok) {
+      app.showToast(built.error);
       return;
     }
 
-    if (payloadSets.length === 0) {
-      app.showToast('Vyplň aspoň jednu sériu pred uložením.');
-      return;
-    }
+    const payloadSets = built.sets;
+    const workingVolumeKg = built.workingVolumeKg;
 
     if (!draft.sessionId) draft.sessionId = genSessionId(dateKey);
     draft.updatedAt = Date.now();
@@ -3572,7 +3786,11 @@
     onRefresh: onRefresh,
     onProfileUpdated: onProfileUpdated,
     onConfigCleared: onConfigCleared,
-    parseKrokyProgramV1: parseKrokyProgramV1
+    parseKrokyProgramV1: parseKrokyProgramV1,
+    normalizeExerciseName: normalizeExerciseName,
+    computeExerciseHistory: computeExerciseHistory,
+    convertTargetRpeToRir: convertTargetRpeToRir,
+    resolveDefaultSetRir: resolveDefaultSetRir
   };
 
   if (document.readyState === 'loading') {

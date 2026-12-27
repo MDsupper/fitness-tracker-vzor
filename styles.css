@@ -3084,6 +3084,36 @@ body.setup-open .app-scroll {
   font-variant-numeric: tabular-nums;
 }
 
+.exercise-last.is-empty {
+  color: var(--ink-muted);
+  background: var(--bg);
+}
+
+.exercise-use-last-btn {
+  flex: 0 0 auto;
+  min-height: 30px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--ink);
+  border-radius: 8px;
+  padding: 4px 9px;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  touch-action: manipulation;
+  white-space: nowrap;
+}
+
+.exercise-use-last-btn:active:not(:disabled) {
+  transform: scale(0.96);
+  background: var(--surface-subtle);
+}
+
+.exercise-use-last-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
 .exercise-pr-badge {
   flex: 0 0 auto;
   font-size: 10.5px;
@@ -3381,10 +3411,31 @@ body.setup-open .app-scroll {
 
 .set-controls-row {
   display: grid;
-  grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr);
-  gap: 6px;
+  grid-template-columns: minmax(0, 1.1fr) minmax(0, 0.85fr) 68px;
+  gap: 5px;
   width: 100%;
   min-width: 0;
+}
+
+.set-rir-select {
+  width: 100%;
+  min-width: 0;
+  min-height: 38px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--ink);
+  border-radius: 8px;
+  padding: 4px 2px;
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  outline: none;
+  cursor: pointer;
+}
+
+.set-rir-select:focus {
+  border-color: var(--ink);
 }
 
 .set-stepper {
@@ -3518,7 +3569,7 @@ body.setup-open .app-scroll {
 
 .set-extra {
   display: grid;
-  grid-template-columns: 54px 54px minmax(0, 1fr) 34px;
+  grid-template-columns: 58px minmax(0, 1fr) 34px;
   gap: 4px;
   align-items: end;
   padding: 3px 1px 1px;
