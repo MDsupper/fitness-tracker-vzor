@@ -244,11 +244,12 @@ const el = {
   appScroll: document.getElementById('appScroll'),
   appView: document.getElementById('appView'),
   appTopbar: document.getElementById('appTopbar'),
+  statusWrap: document.getElementById('statusWrap'),
   statusDot: document.getElementById('statusDot'),
   statusText: document.getElementById('statusText'),
-  clientLabel: document.getElementById('clientLabel'),
+  topbarTitle: document.getElementById('topbarTitle'),
+  topbarSubtitle: document.getElementById('topbarSubtitle'),
   reportBtn: document.getElementById('reportBtn'),
-  settingsBtn: document.getElementById('settingsBtn'),
   refreshBtn: document.getElementById('refreshBtn'),
 
   dateSegmented: document.getElementById('dateSegmented'),
@@ -408,6 +409,7 @@ const el = {
   navDayDot: document.getElementById('navDayDot'),
   navTraining: document.getElementById('navTraining'),
   navTrainingLabel: document.getElementById('navTrainingLabel'),
+  navSettings: document.getElementById('navSettings'),
 
   reportModalBackdrop: document.getElementById('reportModalBackdrop'),
   reportCloseBtn: document.getElementById('reportCloseBtn'),
@@ -1919,8 +1921,6 @@ function showSetup(errorMessage, canCancel) {
   closeSimpleEditor(false);
   closeModal(false);
   el.appView.hidden = true;
-  el.bottomNav.hidden = true;
-  el.bottomNav.setAttribute('aria-hidden', 'true');
   el.setupView.hidden = false;
   document.body.classList.remove('is-training-mode');
   document.body.classList.add('setup-open');
@@ -1929,8 +1929,28 @@ function showSetup(errorMessage, canCancel) {
   el.tokenInput.value = '';
 
   const hasSaved = Boolean(state.config);
-  el.setupCancelBtn.hidden = !(canCancel && hasSaved);
+  const showNavInSettings = Boolean(canCancel && hasSaved);
+  el.setupCancelBtn.hidden = !showNavInSettings;
   el.setupClearBtn.hidden = !hasSaved;
+  el.bottomNav.hidden = !showNavInSettings;
+  el.bottomNav.setAttribute('aria-hidden', showNavInSettings ? 'false' : 'true');
+
+  if (el.navSteps) {
+    el.navSteps.classList.remove('active');
+    el.navSteps.removeAttribute('aria-current');
+  }
+  if (el.navDay) {
+    el.navDay.classList.remove('active');
+    el.navDay.removeAttribute('aria-current');
+  }
+  if (el.navTraining) {
+    el.navTraining.classList.remove('active');
+    el.navTraining.removeAttribute('aria-current');
+  }
+  if (el.navSettings) {
+    el.navSettings.classList.add('active');
+    el.navSettings.setAttribute('aria-current', 'page');
+  }
 
   if (errorMessage) {
     el.setupError.textContent = errorMessage;
@@ -1949,13 +1969,39 @@ function showApp() {
   el.bottomNav.setAttribute('aria-hidden', inTraining ? 'true' : 'false');
   document.body.classList.remove('setup-open');
   document.body.classList.toggle('is-training-mode', inTraining);
+  if (el.navSettings) {
+    el.navSettings.classList.remove('active');
+    el.navSettings.removeAttribute('aria-current');
+  }
+  const stepsEnabled = isModuleEnabled('steps');
+  const isSteps = stepsEnabled && state.activeTab === 'steps';
+  const isDay = !isSteps && !inTraining;
+  if (el.navSteps) {
+    el.navSteps.classList.toggle('active', isSteps);
+    if (isSteps) el.navSteps.setAttribute('aria-current', 'page');
+    else el.navSteps.removeAttribute('aria-current');
+  }
+  if (el.navDay) {
+    el.navDay.classList.toggle('active', isDay);
+    if (isDay) el.navDay.setAttribute('aria-current', 'page');
+    else el.navDay.removeAttribute('aria-current');
+  }
+  if (el.navTraining) {
+    el.navTraining.classList.toggle('active', inTraining);
+    if (inTraining) el.navTraining.setAttribute('aria-current', 'page');
+    else el.navTraining.removeAttribute('aria-current');
+  }
 }
 
 function setSync(text, kind) {
   state.syncText = text;
   state.syncKind = kind;
   el.statusText.textContent = text;
-  el.statusDot.className = 'dot ' + (kind === 'idle' ? '' : kind);
+  const dotKind = kind === 'idle' ? '' : kind;
+  el.statusDot.className = 'dot ' + dotKind;
+  if (el.statusWrap) {
+    el.statusWrap.className = 'status-pill' + (dotKind ? ' is-' + dotKind : '');
+  }
 }
 
 function updateSyncIndicator() {
@@ -2278,14 +2324,15 @@ function render() {
     el.panelTraining.setAttribute('aria-label', isGym ? 'Silový tréning' : 'Pohyb');
   }
 
-  if (el.clientLabel) {
-    if (state.clientLabel) {
-      el.clientLabel.textContent = state.clientLabel;
-      el.clientLabel.hidden = false;
-    } else {
-      el.clientLabel.textContent = '';
-      el.clientLabel.hidden = true;
+  if (el.topbarSubtitle) {
+    const subParts = [];
+    if (state.clientLabel) subParts.push(state.clientLabel);
+    const subDateKey = state.activeKey || state.todayKey;
+    if (subDateKey) {
+      subParts.push(DAYS_SK[getIsoWeekday(subDateKey)] + ', ' + formatShortDate(subDateKey));
     }
+    el.topbarSubtitle.textContent = subParts.join(' · ');
+    el.topbarSubtitle.hidden = subParts.length === 0;
   }
 
   const stepsEnabled = isModuleEnabled('steps');
@@ -2297,40 +2344,50 @@ function render() {
     state.activeTab = 'day';
   }
 
-  const visibleNavCount = (stepsEnabled ? 1 : 0) + 1 + (trainingEnabled ? 1 : 0);
+  const visibleNavCount = (stepsEnabled ? 1 : 0) + 1 + (trainingEnabled ? 1 : 0) + 1;
   if (el.bottomNavInner) {
-    el.bottomNavInner.classList.remove('is-cols-1', 'is-cols-2', 'is-cols-3', 'is-single');
+    el.bottomNavInner.classList.remove('is-cols-1', 'is-cols-2', 'is-cols-3', 'is-cols-4', 'is-single');
     el.bottomNavInner.classList.add('is-cols-' + visibleNavCount);
   }
 
+  const settingsOpen = !el.setupView.hidden;
   const isSteps = stepsEnabled && state.activeTab === 'steps';
   const isTraining = trainingEnabled && state.activeTab === 'training';
   const isDay = !isSteps && !isTraining;
 
+  if (el.topbarTitle) {
+    el.topbarTitle.textContent = isSteps ? 'Kroky' : (isTraining ? trainingLabel : 'Deň');
+  }
   el.panelSteps.hidden = !isSteps;
   el.panelDay.hidden = !isDay;
   if (el.panelTraining) el.panelTraining.hidden = !isTraining;
   if (el.appTopbar) el.appTopbar.hidden = isTraining;
   if (el.dateSegmented) el.dateSegmented.hidden = isTraining;
   if (el.bottomNav) {
-    el.bottomNav.hidden = isTraining;
-    el.bottomNav.setAttribute('aria-hidden', isTraining ? 'true' : 'false');
+    el.bottomNav.hidden = isTraining || (settingsOpen && el.setupCancelBtn.hidden);
+    el.bottomNav.setAttribute('aria-hidden', el.bottomNav.hidden ? 'true' : 'false');
   }
-  document.body.classList.toggle('is-training-mode', isTraining);
+  document.body.classList.toggle('is-training-mode', !settingsOpen && isTraining);
 
-  el.navSteps.classList.toggle('active', isSteps);
-  el.navDay.classList.toggle('active', isDay);
-  if (el.navTraining) el.navTraining.classList.toggle('active', isTraining);
+  el.navSteps.classList.toggle('active', !settingsOpen && isSteps);
+  el.navDay.classList.toggle('active', !settingsOpen && isDay);
+  if (el.navTraining) el.navTraining.classList.toggle('active', !settingsOpen && isTraining);
+  if (el.navSettings) el.navSettings.classList.toggle('active', settingsOpen);
 
-  if (isSteps) el.navSteps.setAttribute('aria-current', 'page');
+  if (!settingsOpen && isSteps) el.navSteps.setAttribute('aria-current', 'page');
   else el.navSteps.removeAttribute('aria-current');
 
-  if (isDay) el.navDay.setAttribute('aria-current', 'page');
+  if (!settingsOpen && isDay) el.navDay.setAttribute('aria-current', 'page');
   else el.navDay.removeAttribute('aria-current');
 
   if (el.navTraining) {
-    if (isTraining) el.navTraining.setAttribute('aria-current', 'page');
+    if (!settingsOpen && isTraining) el.navTraining.setAttribute('aria-current', 'page');
     else el.navTraining.removeAttribute('aria-current');
+  }
+
+  if (el.navSettings) {
+    if (settingsOpen) el.navSettings.setAttribute('aria-current', 'page');
+    else el.navSettings.removeAttribute('aria-current');
   }
 
   const isToday = state.activeKey === state.todayKey;
@@ -3630,6 +3687,9 @@ function switchTab(tab) {
     closeSimpleEditor(false);
   }
   state.activeTab = tab;
+  if (!el.setupView.hidden && state.config) {
+    showApp();
+  }
   if (el.appScroll) el.appScroll.scrollTop = 0;
   render();
   if (tab === 'training' && window.KrokyTraining && typeof window.KrokyTraining.onTabActivated === 'function') {
@@ -5907,7 +5967,6 @@ el.reportBtn.addEventListener('click', () => {
   vibrate(6);
   openReportModal();
 });
-el.settingsBtn.addEventListener('click', () => showSetup('', true));
 el.refreshBtn.addEventListener('click', () => {
   vibrate(8);
   loadData(false);
@@ -5965,6 +6024,9 @@ el.navSteps.addEventListener('click', () => switchTab('steps'));
 el.navDay.addEventListener('click', () => switchTab('day'));
 if (el.navTraining) {
   el.navTraining.addEventListener('click', () => switchTab('training'));
+}
+if (el.navSettings) {
+  el.navSettings.addEventListener('click', () => showSetup('', true));
 }
 
 el.modeSimpleBtn.addEventListener('click', () => {

@@ -1837,3 +1837,53 @@ test('Daily note (Data.note): UI in Deň, optional empty note, 400-char limit, l
   assert.equal(mergedCleared.sleepDurationMin, 465);
   assert.equal(mergedCleared.training, true);
 });
+
+test('Bottom nav includes #navSettings as 4th always-visible item and removes #settingsBtn from #appTopbar', () => {
+  const html = read('index.html');
+  const appJs = stripJsComments(read('app.js'));
+  const css = read('styles.css').replace(/\/\*[\s\S]*?\*\//g, '');
+
+  const topbarMatch = html.match(/<header[^>]*id="appTopbar"[\s\S]*?<\/header>/i);
+  assert.ok(topbarMatch, '#appTopbar must exist');
+  assert.ok(!topbarMatch[0].includes('id="settingsBtn"'), '#settingsBtn must be removed from #appTopbar');
+  assert.ok(topbarMatch[0].includes('id="topbarTitle"'), '#topbarTitle must exist in #appTopbar');
+  assert.ok(topbarMatch[0].includes('id="topbarSubtitle"'), '#topbarSubtitle must exist in #appTopbar');
+  assert.ok(topbarMatch[0].includes('id="statusWrap"') && topbarMatch[0].includes('status-pill'), '#statusWrap must be styled as status-pill');
+  assert.ok(topbarMatch[0].includes('id="reportBtn"'), '#reportBtn must remain in #appTopbar');
+  assert.ok(topbarMatch[0].includes('id="refreshBtn"') && topbarMatch[0].includes('<svg'), '#refreshBtn must render inline SVG icon');
+
+  const navMatch = html.match(/<nav[^>]*id="bottomNav"[\s\S]*?<\/nav>/i);
+  assert.ok(navMatch, '#bottomNav must exist');
+  const navHtml = navMatch[0];
+  const idxSteps = navHtml.indexOf('id="navSteps"');
+  const idxDay = navHtml.indexOf('id="navDay"');
+  const idxTraining = navHtml.indexOf('id="navTraining"');
+  const idxSettings = navHtml.indexOf('id="navSettings"');
+  assert.ok(
+    idxSteps !== -1 && idxDay > idxSteps && idxTraining > idxDay && idxSettings > idxTraining,
+    '#bottomNav order must be #navSteps, #navDay, #navTraining, #navSettings'
+  );
+  const navSettingsBtn = navHtml.slice(idxSettings, navHtml.indexOf('</button>', idxSettings));
+  assert.ok(!/data-module=/.test(navSettingsBtn), '#navSettings must NOT be gated by data-module / enabled_modules');
+  assert.ok(navSettingsBtn.includes('Nastavenia'), '#navSettings must show Nastavenia label');
+  assert.ok(navSettingsBtn.includes('<svg'), '#navSettings must include inline SVG gear icon');
+
+  assert.ok(/navSettings\s*:\s*document\.getElementById\('navSettings'\)/.test(appJs), 'app.js must bind el.navSettings');
+  assert.ok(!appJs.includes("getElementById('settingsBtn')"), 'app.js must not reference removed settingsBtn');
+  assert.ok(
+    /el\.navSettings\.addEventListener\('click',\s*\(\)\s*=>\s*showSetup\('',\s*true\)\)/.test(appJs),
+    '#navSettings must reuse showSetup("", true)'
+  );
+  assert.ok(
+    /visibleNavCount\s*=\s*\(stepsEnabled\s*\?\s*1\s*:\s*0\)\s*\+\s*1\s*\+\s*\(trainingEnabled\s*\?\s*1\s*:\s*0\)\s*\+\s*1/.test(appJs),
+    'visibleNavCount must always include Nastavenia (+1) independently of enabled_modules'
+  );
+  assert.ok(
+    /\.bottom-nav-inner\.is-cols-4\s*\{[\s\S]*?repeat\(4,/.test(css),
+    'styles.css must define 4-column grid for .bottom-nav-inner.is-cols-4'
+  );
+  assert.ok(
+    /\.bottom-nav-inner\.is-cols-4\s+\.nav-btn\s*\{[\s\S]*?min-height:\s*(?:4[4-9]|[5-9]\d)px/.test(css),
+    '4-item #bottomNav buttons must preserve >= 44px touch target height'
+  );
+});
