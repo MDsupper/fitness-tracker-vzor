@@ -10,6 +10,7 @@ const AUTO_REFRESH_MS = 60000;
 const REQUEST_TIMEOUT_MS = 20000;
 const UNDO_WINDOW_MS = 6000;
 const DAY_CONFIRM_MS = 2600;
+const DAY_NOTE_MAX_LEN = 400;
 const TIMEZONE = 'Europe/Bratislava';
 
 const DAYS_SK = ['', 'Pondelok', 'Utorok', 'Streda', 'Štvrtok', 'Piatok', 'Sobota', 'Nedeľa'];
@@ -382,6 +383,10 @@ const el = {
   dayModulesBtn: document.getElementById('dayModulesBtn'),
   dayModulesMeta: document.getElementById('dayModulesMeta'),
 
+  dayNoteCard: document.getElementById('dayNoteCard'),
+  dayNoteInput: document.getElementById('dayNoteInput'),
+  dayNoteCounter: document.getElementById('dayNoteCounter'),
+
   daySaveStatus: document.getElementById('daySaveStatus'),
   daySaveDot: document.getElementById('daySaveDot'),
   daySaveText: document.getElementById('daySaveText'),
@@ -663,6 +668,22 @@ function buildUnifiedMacroDayPatch(rawPatch, currentDay) {
     }
   }
   return patch;
+}
+
+function normalizeDayNoteText(raw) {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  return trimmed.slice(0, DAY_NOTE_MAX_LEN);
+}
+
+function buildDayNotePatch(rawNote, currentDay) {
+  const next = normalizeDayNoteText(rawNote);
+  const prev = currentDay && typeof currentDay.note === 'string'
+    ? normalizeDayNoteText(currentDay.note)
+    : null;
+  if (prev === next) return null;
+  return { note: next };
 }
 
 function normalizeWorkoutLabels(raw) {
@@ -1412,9 +1433,7 @@ function normalizeDayObject(raw, key, todayKey) {
     mealCodes: typeof raw.mealCodes === 'string' && raw.mealCodes.trim()
       ? raw.mealCodes.trim().slice(0, 120)
       : null,
-    note: typeof raw.note === 'string' && raw.note.trim()
-      ? raw.note.trim().slice(0, 200)
-      : null,
+    note: normalizeDayNoteText(raw.note),
     dayKind: normalizeEnumOrNull(raw.dayKind, ALLOWED_DAY_KINDS),
     anchorBreakfast: normalizeEnumOrNull(raw.anchorBreakfast, ALLOWED_ANCHOR_MODES),
     anchorDinner: normalizeEnumOrNull(raw.anchorDinner, ALLOWED_ANCHOR_MODES),
@@ -2973,6 +2992,14 @@ function renderDayPanel(activeDay) {
     renderWorkoutButtons(day.workoutLabel);
   }
 
+  if (el.dayNoteInput) {
+    if (document.activeElement !== el.dayNoteInput) {
+      el.dayNoteInput.value = day.note || '';
+    }
+    el.dayNoteInput.disabled = !state.hasSnapshot;
+    updateDayNoteCounter();
+  }
+
   renderDaySaveStatus();
 }
 
@@ -3577,6 +3604,10 @@ document.addEventListener('keydown', e => {
 
 function switchActiveDate(dateKey) {
   if (!dateKey || state.activeKey === dateKey) return;
+  if (el.dayNoteInput && document.activeElement === el.dayNoteInput) {
+    commitDayNote();
+    el.dayNoteInput.blur();
+  }
   if (state.editorField) {
     closeSimpleEditor(false);
   }
@@ -3591,6 +3622,10 @@ function switchTab(tab) {
   if (tab !== 'steps' && tab !== 'day' && tab !== 'training') return;
   if (tab === 'steps' && !isModuleEnabled('steps')) return;
   if (tab === 'training' && !isTrainingTabVisible()) return;
+  if (el.dayNoteInput && document.activeElement === el.dayNoteInput) {
+    commitDayNote();
+    el.dayNoteInput.blur();
+  }
   if (state.editorField) {
     closeSimpleEditor(false);
   }
@@ -3604,6 +3639,10 @@ function switchTab(tab) {
 
 function switchDayMode(mode) {
   const next = mode === 'detailed' ? 'detailed' : 'simple';
+  if (el.dayNoteInput && document.activeElement === el.dayNoteInput) {
+    commitDayNote();
+    el.dayNoteInput.blur();
+  }
   if (state.editorField) {
     closeSimpleEditor(false);
   }
@@ -6120,6 +6159,35 @@ if (el.lunchMenuNoteInput) {
   });
 }
 
+function updateDayNoteCounter() {
+  if (!el.dayNoteCounter || !el.dayNoteInput) return;
+  const len = el.dayNoteInput.value.length;
+  el.dayNoteCounter.textContent = len + '/' + DAY_NOTE_MAX_LEN;
+}
+
+function commitDayNote() {
+  if (!state.hasSnapshot || !el.dayNoteInput) return;
+  const current = getEffectiveDay(state.activeKey);
+  const patch = buildDayNotePatch(el.dayNoteInput.value, current);
+  if (!patch) return;
+  applyDayPatch(
+    patch,
+    patch.note ? 'Poznámka uložená' : 'Poznámka vymazaná',
+    'Uložené · poznámka'
+  );
+}
+
+if (el.dayNoteInput) {
+  el.dayNoteInput.addEventListener('input', updateDayNoteCounter);
+  el.dayNoteInput.addEventListener('blur', commitDayNote);
+  el.dayNoteInput.addEventListener('keydown', e => {
+    if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+      e.preventDefault();
+      el.dayNoteInput.blur();
+    }
+  });
+}
+
 // Kódy jedál (batch_exact sloty R / O / S / V) a voliteľné makrá (Kcal / B / S / T)
 function commitMealSlots() {
   if (!state.hasSnapshot) return;
@@ -6437,6 +6505,8 @@ window.KrokyApp = {
   serializeMealSlots,
   parseMealCodesToSlots,
   buildUnifiedMacroDayPatch,
+  normalizeDayNoteText,
+  buildDayNotePatch,
   openOnboardingModal,
   buildSafeSetConfigPatch,
   buildConfigSnapshotExport,

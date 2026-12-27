@@ -1691,6 +1691,29 @@ body.setup-open .app-scroll {
   border-color: #9BC3B1;
 }
 
+/* Denná poznámka (spoločná karta pre režim Jednoduché aj Podrobné) */
+.day-note-card {
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.day-note-counter {
+  font-variant-numeric: tabular-nums;
+}
+
+.day-note-input {
+  width: 100%;
+  min-height: 60px;
+  padding: 8px 10px;
+  font-family: inherit;
+  font-size: 13.5px;
+  line-height: 1.4;
+  resize: vertical;
+  box-sizing: border-box;
+}
+
 /* Lokálny výber sledovaných hodnôt („Čo sledovať“) */
 .day-modules-bar {
   display: flex;

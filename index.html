@@ -735,6 +735,23 @@
                 <div class="workout-row" id="workoutRow" role="group" aria-label="Typ silového tréningu" hidden></div>
               </section>
 
+              <!-- Denná poznámka (spoločná karta pre oba režimy, voliteľná) -->
+              <section class="card day-card day-note-card" id="dayNoteCard" aria-label="Denná poznámka">
+                <div class="card-top-row">
+                  <label class="section-title no-margin" for="dayNoteInput">Poznámka dňa</label>
+                  <span class="value-subtle day-note-counter" id="dayNoteCounter">0/400</span>
+                </div>
+                <textarea
+                  class="manual-input day-note-input"
+                  id="dayNoteInput"
+                  rows="2"
+                  maxlength="400"
+                  placeholder="Krátka poznámka k dňu (voliteľné)…"
+                  autocomplete="off"
+                  aria-label="Denná poznámka (voliteľné)"
+                ></textarea>
+              </section>
+
               <!-- Lokálny výber sledovaných hodnôt -->
               <div class="day-modules-bar" id="dayModulesBar">
                 <button class="day-modules-btn" id="dayModulesBtn" type="button" aria-haspopup="dialog" aria-controls="modulesModalBackdrop">
