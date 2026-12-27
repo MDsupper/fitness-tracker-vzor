@@ -4320,6 +4320,72 @@ body.editor-open .toast.show {
   padding-right: 2px;
 }
 
+.onb-seg-4 {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  min-height: 42px;
+}
+
+.onb-seg-4 .seg-btn {
+  padding: 6px 4px;
+  font-size: 12px;
+}
+
+.onb-advanced {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-subtle);
+  padding: 8px 10px;
+}
+
+.onb-advanced-summary {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--ink);
+  cursor: pointer;
+  list-style: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 28px;
+}
+
+.onb-advanced-summary::-webkit-details-marker {
+  display: none;
+}
+
+.onb-advanced-summary::after {
+  content: '›';
+  font-size: 15px;
+  color: var(--ink-muted);
+}
+
+.onb-advanced[open] .onb-advanced-summary::after {
+  content: '▾';
+}
+
+.onb-advanced-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 10px;
+}
+
+.onb-checkbox-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+  cursor: pointer;
+}
+
+.onb-checkbox-text {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--ink);
+  line-height: 1.3;
+}
+
 .onb-validation-summary {
   border: 1px solid #F2C9C5;
   background: var(--danger-bg);

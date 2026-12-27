@@ -1305,7 +1305,7 @@
             </div>
 
             <div class="onb-section">
-              <span class="onb-label">Denné ciele (voliteľné)</span>
+              <span class="onb-label">Denné ciele a makrá (voliteľné)</span>
               <div class="onb-grid-2">
                 <label class="onb-field">
                   <span class="onb-field-sub">Kroky / deň</span>
@@ -1313,19 +1313,36 @@
                   <span class="onb-field-error" id="onbValGoalSteps" hidden></span>
                 </label>
                 <label class="onb-field">
+                  <span class="onb-field-sub">Max krokov / deň</span>
+                  <input class="manual-input onb-input" id="onbMaxSteps" type="text" inputmode="numeric" maxlength="6" placeholder="100000" autocomplete="off">
+                  <span class="onb-field-error" id="onbValMaxSteps" hidden></span>
+                </label>
+                <label class="onb-field">
                   <span class="onb-field-sub">Kalórie (kcal)</span>
                   <input class="manual-input onb-input" id="onbGoalKcal" type="text" inputmode="numeric" maxlength="5" placeholder="2200" autocomplete="off">
                   <span class="onb-field-error" id="onbValGoalKcal" hidden></span>
                 </label>
+                <label class="onb-field">
+                  <span class="onb-field-sub">Údržba (kcal)</span>
+                  <input class="manual-input onb-input" id="onbMaintenanceKcal" type="text" inputmode="numeric" maxlength="5" placeholder="voliteľné" autocomplete="off">
+                  <span class="onb-field-error" id="onbValMaintenanceKcal" hidden></span>
+                </label>
+              </div>
+              <div class="onb-grid-3">
                 <label class="onb-field">
                   <span class="onb-field-sub">Bielkoviny (g)</span>
                   <input class="manual-input onb-input" id="onbGoalProtein" type="text" inputmode="numeric" maxlength="3" placeholder="150" autocomplete="off">
                   <span class="onb-field-error" id="onbValGoalProtein" hidden></span>
                 </label>
                 <label class="onb-field">
-                  <span class="onb-field-sub">Údržba (kcal)</span>
-                  <input class="manual-input onb-input" id="onbMaintenanceKcal" type="text" inputmode="numeric" maxlength="5" placeholder="voliteľné" autocomplete="off">
-                  <span class="onb-field-error" id="onbValMaintenanceKcal" hidden></span>
+                  <span class="onb-field-sub">Bielk. min (g)</span>
+                  <input class="manual-input onb-input" id="onbProteinMin" type="text" inputmode="numeric" maxlength="3" placeholder="voliteľné" autocomplete="off">
+                  <span class="onb-field-error" id="onbValProteinMin" hidden></span>
+                </label>
+                <label class="onb-field">
+                  <span class="onb-field-sub">Bielk. max (g)</span>
+                  <input class="manual-input onb-input" id="onbProteinMax" type="text" inputmode="numeric" maxlength="3" placeholder="voliteľné" autocomplete="off">
+                  <span class="onb-field-error" id="onbValProteinMax" hidden></span>
                 </label>
               </div>
             </div>
@@ -1348,6 +1365,22 @@
                   <input class="manual-input onb-input" id="onbHeightCm" type="text" inputmode="numeric" maxlength="3" placeholder="178" autocomplete="off">
                   <span class="onb-field-error" id="onbValHeightCm" hidden></span>
                 </label>
+              </div>
+              <div class="onb-grid-2">
+                <label class="onb-field">
+                  <span class="onb-field-sub">Rok narodenia</span>
+                  <input class="manual-input onb-input" id="onbBirthYear" type="text" inputmode="numeric" maxlength="4" placeholder="1990" autocomplete="off">
+                  <span class="onb-field-error" id="onbValBirthYear" hidden></span>
+                </label>
+                <div class="onb-field">
+                  <span class="onb-field-sub">Pohlavie</span>
+                  <div class="segmented onb-seg-4" id="onbSexGroup" role="group" aria-label="Pohlavie">
+                    <button class="seg-btn" type="button" data-onb-sex="" aria-pressed="true">—</button>
+                    <button class="seg-btn" type="button" data-onb-sex="male" aria-pressed="false">Muž</button>
+                    <button class="seg-btn" type="button" data-onb-sex="female" aria-pressed="false">Žena</button>
+                    <button class="seg-btn" type="button" data-onb-sex="other" aria-pressed="false">Iné</button>
+                  </div>
+                </div>
               </div>
             </div>
           </section>
@@ -1492,6 +1525,36 @@
                 <button class="seg-btn" type="button" data-onb-diet-mode="carb_cycling" aria-pressed="false">Cyklovanie</button>
               </div>
             </div>
+
+            <details class="onb-advanced" id="onbNutritionAdvanced">
+              <summary class="onb-advanced-summary">Pokročilé stravovanie a disciplína (voliteľné)</summary>
+              <div class="onb-advanced-body">
+                <div class="onb-section">
+                  <span class="onb-field-sub">Reštauračné obedy</span>
+                  <div class="segmented modules-structure-seg" id="onbRestaurantLunchModeGroup" role="group" aria-label="Režim reštauračných obedov">
+                    <button class="seg-btn" type="button" data-onb-restaurant-lunch-mode="none" aria-pressed="false">Žiadne</button>
+                    <button class="seg-btn" type="button" data-onb-restaurant-lunch-mode="occasional" aria-pressed="false">Občas</button>
+                    <button class="seg-btn" type="button" data-onb-restaurant-lunch-mode="regular" aria-pressed="false">Pravidelne</button>
+                  </div>
+                </div>
+                <div class="onb-grid-2">
+                  <label class="onb-field">
+                    <span class="onb-field-sub">Obedy vonku / týždeň</span>
+                    <input class="manual-input onb-input" id="onbRestaurantLunchPerWeek" type="text" inputmode="numeric" maxlength="2" placeholder="0" autocomplete="off">
+                    <span class="onb-field-error" id="onbValRestaurantLunchPerWeek" hidden></span>
+                  </label>
+                  <label class="onb-field">
+                    <span class="onb-field-sub">Min. dní v režime / 14</span>
+                    <input class="manual-input onb-input" id="onbAdherenceMinDays14" type="text" inputmode="numeric" maxlength="2" placeholder="11" autocomplete="off">
+                    <span class="onb-field-error" id="onbValAdherenceMinDays14" hidden></span>
+                  </label>
+                </div>
+                <label class="onb-checkbox-row">
+                  <input class="modules-checkbox" type="checkbox" id="onbWheyAvailable">
+                  <span class="onb-checkbox-text">Mám dostupný proteínový doplnok (whey)</span>
+                </label>
+              </div>
+            </details>
           </section>
 
           <!-- KROK 3: Tréningový režim a tón kouča -->
@@ -1518,10 +1581,21 @@
               </div>
             </div>
 
+            <div class="onb-grid-2">
+              <label class="onb-field">
+                <span class="onb-field-sub">Tréningy / týždeň</span>
+                <input class="manual-input onb-input" id="onbPlannedWorkouts" type="text" inputmode="numeric" maxlength="2" placeholder="3" autocomplete="off">
+                <span class="onb-field-error" id="onbValPlannedWorkouts" hidden></span>
+              </label>
+              <label class="onb-field">
+                <span class="onb-field-sub">Tréningový split</span>
+                <input class="manual-input onb-input" id="onbTrainingSplit" type="text" maxlength="60" placeholder="Full Body" autocomplete="off">
+              </label>
+            </div>
+
             <label class="onb-field">
-              <span class="onb-label">Plánované tréningy za týždeň (voliteľné)</span>
-              <input class="manual-input onb-input" id="onbPlannedWorkouts" type="text" inputmode="numeric" maxlength="2" placeholder="3" autocomplete="off">
-              <span class="onb-field-error" id="onbValPlannedWorkouts" hidden></span>
+              <span class="onb-field-sub">Tréningové jednotky (oddelené čiarkou, voliteľné)</span>
+              <input class="manual-input onb-input" id="onbWorkoutLabels" type="text" maxlength="240" placeholder="Full Body A, Full Body B, Full Body C" autocomplete="off">
             </label>
 
             <div class="onb-section">
@@ -1545,6 +1619,22 @@
                 </button>
               </div>
             </div>
+
+            <details class="onb-advanced" id="onbReportsAdvanced">
+              <summary class="onb-advanced-summary">Pokročilé — Reporty (voliteľné)</summary>
+              <div class="onb-advanced-body">
+                <label class="onb-field">
+                  <span class="onb-field-sub">Google Drive priečinok pre reporty (ID)</span>
+                  <input class="manual-input onb-input" id="onbReportFolderId" type="text" maxlength="128" placeholder="voliteľné Drive Folder ID" autocomplete="off">
+                  <span class="onb-field-error" id="onbValReportFolderId" hidden></span>
+                </label>
+                <label class="onb-field">
+                  <span class="onb-field-sub">E-mail pre reporty (voliteľné)</span>
+                  <input class="manual-input onb-input" id="onbReportEmail" type="email" maxlength="120" placeholder="voliteľné" autocomplete="off">
+                  <span class="onb-field-error" id="onbValReportEmail" hidden></span>
+                </label>
+              </div>
+            </details>
           </section>
         </div>
 
