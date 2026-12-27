@@ -4403,11 +4403,32 @@ body.editor-open .toast.show {
   }
 }
 
-/* Čistá horná lišta tréningu (jediná návratová pilulka ← Kroky + sekundárna akcia) */
+/* Režim tréningu: úplné skrytie globálnej spodnej lišty a bezpečný spodný padding */
+body.is-training-mode .bottom-nav {
+  display: none;
+}
+
+body.is-training-mode .app-scroll {
+  padding-bottom: calc(14px + env(safe-area-inset-bottom));
+}
+
+body.is-training-mode .rest-timer-bar {
+  padding-bottom: calc(7px + env(safe-area-inset-bottom));
+}
+
+body.is-training-mode .toast {
+  bottom: calc(10px + env(safe-area-inset-bottom));
+}
+
+body.is-training-mode.rest-timer-open .toast {
+  bottom: calc(68px + env(safe-area-inset-bottom));
+}
+
+/* Čistá horná lišta tréningu (vľavo ← Kroky, uprostred názov/dátum, vpravo Správa) */
 .training-topbar {
-  display: flex;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
-  justify-content: space-between;
   gap: 8px;
   min-width: 0;
   width: 100%;

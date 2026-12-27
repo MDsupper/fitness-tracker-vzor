@@ -1564,7 +1564,9 @@ function showSetup(errorMessage, canCancel) {
   closeModal(false);
   el.appView.hidden = true;
   el.bottomNav.hidden = true;
+  el.bottomNav.setAttribute('aria-hidden', 'true');
   el.setupView.hidden = false;
+  document.body.classList.remove('is-training-mode');
   document.body.classList.add('setup-open');
 
   el.apiUrlInput.value = state.config ? state.config.apiUrl : el.apiUrlInput.value;
@@ -1584,10 +1586,13 @@ function showSetup(errorMessage, canCancel) {
 }
 
 function showApp() {
+  const inTraining = isTrainingTabVisible() && state.activeTab === 'training';
   el.setupView.hidden = true;
   el.appView.hidden = false;
-  el.bottomNav.hidden = false;
+  el.bottomNav.hidden = inTraining;
+  el.bottomNav.setAttribute('aria-hidden', inTraining ? 'true' : 'false');
   document.body.classList.remove('setup-open');
+  document.body.classList.toggle('is-training-mode', inTraining);
 }
 
 function setSync(text, kind) {
@@ -1951,6 +1956,10 @@ function render() {
   if (el.panelTraining) el.panelTraining.hidden = !isTraining;
   if (el.appTopbar) el.appTopbar.hidden = isTraining;
   if (el.dateSegmented) el.dateSegmented.hidden = isTraining;
+  if (el.bottomNav) {
+    el.bottomNav.hidden = isTraining;
+    el.bottomNav.setAttribute('aria-hidden', isTraining ? 'true' : 'false');
+  }
   document.body.classList.toggle('is-training-mode', isTraining);
 
   el.navSteps.classList.toggle('active', isSteps);

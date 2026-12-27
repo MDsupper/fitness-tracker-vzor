@@ -1195,8 +1195,8 @@
     if (currentExIdx < 0) currentExIdx = 0;
 
     const prog = computeProgressStats(draft);
-    ui.stepNav.hidden = total <= 1;
-    ui.stepCounter.textContent = (currentExIdx + 1) + ' / ' + total;
+    ui.stepNav.hidden = false;
+    ui.stepCounter.textContent = (currentExIdx + 1) + '/' + total;
     ui.stepPctBadge.textContent = prog.pct + '%';
     const offset = round1(RING_CIRCUMFERENCE * (1 - prog.pct / 100));
     ui.ringArc.setAttribute('stroke-dashoffset', String(offset));
