@@ -277,6 +277,7 @@
     return {
       version: 1,
       fetchedAt: 0,
+      hasCustomLabels: false,
       plannedWorkoutsPerWeek: 3,
       trainingSplit: 'Full Body',
       workoutLabels: DEFAULT_WORKOUT_LABELS.slice(),
@@ -309,6 +310,7 @@
       return {
         version: 1,
         fetchedAt: Number(parsed.fetchedAt) || 0,
+        hasCustomLabels: Boolean(parsed.hasCustomLabels),
         plannedWorkoutsPerWeek: isFinite(Number(parsed.plannedWorkoutsPerWeek))
           ? Math.max(0, Math.min(14, Math.round(Number(parsed.plannedWorkoutsPerWeek))))
           : 3,
@@ -406,15 +408,23 @@
   }
 
   function getWorkoutChipLabels() {
-    const app = getApp();
-    const appLabels = app && typeof app.getWorkoutLabels === 'function' ? normalizeLabels(app.getWorkoutLabels()) : [];
     const storeLabels = normalizeLabels(store.workoutLabels);
     const progKeys = store.program && typeof store.program === 'object' ? Object.keys(store.program) : [];
+    const useStoreOnly = progKeys.length > 0 || store.fetchedAt > 0 || Boolean(store.hasCustomLabels);
     const out = [];
-    appLabels.concat(storeLabels, progKeys).forEach(lbl => {
-      const clean = typeof lbl === 'string' ? lbl.trim().slice(0, 60) : '';
-      if (clean && out.indexOf(clean) === -1) out.push(clean);
-    });
+    if (useStoreOnly) {
+      storeLabels.concat(progKeys).forEach(lbl => {
+        const clean = typeof lbl === 'string' ? lbl.trim().slice(0, 60) : '';
+        if (clean && out.indexOf(clean) === -1) out.push(clean);
+      });
+    } else {
+      const app = getApp();
+      const appLabels = app && typeof app.getWorkoutLabels === 'function' ? normalizeLabels(app.getWorkoutLabels()) : [];
+      appLabels.concat(storeLabels).forEach(lbl => {
+        const clean = typeof lbl === 'string' ? lbl.trim().slice(0, 60) : '';
+        if (clean && out.indexOf(clean) === -1) out.push(clean);
+      });
+    }
     return out.length > 0 ? out : DEFAULT_WORKOUT_LABELS.slice();
   }
 
@@ -791,8 +801,93 @@
     if (typeof rawText !== 'string' || !rawText.trim()) {
       return { ok: false, error: 'Vlož plán vo formáte KROKY_PROGRAM_V1.' };
     }
-    let cleaned = rawText.trim();
-    cleaned = cleaned.replace(/^```[a-zA-Z0-9_-]*\s*/i, '').replace(/\s*```$/i, '').trim();
+
+    function extractProgramBlock(input) {
+      let text = String(input || '').replace(/\r\n?/g, '\n');
+      let hasEnvelopeOrHeader = false;
+
+      // 1. Vyrež obálku KROKY_PROGRAM_V1_START ... KROKY_PROGRAM_V1_END (aj s textom pred/za)
+      const startMatch = text.match(/(?:^|\n)[ \t]*KROKY_PROGRAM_V1_START[ \t]*(?=\n|$)/i);
+      if (startMatch) {
+        hasEnvelopeOrHeader = true;
+        text = text.slice(startMatch.index + startMatch[0].length);
+        const endMatch = text.match(/(?:^|\n)[ \t]*KROKY_PROGRAM_V1_END[ \t]*(?=\n|$)/i);
+        if (endMatch) {
+          text = text.slice(0, endMatch.index);
+        }
+      } else {
+        const endOnlyMatch = text.match(/(?:^|\n)[ \t]*KROKY_PROGRAM_V1_END[ \t]*(?=\n|$)/i);
+        if (endOnlyMatch) {
+          text = text.slice(0, endOnlyMatch.index);
+        }
+      }
+
+      text = text.trim();
+      text = text.replace(/^```[a-zA-Z0-9_-]*[ \t]*\n?/i, '').replace(/\n?[ \t]*```[ \t]*$/i, '').trim();
+
+      // 2. Nájdi samostatnú hlavičku KROKY_PROGRAM_V1 (s prípadným textom pred/za blokom)
+      const headerMatch = text.match(/(?:^|\n)[ \t]*KROKY_PROGRAM_V1(?![A-Z0-9_])[ \t]*(.*)(?=\n|$)/i);
+      if (headerMatch) {
+        hasEnvelopeOrHeader = true;
+        const inlineRemainder = String(headerMatch[1] || '').trim();
+        const afterHeader = text.slice(headerMatch.index + headerMatch[0].length);
+        text = (inlineRemainder.startsWith('{') ? inlineRemainder + '\n' : '') + afterHeader;
+        text = text.trim();
+        text = text.replace(/^```[a-zA-Z0-9_-]*[ \t]*\n?/i, '');
+        const fenceEnd = text.match(/(?:^|\n)[ \t]*```[ \t]*(?=\n|$)/);
+        if (fenceEnd) {
+          text = text.slice(0, fenceEnd.index);
+        }
+        const trailingEnd = text.match(/(?:^|\n)[ \t]*KROKY_PROGRAM_V1_END[ \t]*(?=\n|$)/i);
+        if (trailingEnd) {
+          text = text.slice(0, trailingEnd.index);
+        }
+      }
+
+      text = text.trim();
+      text = text.replace(/^```[a-zA-Z0-9_-]*[ \t]*\n?/i, '').replace(/\n?[ \t]*```[ \t]*$/i, '').trim();
+
+      return { body: text, hasEnvelopeOrHeader: hasEnvelopeOrHeader };
+    }
+
+    function extractLeadingJsonObject(str) {
+      if (!str || str[0] !== '{') return str;
+      let depth = 0;
+      let inStr = false;
+      let escaped = false;
+      for (let i = 0; i < str.length; i++) {
+        const ch = str[i];
+        if (inStr) {
+          if (escaped) escaped = false;
+          else if (ch === '\\') escaped = true;
+          else if (ch === '"') inStr = false;
+          continue;
+        }
+        if (ch === '"') inStr = true;
+        else if (ch === '{') depth += 1;
+        else if (ch === '}') {
+          depth -= 1;
+          if (depth === 0) return str.slice(0, i + 1);
+        }
+      }
+      return str;
+    }
+
+    function parseRestSeconds(raw) {
+      if (raw === null || raw === undefined) return null;
+      const s = String(raw).trim().toLowerCase();
+      if (!s) return null;
+      const minMatch = s.match(/^(\d+(?:[.,]\d+)?)\s*(?:min|m)\b/);
+      if (minMatch) {
+        const mins = parseDecimal(minMatch[1]);
+        return mins !== null ? Math.round(mins * 60) : null;
+      }
+      const secMatch = s.match(/^(\d+)\s*(?:s|sec|sek)?$/);
+      if (secMatch) {
+        return parseIntValue(secMatch[1]);
+      }
+      return parseIntValue(s);
+    }
 
     function normalizeExerciseEntry(rawEx, fallbackOrder) {
       if (!rawEx || typeof rawEx !== 'object') return null;
@@ -800,7 +895,8 @@
       if (!name) return null;
       const orderVal = parseIntValue(rawEx.exerciseOrder !== undefined ? rawEx.exerciseOrder : rawEx.exercise_order);
       const setsVal = parseIntValue(rawEx.targetSets !== undefined ? rawEx.targetSets : (rawEx.target_sets !== undefined ? rawEx.target_sets : rawEx.sets));
-      const restVal = parseIntValue(rawEx.restSec !== undefined ? rawEx.restSec : (rawEx.rest_sec !== undefined ? rawEx.rest_sec : rawEx.rest));
+      const rawRest = rawEx.restSec !== undefined ? rawEx.restSec : (rawEx.rest_sec !== undefined ? rawEx.rest_sec : rawEx.rest);
+      const restVal = parseRestSeconds(rawRest);
       const rirVal = parseDecimal(rawEx.targetRir !== undefined ? rawEx.targetRir : rawEx.target_rir);
       const rpeVal = parseDecimal(rawEx.targetRpe !== undefined ? rawEx.targetRpe : rawEx.target_rpe);
       return {
@@ -822,25 +918,176 @@
       };
     }
 
-    // 1. Pokus o JSON formát (čistý JSON alebo po riadku KROKY_PROGRAM_V1)
-    let jsonCandidate = cleaned;
-    let hadHeaderLine = false;
-    if (/^KROKY_PROGRAM_V1\b/i.test(cleaned)) {
-      hadHeaderLine = true;
-      const firstNewline = cleaned.indexOf('\n');
-      if (firstNewline !== -1) {
-        jsonCandidate = cleaned.slice(firstNewline + 1).trim();
+    function parseExerciseParts(exName, tailParts, fallbackOrder) {
+      const data = { exerciseName: exName };
+      const positional = [];
+
+      for (let i = 0; i < tailParts.length; i++) {
+        const tok = tailParts[i];
+        if (!tok) {
+          positional.push('');
+          continue;
+        }
+
+        const kv = tok.match(/^([a-zA-Záäčďéíĺľňóôŕšťúýž_]+)\s*[:=]\s*(.+)$/i);
+        if (kv) {
+          const k = kv[1].toLowerCase();
+          const v = kv[2].trim();
+          if (k === 'sets' || k === 'target_sets' || k === 'serie' || k === 'série') {
+            data.targetSets = parseIntValue(v);
+            continue;
+          }
+          if (k === 'reps' || k === 'target_reps' || k === 'opakovania' || k === 'op') {
+            data.targetReps = v;
+            continue;
+          }
+          if (k === 'rest' || k === 'rest_sec' || k === 'pauza') {
+            data.restSec = parseRestSeconds(v);
+            continue;
+          }
+          if (k === 'warmup' || k === 'warmup_rule' || k === 'rozcvička' || k === 'rozcvicka') {
+            data.warmupRule = v;
+            continue;
+          }
+          if (k === 'rir' || k === 'target_rir') {
+            data.targetRir = parseDecimal(v);
+            continue;
+          }
+          if (k === 'rpe' || k === 'target_rpe') {
+            data.targetRpe = parseDecimal(v);
+            continue;
+          }
+          if (k === 'tempo') {
+            data.tempo = v;
+            continue;
+          }
+          if (k === 'muscle' || k === 'muscle_group' || k === 'partia') {
+            data.muscleGroup = v;
+            continue;
+          }
+          if (k === 'equipment' || k === 'stroj' || k === 'vybavenie') {
+            data.equipment = v;
+            continue;
+          }
+          if (k === 'setting' || k === 'equipment_setting' || k === 'nastavenie') {
+            data.equipmentSetting = v;
+            continue;
+          }
+          if (k === 'progression' || k === 'progression_rule' || k === 'progresia') {
+            data.progressionRule = v;
+            continue;
+          }
+          if (k === 'alt' || k === 'alternative' || k === 'alternative_exercise' || k === 'alternativa') {
+            data.alternativeExercise = v;
+            continue;
+          }
+          if (k === 'note' || k === 'pozn' || k === 'poznamka' || k === 'poznámka') {
+            data.note = v;
+            continue;
+          }
+        }
+
+        const rirTok = tok.match(/^RIR\s+(\d+(?:[.,]\d+)?)$/i);
+        if (rirTok) {
+          data.targetRir = parseDecimal(rirTok[1]);
+          continue;
+        }
+        const rpeTok = tok.match(/^RPE\s+(\d+(?:[.,]\d+)?)$/i);
+        if (rpeTok) {
+          data.targetRpe = parseDecimal(rpeTok[1]);
+          continue;
+        }
+        const restTok = tok.match(/^(?:rest|pauza)\s+(.+)$/i);
+        if (restTok) {
+          const parsedRest = parseRestSeconds(restTok[1]);
+          if (parsedRest !== null) {
+            data.restSec = parsedRest;
+            continue;
+          }
+        }
+        const tempoTok = tok.match(/^tempo\s+(.+)$/i);
+        if (tempoTok) {
+          data.tempo = tempoTok[1].trim();
+          continue;
+        }
+
+        positional.push(tok);
       }
+
+      let pIdx = 0;
+      if (positional.length > 0 && data.targetSets === undefined && data.targetReps === undefined) {
+        const setsRepsMatch = positional[0].match(/^(\d{1,2})\s*[x×]\s*(\d+(?:\s*[-–—]\s*\d+)?(?:\s*[a-zA-Z%]+)?)$/i);
+        if (setsRepsMatch) {
+          data.targetSets = parseIntValue(setsRepsMatch[1]);
+          data.targetReps = setsRepsMatch[2].trim();
+          pIdx = 1;
+        }
+      }
+
+      if (data.targetSets === undefined && pIdx < positional.length) {
+        if (positional[pIdx] === '') {
+          pIdx += 1;
+        } else {
+          const setsOnly = positional[pIdx].match(/^(\d{1,2})(?:\s*(?:s[eé]ri[eía]|sets?))?$/i);
+          if (setsOnly) {
+            data.targetSets = parseIntValue(setsOnly[1]);
+            pIdx += 1;
+          }
+        }
+      }
+      if (data.targetReps === undefined && pIdx < positional.length) {
+        data.targetReps = positional[pIdx];
+        pIdx += 1;
+      }
+      if (data.restSec === undefined && pIdx < positional.length) {
+        if (positional[pIdx] === '') {
+          pIdx += 1;
+        } else {
+          const r = parseRestSeconds(positional[pIdx]);
+          if (r !== null) {
+            data.restSec = r;
+            pIdx += 1;
+          }
+        }
+      }
+      if (data.warmupRule === undefined && pIdx < positional.length) {
+        data.warmupRule = positional[pIdx];
+        pIdx += 1;
+      }
+      if (data.muscleGroup === undefined && pIdx < positional.length) {
+        data.muscleGroup = positional[pIdx];
+        pIdx += 1;
+      }
+      if (data.equipment === undefined && pIdx < positional.length) {
+        data.equipment = positional[pIdx];
+        pIdx += 1;
+      }
+      if (data.equipmentSetting === undefined && pIdx < positional.length) {
+        data.equipmentSetting = positional[pIdx];
+        pIdx += 1;
+      }
+      if (data.note === undefined && pIdx < positional.length) {
+        data.note = positional[pIdx];
+        pIdx += 1;
+      }
+
+      return normalizeExerciseEntry(data, fallbackOrder);
     }
 
-    if (jsonCandidate.startsWith('{')) {
+    const extracted = extractProgramBlock(rawText);
+    const body = extracted.body;
+    const hadHeaderOrEnvelope = extracted.hasEnvelopeOrHeader;
+
+    // 1. Pokus o JSON formát (čistý JSON alebo po hlavičke / obálke KROKY_PROGRAM_V1)
+    if (body.startsWith('{')) {
       try {
+        const jsonCandidate = extractLeadingJsonObject(body);
         const obj = JSON.parse(jsonCandidate);
         if (!obj || typeof obj !== 'object' || Array.isArray(obj)) {
           return { ok: false, error: 'Neplatný JSON objekt KROKY_PROGRAM_V1.' };
         }
         const tag = String(obj.format || obj.version || obj.schema || '').trim().toUpperCase();
-        if (!hadHeaderLine && tag !== 'KROKY_PROGRAM_V1') {
+        if (!hadHeaderOrEnvelope && tag !== 'KROKY_PROGRAM_V1') {
           return { ok: false, error: 'JSON musí obsahovať "format": "KROKY_PROGRAM_V1".' };
         }
         const program = {};
@@ -902,44 +1149,89 @@
       }
     }
 
-    // 2. Textový riadkový formát začínajúci KROKY_PROGRAM_V1
-    const lines = cleaned.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
-    if (lines.length < 2 || !/^KROKY_PROGRAM_V1\b/i.test(lines[0])) {
+    // 2. Textový formát (day: ... + "- " cviky alebo riadky Jednotka | Cvik | ...)
+    if (!hadHeaderOrEnvelope) {
       return { ok: false, error: 'Plán musí začínať hlavičkou KROKY_PROGRAM_V1.' };
+    }
+
+    const lines = body.split('\n').map(l => l.trim()).filter(Boolean);
+    if (lines.length === 0) {
+      return { ok: false, error: 'Pod hlavičkou KROKY_PROGRAM_V1 sa nenašiel žiadny cvik.' };
     }
 
     const program = {};
     const labels = [];
     let splitName = '';
+    let currentDay = null;
+    let hasDaySections = false;
     let exerciseCount = 0;
 
-    for (let i = 1; i < lines.length; i++) {
+    for (let i = 0; i < lines.length; i++) {
       const line = lines[i];
+      if (/^KROKY_PROGRAM_V1_END$/i.test(line)) break;
+      if (/^KROKY_PROGRAM_V1(?:_START)?$/i.test(line)) continue;
       if (/^#/.test(line)) continue;
+      if (/^```/.test(line)) {
+        if (exerciseCount > 0) break;
+        continue;
+      }
+
       const splitMatch = line.match(/^SPLIT\s*:\s*(.+)$/i);
       if (splitMatch) {
         splitName = splitMatch[1].trim().slice(0, 60);
         continue;
       }
+
+      // Názov tréningovej jednotky (day: ...) — prísne oddelený od cvikov "- "
+      const dayMatch = line.match(/^(?:DAY|DE[NŇ])\s*:\s*(.+)$/i);
+      if (dayMatch) {
+        const dayName = dayMatch[1].trim().slice(0, 60);
+        currentDay = dayName || null;
+        hasDaySections = true;
+        continue;
+      }
+
+      // Cvik pod aktuálnym day: riadkom začínajúci "- "
+      const bulletMatch = line.match(/^-\s+(.+)$/);
+      if (bulletMatch) {
+        if (!currentDay) continue;
+        const bulletParts = bulletMatch[1].split('|').map(p => p.trim());
+        const exName = bulletParts[0].slice(0, 80);
+        if (!exName) continue;
+        if (!program[currentDay]) {
+          program[currentDay] = [];
+          if (labels.indexOf(currentDay) === -1) labels.push(currentDay);
+        }
+        const norm = parseExerciseParts(exName, bulletParts.slice(1), program[currentDay].length + 1);
+        if (norm) {
+          program[currentDay].push(norm);
+          exerciseCount += 1;
+        }
+        continue;
+      }
+
+      // Preskoč známe metadáta hlavičky (nesmú sa dostať do zoznamu jednotiek)
+      if (/^(?:version|format|schema|client|goal|note|notes|comment|author|frequency|units|rest_default|days_per_week|workouts_per_week|planned_workouts_per_week|workout_labels|days)\s*:/i.test(line)) {
+        continue;
+      }
+
+      // Ak blok používa day: sekcie, riadky bez "- " (napr. sprievodný text za blokom) nikdy neparsuj ako jednotky
+      if (hasDaySections) continue;
+
+      // Riadok začínajúci pomlčkou alebo odrážkou sa nikdy nesmie dostať do zoznamu jednotiek
+      if (/^[-•*]/.test(line)) continue;
+
+      // Spätne kompatibilný riadkový formát: Jednotka | Cvik | Série | Opakovania | Pauza | Rozcvička ...
       const parts = line.split('|').map(p => p.trim());
       if (parts.length < 2) continue;
       const lbl = parts[0].slice(0, 60);
       const exName = parts[1].slice(0, 80);
-      if (!lbl || !exName) continue;
+      if (!lbl || !exName || /^[-•*]/.test(lbl)) continue;
       if (!program[lbl]) {
         program[lbl] = [];
         if (labels.indexOf(lbl) === -1) labels.push(lbl);
       }
-      const norm = normalizeExerciseEntry({
-        exerciseName: exName,
-        targetSets: parts[2] || 3,
-        targetReps: parts[3] || '',
-        restSec: parts[4] || 90,
-        warmupRule: parts[5] || '',
-        muscleGroup: parts[6] || '',
-        equipment: parts[7] || '',
-        equipmentSetting: parts[8] || ''
-      }, program[lbl].length + 1);
+      const norm = parseExerciseParts(exName, parts.slice(2), program[lbl].length + 1);
       if (norm) {
         program[lbl].push(norm);
         exerciseCount += 1;
@@ -957,6 +1249,18 @@
       program: program,
       exerciseCount: exerciseCount
     };
+  }
+
+  // Aktualizuje iba Program (split/dni/cviky) a nikdy neprepíše ani nevymaže históriu Sets (lastByWorkout, recentSessions).
+  function applyProgramImportToStore(targetStore, parsed) {
+    if (!targetStore || !parsed || !parsed.ok) return false;
+    targetStore.program = parsed.program;
+    if (parsed.split) targetStore.trainingSplit = parsed.split;
+    if (Array.isArray(parsed.workoutLabels) && parsed.workoutLabels.length > 0) {
+      targetStore.workoutLabels = parsed.workoutLabels.slice();
+      targetStore.hasCustomLabels = true;
+    }
+    return true;
   }
 
   function selectWorkoutLabel(nextLabel, forceRebuild) {
@@ -1138,11 +1442,7 @@
       setImportStatus('error', res.error);
       return;
     }
-    store.program = res.program;
-    if (res.split) store.trainingSplit = res.split;
-    if (Array.isArray(res.workoutLabels) && res.workoutLabels.length > 0) {
-      store.workoutLabels = res.workoutLabels.slice();
-    }
+    applyProgramImportToStore(store, res);
     const dateKey = getActiveDateKey();
     const curDraft = store.drafts[dateKey];
     const targetLabel = (curDraft && res.program[curDraft.workoutLabel])
@@ -1172,7 +1472,10 @@
     const nextSplit = ui.splitInput ? ui.splitInput.value.trim().slice(0, 60) : '';
     const nextLabels = ui.labelsInput ? normalizeLabels(ui.labelsInput.value) : [];
     if (nextSplit) store.trainingSplit = nextSplit;
-    if (nextLabels.length > 0) store.workoutLabels = nextLabels;
+    if (nextLabels.length > 0) {
+      store.workoutLabels = nextLabels;
+      store.hasCustomLabels = true;
+    }
     saveStore();
     vibrateIfAllowed(8);
     const app = getApp();
@@ -2603,12 +2906,17 @@
         if (data.plannedWorkoutsPerWeek !== undefined) {
           store.plannedWorkoutsPerWeek = Math.max(0, Math.min(14, Math.round(Number(data.plannedWorkoutsPerWeek) || 0)));
         }
-        if (typeof data.trainingSplit === 'string' && data.trainingSplit.trim()) {
-          store.trainingSplit = data.trainingSplit.trim();
+        const serverProgram = data.program && typeof data.program === 'object' ? data.program : {};
+        const hasServerProgram = Object.keys(serverProgram).length > 0;
+        const preserveLocalProgram = Boolean(store.hasCustomLabels && store.program && Object.keys(store.program).length > 0 && !hasServerProgram);
+        if (!preserveLocalProgram) {
+          if (typeof data.trainingSplit === 'string' && data.trainingSplit.trim()) {
+            store.trainingSplit = data.trainingSplit.trim();
+          }
+          const labels = normalizeLabels(data.workoutLabels);
+          if (labels.length > 0) store.workoutLabels = labels;
+          store.program = serverProgram;
         }
-        const labels = normalizeLabels(data.workoutLabels);
-        if (labels.length > 0) store.workoutLabels = labels;
-        store.program = data.program && typeof data.program === 'object' ? data.program : {};
         store.lastByWorkout = data.lastByWorkout && typeof data.lastByWorkout === 'object' ? data.lastByWorkout : {};
         store.recentSessions = Array.isArray(data.recentSessions) ? data.recentSessions : [];
 
@@ -2992,12 +3300,16 @@
       ui.importExampleBtn.addEventListener('click', () => {
         if (!ui.importInput) return;
         ui.importInput.value = [
+          'KROKY_PROGRAM_V1_START',
           'KROKY_PROGRAM_V1',
-          'SPLIT: Full Body',
-          'Full Body A | Drep s činkou | 3 | 6-8 | 150 | Full ramp',
-          'Full Body A | Tlak na lavičke | 3 | 8-10 | 120 | 2x aklim',
-          'Full Body B | Rumunský mŕtvy ťah | 3 | 8-10 | 150 | Full ramp',
-          'Full Body B | Príťahy kladky v sede | 3 | 10-12 | 90 | 1x aklim'
+          'split: Full Body',
+          'day: Full Body A',
+          '- Drep s činkou | 3 | 6-8 | 150 | Full ramp',
+          '- Tlak na lavičke | 3 | 8-10 | 120 | 2x aklim',
+          'day: Full Body B',
+          '- Rumunský mŕtvy ťah | 3 | 8-10 | 150 | Full ramp',
+          '- Príťahy kladky v sede | 3 | 10-12 | 90 | 1x aklim',
+          'KROKY_PROGRAM_V1_END'
         ].join('\n');
         setImportStatus('', '');
       });
