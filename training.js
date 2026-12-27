@@ -20,12 +20,12 @@
   let statusKind = '';
   let statusText = '';
   let showRetry = false;
-  let customRowOpen = false;
-  let toolsOpen = false;
+  let manageModalOpen = false;
   let currentExIdx = 0;
   let expandedSetKeys = {};
   let expandedSettingKeys = {};
   let expandedNoteKeys = {};
+  let expandedWarmupKeys = {};
   let saveTimer = null;
   let audioCtx = null;
   let wakeLockSentinel = null;
@@ -787,6 +787,178 @@
     return false;
   }
 
+  function parseKrokyProgramV1(rawText) {
+    if (typeof rawText !== 'string' || !rawText.trim()) {
+      return { ok: false, error: 'Vlož plán vo formáte KROKY_PROGRAM_V1.' };
+    }
+    let cleaned = rawText.trim();
+    cleaned = cleaned.replace(/^```[a-zA-Z0-9_-]*\s*/i, '').replace(/\s*```$/i, '').trim();
+
+    function normalizeExerciseEntry(rawEx, fallbackOrder) {
+      if (!rawEx || typeof rawEx !== 'object') return null;
+      const name = String(rawEx.exerciseName || rawEx.exercise_name || rawEx.name || '').trim().slice(0, 80);
+      if (!name) return null;
+      const orderVal = parseIntValue(rawEx.exerciseOrder !== undefined ? rawEx.exerciseOrder : rawEx.exercise_order);
+      const setsVal = parseIntValue(rawEx.targetSets !== undefined ? rawEx.targetSets : (rawEx.target_sets !== undefined ? rawEx.target_sets : rawEx.sets));
+      const restVal = parseIntValue(rawEx.restSec !== undefined ? rawEx.restSec : (rawEx.rest_sec !== undefined ? rawEx.rest_sec : rawEx.rest));
+      const rirVal = parseDecimal(rawEx.targetRir !== undefined ? rawEx.targetRir : rawEx.target_rir);
+      const rpeVal = parseDecimal(rawEx.targetRpe !== undefined ? rawEx.targetRpe : rawEx.target_rpe);
+      return {
+        exerciseOrder: orderVal !== null ? Math.max(1, Math.min(99, orderVal)) : fallbackOrder,
+        exerciseName: name,
+        muscleGroup: String(rawEx.muscleGroup || rawEx.muscle_group || '').trim().slice(0, 40),
+        equipment: String(rawEx.equipment || '').trim().slice(0, 60),
+        equipmentSetting: String(rawEx.equipmentSetting || rawEx.equipment_setting || '').trim().slice(0, 60),
+        warmupRule: String(rawEx.warmupRule || rawEx.warmup_rule || rawEx.warmup || '').trim().slice(0, 120),
+        targetSets: setsVal !== null ? Math.max(1, Math.min(12, setsVal)) : 3,
+        targetReps: String(rawEx.targetReps !== undefined ? rawEx.targetReps : (rawEx.target_reps !== undefined ? rawEx.target_reps : (rawEx.reps || ''))).trim().slice(0, 30),
+        targetRir: rirVal !== null ? Math.max(0, Math.min(10, round1(rirVal))) : null,
+        targetRpe: rpeVal !== null ? Math.max(1, Math.min(10, round1(rpeVal))) : null,
+        restSec: restVal !== null ? Math.max(15, Math.min(1200, restVal)) : 90,
+        tempo: String(rawEx.tempo || '').trim().slice(0, 30),
+        progressionRule: String(rawEx.progressionRule || rawEx.progression_rule || '').trim().slice(0, 120),
+        alternativeExercise: String(rawEx.alternativeExercise || rawEx.alternative_exercise || '').trim().slice(0, 80),
+        note: String(rawEx.note || '').trim().slice(0, 200)
+      };
+    }
+
+    // 1. Pokus o JSON formát (čistý JSON alebo po riadku KROKY_PROGRAM_V1)
+    let jsonCandidate = cleaned;
+    let hadHeaderLine = false;
+    if (/^KROKY_PROGRAM_V1\b/i.test(cleaned)) {
+      hadHeaderLine = true;
+      const firstNewline = cleaned.indexOf('\n');
+      if (firstNewline !== -1) {
+        jsonCandidate = cleaned.slice(firstNewline + 1).trim();
+      }
+    }
+
+    if (jsonCandidate.startsWith('{')) {
+      try {
+        const obj = JSON.parse(jsonCandidate);
+        if (!obj || typeof obj !== 'object' || Array.isArray(obj)) {
+          return { ok: false, error: 'Neplatný JSON objekt KROKY_PROGRAM_V1.' };
+        }
+        const tag = String(obj.format || obj.version || obj.schema || '').trim().toUpperCase();
+        if (!hadHeaderLine && tag !== 'KROKY_PROGRAM_V1') {
+          return { ok: false, error: 'JSON musí obsahovať "format": "KROKY_PROGRAM_V1".' };
+        }
+        const program = {};
+        const labels = [];
+        let exerciseCount = 0;
+
+        const mapSource = (obj.program && typeof obj.program === 'object' && !Array.isArray(obj.program))
+          ? obj.program
+          : ((obj.workouts && typeof obj.workouts === 'object' && !Array.isArray(obj.workouts)) ? obj.workouts : null);
+
+        if (mapSource) {
+          Object.keys(mapSource).forEach(rawLbl => {
+            const lbl = String(rawLbl || '').trim().slice(0, 60);
+            const list = Array.isArray(mapSource[rawLbl]) ? mapSource[rawLbl] : [];
+            if (!lbl || list.length === 0) return;
+            const normList = [];
+            list.forEach((item, idx) => {
+              const norm = normalizeExerciseEntry(item, idx + 1);
+              if (norm) normList.push(norm);
+            });
+            if (normList.length > 0) {
+              program[lbl] = normList;
+              if (labels.indexOf(lbl) === -1) labels.push(lbl);
+              exerciseCount += normList.length;
+            }
+          });
+        } else if (Array.isArray(obj.exercises)) {
+          obj.exercises.forEach(item => {
+            if (!item || typeof item !== 'object') return;
+            const lbl = String(item.workoutLabel || item.workout_label || 'Full Body A').trim().slice(0, 60);
+            if (!lbl) return;
+            if (!program[lbl]) {
+              program[lbl] = [];
+              if (labels.indexOf(lbl) === -1) labels.push(lbl);
+            }
+            const norm = normalizeExerciseEntry(item, program[lbl].length + 1);
+            if (norm) {
+              program[lbl].push(norm);
+              exerciseCount += 1;
+            }
+          });
+        }
+
+        if (exerciseCount === 0) {
+          return { ok: false, error: 'V importe sa nenašli žiadne cviky.' };
+        }
+        const declaredLabels = normalizeLabels(obj.workoutLabels || obj.workout_labels);
+        const mergedLabels = declaredLabels.concat(labels).filter((v, i, a) => a.indexOf(v) === i);
+        const splitName = String(obj.split || obj.trainingSplit || obj.training_split || '').trim().slice(0, 60);
+        return {
+          ok: true,
+          split: splitName || null,
+          workoutLabels: mergedLabels.length > 0 ? mergedLabels : labels,
+          program: program,
+          exerciseCount: exerciseCount
+        };
+      } catch (_) {
+        return { ok: false, error: 'Neplatný JSON zápis v bloku KROKY_PROGRAM_V1.' };
+      }
+    }
+
+    // 2. Textový riadkový formát začínajúci KROKY_PROGRAM_V1
+    const lines = cleaned.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+    if (lines.length < 2 || !/^KROKY_PROGRAM_V1\b/i.test(lines[0])) {
+      return { ok: false, error: 'Plán musí začínať hlavičkou KROKY_PROGRAM_V1.' };
+    }
+
+    const program = {};
+    const labels = [];
+    let splitName = '';
+    let exerciseCount = 0;
+
+    for (let i = 1; i < lines.length; i++) {
+      const line = lines[i];
+      if (/^#/.test(line)) continue;
+      const splitMatch = line.match(/^SPLIT\s*:\s*(.+)$/i);
+      if (splitMatch) {
+        splitName = splitMatch[1].trim().slice(0, 60);
+        continue;
+      }
+      const parts = line.split('|').map(p => p.trim());
+      if (parts.length < 2) continue;
+      const lbl = parts[0].slice(0, 60);
+      const exName = parts[1].slice(0, 80);
+      if (!lbl || !exName) continue;
+      if (!program[lbl]) {
+        program[lbl] = [];
+        if (labels.indexOf(lbl) === -1) labels.push(lbl);
+      }
+      const norm = normalizeExerciseEntry({
+        exerciseName: exName,
+        targetSets: parts[2] || 3,
+        targetReps: parts[3] || '',
+        restSec: parts[4] || 90,
+        warmupRule: parts[5] || '',
+        muscleGroup: parts[6] || '',
+        equipment: parts[7] || '',
+        equipmentSetting: parts[8] || ''
+      }, program[lbl].length + 1);
+      if (norm) {
+        program[lbl].push(norm);
+        exerciseCount += 1;
+      }
+    }
+
+    if (exerciseCount === 0) {
+      return { ok: false, error: 'Pod hlavičkou KROKY_PROGRAM_V1 sa nenašiel žiadny cvik.' };
+    }
+
+    return {
+      ok: true,
+      split: splitName || null,
+      workoutLabels: labels,
+      program: program,
+      exerciseCount: exerciseCount
+    };
+  }
+
   function selectWorkoutLabel(nextLabel, forceRebuild) {
     const clean = typeof nextLabel === 'string' ? nextLabel.trim().slice(0, 60) : '';
     if (!clean) return;
@@ -804,10 +976,10 @@
       expandedSetKeys = {};
       expandedSettingKeys = {};
       expandedNoteKeys = {};
+      expandedWarmupKeys = {};
       currentExIdx = 0;
       saveStore();
     }
-    customRowOpen = false;
     render();
   }
 
@@ -893,10 +1065,6 @@
     ui.viewToggleBtn.classList.toggle('active', isStep);
     ui.viewToggleBtn.setAttribute('aria-pressed', isStep ? 'true' : 'false');
 
-    ui.toolsToggleBtn.classList.toggle('active', toolsOpen);
-    ui.toolsToggleBtn.setAttribute('aria-expanded', toolsOpen ? 'true' : 'false');
-    ui.toolsPanel.hidden = !toolsOpen;
-
     ui.soundToggleBtn.classList.toggle('active', prefs.soundOn);
     ui.soundToggleBtn.setAttribute('aria-pressed', prefs.soundOn ? 'true' : 'false');
     ui.soundToggleBtn.textContent = prefs.soundOn ? 'Audio: Zap' : 'Audio: Vyp';
@@ -929,6 +1097,89 @@
     ui.weightStepBtn.textContent = 'Krok: ±' + formatLoad(getWeightStep()) + ' kg';
   }
 
+  function setImportStatus(kind, msg) {
+    if (!ui || !ui.importStatus) return;
+    if (!msg) {
+      ui.importStatus.hidden = true;
+      ui.importStatus.textContent = '';
+      ui.importStatus.className = 'training-manage-status';
+      return;
+    }
+    ui.importStatus.hidden = false;
+    ui.importStatus.textContent = msg;
+    ui.importStatus.className = 'training-manage-status' + (kind ? ' is-' + kind : '');
+  }
+
+  function openManageModal() {
+    if (!ui || !ui.manageModalBackdrop) return;
+    manageModalOpen = true;
+    const draft = getOrCreateDraft(getActiveDateKey());
+    if (ui.splitInput) ui.splitInput.value = store.trainingSplit || '';
+    if (ui.labelsInput) ui.labelsInput.value = getWorkoutChipLabels().join(', ');
+    if (ui.customInput) {
+      const labels = getWorkoutChipLabels();
+      ui.customInput.value = labels.indexOf(draft.workoutLabel) === -1 ? draft.workoutLabel : '';
+    }
+    setImportStatus('', '');
+    renderToolsPanel();
+    ui.manageModalBackdrop.hidden = false;
+  }
+
+  function closeManageModal() {
+    if (!ui || !ui.manageModalBackdrop || ui.manageModalBackdrop.hidden) return;
+    manageModalOpen = false;
+    ui.manageModalBackdrop.hidden = true;
+  }
+
+  function handleImportProgram() {
+    if (!ui || !ui.importInput) return;
+    const res = parseKrokyProgramV1(ui.importInput.value);
+    if (!res.ok) {
+      setImportStatus('error', res.error);
+      return;
+    }
+    store.program = res.program;
+    if (res.split) store.trainingSplit = res.split;
+    if (Array.isArray(res.workoutLabels) && res.workoutLabels.length > 0) {
+      store.workoutLabels = res.workoutLabels.slice();
+    }
+    const dateKey = getActiveDateKey();
+    const curDraft = store.drafts[dateKey];
+    const targetLabel = (curDraft && res.program[curDraft.workoutLabel])
+      ? curDraft.workoutLabel
+      : res.workoutLabels[0];
+    if (!curDraft || !hasEnteredData(curDraft)) {
+      store.drafts[dateKey] = {
+        sessionId: (curDraft && curDraft.sessionId) || genSessionId(dateKey),
+        workoutLabel: targetLabel,
+        exercises: buildExercisesFromProgram(targetLabel),
+        updatedAt: Date.now()
+      };
+      currentExIdx = 0;
+    }
+    saveStore();
+    if (ui.splitInput) ui.splitInput.value = store.trainingSplit || '';
+    if (ui.labelsInput) ui.labelsInput.value = getWorkoutChipLabels().join(', ');
+    setImportStatus('ok', 'Importované: ' + res.exerciseCount + ' cvikov (' + res.workoutLabels.join(', ') + ').');
+    const app = getApp();
+    if (app) app.showToast('Plán KROKY_PROGRAM_V1 importovaný');
+    vibrateIfAllowed(10);
+    render();
+  }
+
+  function handleSaveSplitConfig() {
+    if (!ui) return;
+    const nextSplit = ui.splitInput ? ui.splitInput.value.trim().slice(0, 60) : '';
+    const nextLabels = ui.labelsInput ? normalizeLabels(ui.labelsInput.value) : [];
+    if (nextSplit) store.trainingSplit = nextSplit;
+    if (nextLabels.length > 0) store.workoutLabels = nextLabels;
+    saveStore();
+    vibrateIfAllowed(8);
+    const app = getApp();
+    if (app) app.showToast('Split a jednotky uložené');
+    render();
+  }
+
   function renderStepNav(draft) {
     if (!ui || !ui.stepNav || !ui.stepBar) return;
     const exercises = (draft && Array.isArray(draft.exercises)) ? draft.exercises : [];
@@ -944,7 +1195,7 @@
     if (currentExIdx < 0) currentExIdx = 0;
 
     const prog = computeProgressStats(draft);
-    ui.stepNav.hidden = false;
+    ui.stepNav.hidden = total <= 1;
     ui.stepCounter.textContent = (currentExIdx + 1) + ' / ' + total;
     ui.stepPctBadge.textContent = prog.pct + '%';
     const offset = round1(RING_CIRCUMFERENCE * (1 - prog.pct / 100));
@@ -1012,13 +1263,16 @@
   }
 
   function renderWorkoutChips(draft) {
-    const labels = getWorkoutChipLabels();
+    const labels = getWorkoutChipLabels().slice();
+    if (draft.workoutLabel && labels.indexOf(draft.workoutLabel) === -1) {
+      labels.push(draft.workoutLabel);
+    }
     ui.workoutChips.textContent = '';
 
     labels.forEach(lbl => {
       const btn = document.createElement('button');
       btn.type = 'button';
-      const active = draft.workoutLabel === lbl && !customRowOpen;
+      const active = draft.workoutLabel === lbl;
       btn.className = 'training-chip-btn' + (active ? ' active' : '');
       btn.setAttribute('aria-pressed', active ? 'true' : 'false');
       btn.textContent = lbl;
@@ -1028,24 +1282,6 @@
       });
       ui.workoutChips.appendChild(btn);
     });
-
-    const isCustomActive = customRowOpen || labels.indexOf(draft.workoutLabel) === -1;
-    const customBtn = document.createElement('button');
-    customBtn.type = 'button';
-    customBtn.className = 'training-chip-btn is-custom' + (isCustomActive ? ' active' : '');
-    customBtn.setAttribute('aria-pressed', isCustomActive ? 'true' : 'false');
-    customBtn.textContent = labels.indexOf(draft.workoutLabel) === -1 ? draft.workoutLabel : '+ Vlastná';
-    customBtn.addEventListener('click', () => {
-      customRowOpen = !customRowOpen;
-      ui.customRow.hidden = !customRowOpen;
-      if (customRowOpen) {
-        ui.customInput.value = labels.indexOf(draft.workoutLabel) === -1 ? draft.workoutLabel : '';
-        ui.customInput.focus();
-      }
-      renderWorkoutChips(draft);
-    });
-    ui.workoutChips.appendChild(customBtn);
-    ui.customRow.hidden = !customRowOpen;
   }
 
   function buildExerciseMetaLine(ex) {
@@ -1458,8 +1694,35 @@
       }
       card.appendChild(settingWrap);
 
-      // Odhad + W1–W4 kalkulačka rozcvičky
-      card.appendChild(renderWarmupCalculator(ex, draft, hist));
+      // Voliteľné rozcvičenie / ramping (zbaliteľné, nikdy neblokuje uloženie)
+      const warmupDetails = document.createElement('details');
+      warmupDetails.className = 'warmup-details';
+      warmupDetails.open = Boolean(expandedWarmupKeys[ex.uid]);
+      const warmupSummary = document.createElement('summary');
+      warmupSummary.className = 'warmup-details-summary';
+      const warmupTitleSpan = document.createElement('span');
+      warmupTitleSpan.textContent = 'Rozcvička / ramping (voliteľné)';
+      const warmupSpecsCount = getWarmupSpec(ex).length;
+      const warmupDoneCount = ex.warmupDone
+        ? Object.keys(ex.warmupDone).filter(k => ex.warmupDone[k]).length
+        : 0;
+      const warmupMetaSpan = document.createElement('span');
+      warmupMetaSpan.className = 'warmup-details-summary-meta';
+      if (warmupSpecsCount > 0 && warmupDoneCount > 0) {
+        warmupMetaSpan.textContent = warmupDoneCount + '/' + warmupSpecsCount + ' ✓';
+      } else if (ex.estWeight) {
+        warmupMetaSpan.textContent = 'Odhad ' + ex.estWeight + ' kg';
+      } else {
+        warmupMetaSpan.textContent = 'Otvoriť';
+      }
+      warmupSummary.appendChild(warmupTitleSpan);
+      warmupSummary.appendChild(warmupMetaSpan);
+      warmupDetails.appendChild(warmupSummary);
+      warmupDetails.appendChild(renderWarmupCalculator(ex, draft, hist));
+      warmupDetails.addEventListener('toggle', () => {
+        expandedWarmupKeys[ex.uid] = warmupDetails.open;
+      });
+      card.appendChild(warmupDetails);
 
       // Zoznam sérií (2-riadkový ergonomický layout pre 360px bez overflow)
       const setList = document.createElement('div');
@@ -1884,30 +2147,40 @@
     const profile = getActivityProfile();
     const isGym = profile === 'gym';
     const isSimpleActivity = profile === 'home_light' || profile === 'other_sport';
+    const app = getApp();
+    const dateKey = getActiveDateKey();
 
     if (ui.gymWrap) ui.gymWrap.hidden = !isGym;
     if (ui.activityFormWrap) ui.activityFormWrap.hidden = !isSimpleActivity;
+    if (ui.manageBtn) ui.manageBtn.hidden = !isGym;
+    if (ui.dateLabel) {
+      const dateStr = (app && /^\d{4}-\d{2}-\d{2}$/.test(dateKey)) ? app.formatShortDate(dateKey) : dateKey;
+      ui.dateLabel.textContent = (isGym ? 'Tréning' : 'Pohyb') + (dateStr ? ' · ' + dateStr : '');
+    }
+    if (ui.backPill) {
+      const stepsOn = !app || typeof app.isModuleEnabled !== 'function' || app.isModuleEnabled('steps');
+      ui.backPill.textContent = stepsOn ? '← Kroky' : '← Deň';
+      ui.backPill.setAttribute('aria-label', stepsOn ? 'Späť na Kroky' : 'Späť na Deň');
+    }
 
     if (!isGym && (timer.active || timer.doneFlash)) {
       stopRestTimer();
     }
 
     if (isSimpleActivity) {
+      closeManageModal();
       syncWakeLock();
       renderActivityForm();
       return;
     }
 
     if (!isGym) {
+      closeManageModal();
       syncWakeLock();
       return;
     }
 
-    const app = getApp();
-    const dateKey = getActiveDateKey();
     const draft = getOrCreateDraft(dateKey);
-
-    ui.dateLabel.textContent = (app && /^\d{4}-\d{2}-\d{2}$/.test(dateKey)) ? app.formatShortDate(dateKey) : dateKey;
 
     const metaParts = [];
     if (store.trainingSplit) metaParts.push(store.trainingSplit);
@@ -2536,7 +2809,7 @@
     expandedSetKeys = {};
     expandedSettingKeys = {};
     expandedNoteKeys = {};
-    customRowOpen = false;
+    expandedWarmupKeys = {};
     currentExIdx = 0;
     setActivityStatus('', '');
     render();
@@ -2576,12 +2849,13 @@
     activityStatusKind = '';
     activityStatusText = '';
     showRetry = false;
-    customRowOpen = false;
-    toolsOpen = false;
+    closeManageModal();
+    manageModalOpen = false;
     currentExIdx = 0;
     expandedSetKeys = {};
     expandedSettingKeys = {};
     expandedNoteKeys = {};
+    expandedWarmupKeys = {};
     store = defaultStore();
     try {
       localStorage.removeItem(STORAGE_TRAINING_KEY);
@@ -2609,9 +2883,19 @@
       activityStatusText: document.getElementById('activityStatusText'),
       activityCurrentCard: document.getElementById('activityCurrentCard'),
       activitySavedSummary: document.getElementById('activitySavedSummary'),
+      backPill: document.getElementById('trainingBackPill'),
+      manageBtn: document.getElementById('trainingManageBtn'),
+      manageModalBackdrop: document.getElementById('trainingManageModalBackdrop'),
+      manageCloseBtn: document.getElementById('trainingManageCloseBtn'),
+      importInput: document.getElementById('trainingImportInput'),
+      importApplyBtn: document.getElementById('trainingImportApplyBtn'),
+      importExampleBtn: document.getElementById('trainingImportExampleBtn'),
+      importStatus: document.getElementById('trainingImportStatus'),
+      splitInput: document.getElementById('trainingSplitInput'),
+      labelsInput: document.getElementById('trainingLabelsInput'),
+      splitSaveBtn: document.getElementById('trainingSplitSaveBtn'),
       dateLabel: document.getElementById('trainingDateLabel'),
       viewToggleBtn: document.getElementById('trainingViewToggleBtn'),
-      toolsToggleBtn: document.getElementById('trainingToolsToggleBtn'),
       toolsPanel: document.getElementById('trainingToolsPanel'),
       soundToggleBtn: document.getElementById('trainingSoundToggleBtn'),
       vibrateToggleBtn: document.getElementById('trainingVibrateToggleBtn'),
@@ -2665,7 +2949,69 @@
       timerCancelBtn: document.getElementById('restTimerCancelBtn')
     };
 
-    // Header & nástroje
+    // Horná lišta (jediná návratová pilulka ← Kroky + sekundárny modál správy)
+    if (ui.backPill) {
+      ui.backPill.addEventListener('click', () => {
+        vibrateIfAllowed(6);
+        closeManageModal();
+        const app = getApp();
+        if (app && typeof app.switchTab === 'function') {
+          const targetTab = (typeof app.isModuleEnabled === 'function' && app.isModuleEnabled('steps')) ? 'steps' : 'day';
+          app.switchTab(targetTab);
+        }
+      });
+    }
+
+    if (ui.manageBtn) {
+      ui.manageBtn.addEventListener('click', () => {
+        vibrateIfAllowed(6);
+        openManageModal();
+      });
+    }
+
+    if (ui.manageCloseBtn) {
+      ui.manageCloseBtn.addEventListener('click', () => {
+        vibrateIfAllowed(6);
+        closeManageModal();
+      });
+    }
+
+    if (ui.manageModalBackdrop) {
+      ui.manageModalBackdrop.addEventListener('click', e => {
+        if (e.target === ui.manageModalBackdrop) closeManageModal();
+      });
+    }
+
+    document.addEventListener('keydown', e => {
+      if (e.key === 'Escape' && manageModalOpen) {
+        closeManageModal();
+      }
+    });
+
+    if (ui.importExampleBtn) {
+      ui.importExampleBtn.addEventListener('click', () => {
+        if (!ui.importInput) return;
+        ui.importInput.value = [
+          'KROKY_PROGRAM_V1',
+          'SPLIT: Full Body',
+          'Full Body A | Drep s činkou | 3 | 6-8 | 150 | Full ramp',
+          'Full Body A | Tlak na lavičke | 3 | 8-10 | 120 | 2x aklim',
+          'Full Body B | Rumunský mŕtvy ťah | 3 | 8-10 | 150 | Full ramp',
+          'Full Body B | Príťahy kladky v sede | 3 | 10-12 | 90 | 1x aklim'
+        ].join('\n');
+        setImportStatus('', '');
+      });
+    }
+
+    if (ui.importApplyBtn) {
+      ui.importApplyBtn.addEventListener('click', handleImportProgram);
+    }
+
+    if (ui.splitSaveBtn) {
+      ui.splitSaveBtn.addEventListener('click', handleSaveSplitConfig);
+    }
+
+    // Zobrazenie a nástroje časovača (v sekundárnom modáli)
     ui.viewToggleBtn.addEventListener('click', () => {
       const prefs = getPrefs();
       prefs.stepViewMode = prefs.stepViewMode === 'step' ? 'all' : 'step';
@@ -2675,12 +3021,6 @@
       renderToolsPanel();
       renderExercises(draft);
       renderStepNav(draft);
-    });
-
-    ui.toolsToggleBtn.addEventListener('click', () => {
-      toolsOpen = !toolsOpen;
-      vibrateIfAllowed(6);
-      renderToolsPanel();
     });
 
     ui.soundToggleBtn.addEventListener('click', () => {
@@ -2800,6 +3140,7 @@
         return;
       }
       selectWorkoutLabel(val, false);
+      closeManageModal();
     });
 
     ui.customInput.addEventListener('keydown', e => {
@@ -2918,7 +3259,8 @@
     onDateChanged: onDateChanged,
     onRefresh: onRefresh,
     onProfileUpdated: onProfileUpdated,
-    onConfigCleared: onConfigCleared
+    onConfigCleared: onConfigCleared,
+    parseKrokyProgramV1: parseKrokyProgramV1
   };
 
   if (document.readyState === 'loading') {

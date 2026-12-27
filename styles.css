@@ -4402,3 +4402,220 @@ body.editor-open .toast.show {
     padding: 7px 8px;
   }
 }
+
+/* Čistá horná lišta tréningu (jediná návratová pilulka ← Kroky + sekundárna akcia) */
+.training-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+  width: 100%;
+  padding: 2px 0;
+}
+
+.training-back-pill {
+  min-height: 38px;
+  padding: 0 13px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--ink);
+  border-radius: 999px;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+  touch-action: manipulation;
+  white-space: nowrap;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.training-back-pill:active {
+  transform: scale(0.96);
+  background: var(--surface-subtle);
+}
+
+.training-topbar-meta {
+  flex: 1 1 auto;
+  min-width: 0;
+  text-align: center;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.training-manage-btn {
+  min-height: 38px;
+  padding: 0 11px;
+  font-size: 12.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+/* Zbaliteľné voliteľné rozcvičenie / ramping v karte cviku */
+.warmup-details {
+  width: 100%;
+  min-width: 0;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  border-radius: 11px;
+  overflow: hidden;
+}
+
+.warmup-details-summary {
+  list-style: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 36px;
+  padding: 6px 9px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-muted);
+  cursor: pointer;
+  touch-action: manipulation;
+  user-select: none;
+}
+
+.warmup-details-summary::-webkit-details-marker {
+  display: none;
+}
+
+.warmup-details-summary-meta {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--accent);
+  white-space: nowrap;
+}
+
+.warmup-details .warmup-box {
+  border: none;
+  border-top: 1px solid var(--border);
+  border-radius: 0;
+  background: var(--bg);
+}
+
+/* Sekundárny modál tréningu (KROKY_PROGRAM_V1, split, časovač) */
+.training-manage-sheet {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-height: 90%;
+  overflow: hidden;
+  padding: 14px;
+}
+
+.training-manage-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  overflow-y: auto;
+  overflow-x: hidden;
+  min-height: 0;
+  flex: 1 1 auto;
+  padding-right: 1px;
+}
+
+.training-manage-section {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  border-radius: 12px;
+  padding: 10px;
+  min-width: 0;
+}
+
+.training-manage-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.training-manage-section-title {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--ink);
+  min-width: 0;
+}
+
+.training-manage-mini-btn {
+  min-height: 32px;
+  padding: 0 9px;
+  font-size: 12px;
+  font-weight: 600;
+  flex-shrink: 0;
+}
+
+.training-manage-mini-btn.active {
+  background: var(--ink);
+  border-color: var(--ink);
+  color: #FFFFFF;
+}
+
+.training-import-textarea {
+  min-height: 92px;
+  padding: 8px 10px;
+  font-size: 12.5px;
+  line-height: 1.35;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  resize: vertical;
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+}
+
+.training-manage-input {
+  min-height: 40px;
+  padding: 8px 10px;
+  font-size: 14px;
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+}
+
+.training-manage-action-btn {
+  width: 100%;
+  min-height: 42px;
+  font-size: 13.5px;
+}
+
+.training-manage-status {
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--ink);
+  border-radius: var(--radius-sm);
+  padding: 7px 9px;
+  font-size: 12px;
+  line-height: 1.35;
+}
+
+.training-manage-status.is-ok {
+  background: var(--accent-soft);
+  border-color: #9BC3B1;
+  color: var(--accent);
+}
+
+.training-manage-status.is-error {
+  background: var(--danger-bg);
+  border-color: #F2C9C5;
+  color: var(--danger);
+}
+
+.training-manage-section .training-tools-panel {
+  border: none;
+  background: transparent;
+  padding: 0;
+  margin-bottom: 0;
+}

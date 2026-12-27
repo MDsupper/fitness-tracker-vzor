@@ -221,6 +221,7 @@ const el = {
 
   appScroll: document.getElementById('appScroll'),
   appView: document.getElementById('appView'),
+  appTopbar: document.getElementById('appTopbar'),
   statusDot: document.getElementById('statusDot'),
   statusText: document.getElementById('statusText'),
   clientLabel: document.getElementById('clientLabel'),
@@ -1948,6 +1949,9 @@ function render() {
   el.panelSteps.hidden = !isSteps;
   el.panelDay.hidden = !isDay;
   if (el.panelTraining) el.panelTraining.hidden = !isTraining;
+  if (el.appTopbar) el.appTopbar.hidden = isTraining;
+  if (el.dateSegmented) el.dateSegmented.hidden = isTraining;
+  document.body.classList.toggle('is-training-mode', isTraining);
 
   el.navSteps.classList.toggle('active', isSteps);
   el.navDay.classList.toggle('active', isDay);
@@ -5721,6 +5725,7 @@ window.KrokyApp = {
   formatNum,
   formatWeight,
   formatShortDate,
+  switchTab,
   render
 };
 
