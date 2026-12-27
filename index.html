@@ -62,6 +62,37 @@
               <button class="btn-ghost" id="setupCancelBtn" type="button" hidden>Späť</button>
               <button class="btn-danger-ghost" id="setupClearBtn" type="button" hidden>Vymazať uložený token z mobilu</button>
             </form>
+
+            <section class="setup-backup-section" id="setupConfigBackupSection" aria-label="Záloha a obnovenie konfigurácie">
+              <div class="setup-backup-head">
+                <h2 class="setup-backup-title">Záloha konfigurácie (Config)</h2>
+                <p class="setup-backup-sub">Exportuje iba profil a ciele bez URL, tokenu a histórie Data/Sets.</p>
+              </div>
+              <div class="setup-backup-actions">
+                <button class="btn-ghost setup-backup-btn" id="configExportBtn" type="button">Exportovať konfiguráciu</button>
+                <button class="btn-ghost setup-backup-btn" id="configCopyBtn" type="button">Kopírovať JSON</button>
+              </div>
+              <div class="setup-backup-restore">
+                <input id="configImportFileInput" type="file" accept=".json,application/json" aria-label="Vybrať JSON súbor konfigurácie" hidden>
+                <button class="btn-ghost setup-backup-btn" id="configImportFileBtn" type="button">Obnoviť zo súboru (.json)</button>
+                <details class="onb-advanced" id="configImportPasteDetails">
+                  <summary class="onb-advanced-summary">Obnoviť vložením JSON textu</summary>
+                  <div class="onb-advanced-body">
+                    <textarea
+                      class="manual-input setup-backup-textarea"
+                      id="configImportTextarea"
+                      rows="4"
+                      placeholder="Vlož exportovaný JSON snapshot konfigurácie"
+                      autocomplete="off"
+                      spellcheck="false"
+                      aria-label="JSON snapshot konfigurácie na obnovenie"
+                    ></textarea>
+                    <button class="btn-solid setup-backup-apply-btn" id="configImportApplyBtn" type="button">Obnoviť konfiguráciu</button>
+                  </div>
+                </details>
+              </div>
+              <div class="onb-sync-status" id="configBackupStatus" role="status" aria-live="polite" hidden></div>
+            </section>
           </section>
 
           <!-- Hlavná aplikácia -->

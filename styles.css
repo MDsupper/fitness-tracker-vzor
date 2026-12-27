@@ -793,6 +793,72 @@ body.setup-open .app-scroll {
   border-radius: var(--radius-sm);
 }
 
+.setup-backup-section {
+  margin-top: 20px;
+  padding-top: 18px;
+  border-top: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.setup-backup-head {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.setup-backup-title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.setup-backup-sub {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.4;
+  color: var(--ink-muted);
+}
+
+.setup-backup-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.setup-backup-btn {
+  min-height: 44px;
+  padding: 10px 10px;
+  font-size: 13.5px;
+  width: 100%;
+}
+
+.setup-backup-restore {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.setup-backup-textarea {
+  width: 100%;
+  min-height: 92px;
+  padding: 9px 10px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.4;
+  resize: vertical;
+  box-sizing: border-box;
+}
+
+.setup-backup-apply-btn {
+  min-height: 44px;
+  padding: 10px 12px;
+  font-size: 14px;
+  width: 100%;
+}
+
 .btn-solid,
 .btn-ghost,
 .btn-danger-ghost {

@@ -232,6 +232,13 @@ const el = {
   setupModulesBtn: document.getElementById('setupModulesBtn'),
   setupCancelBtn: document.getElementById('setupCancelBtn'),
   setupClearBtn: document.getElementById('setupClearBtn'),
+  configExportBtn: document.getElementById('configExportBtn'),
+  configCopyBtn: document.getElementById('configCopyBtn'),
+  configImportFileInput: document.getElementById('configImportFileInput'),
+  configImportFileBtn: document.getElementById('configImportFileBtn'),
+  configImportTextarea: document.getElementById('configImportTextarea'),
+  configImportApplyBtn: document.getElementById('configImportApplyBtn'),
+  configBackupStatus: document.getElementById('configBackupStatus'),
 
   appScroll: document.getElementById('appScroll'),
   appView: document.getElementById('appView'),
@@ -1083,6 +1090,152 @@ function isConfigUnpopulated(data) {
     Boolean(normalizeSex(data.sex))
   );
   return !hasLabel && !hasExtras;
+}
+
+function buildConfigSnapshotExport(srcState) {
+  const s = srcState && typeof srcState === 'object' ? srcState : {};
+  const goals = s.goals && typeof s.goals === 'object' ? s.goals : {};
+  const fallbackMods = ['steps', 'weight', 'sleep', 'training', 'kcal', 'retention_flags', 'navel_cm'];
+  const enabledMods = sanitizeEnabledModulesStrict(
+    Array.isArray(s.enabledModules) ? s.enabledModules : fallbackMods
+  );
+  const rawSteps = toFiniteOrNull(goals.steps) !== null ? toFiniteOrNull(goals.steps) : toFiniteOrNull(s.goal);
+  const rawKcal = toFiniteOrNull(goals.kcal);
+  const rawProtein = toFiniteOrNull(goals.proteinG);
+  const rawMaxSteps = toFiniteOrNull(s.maxSteps);
+  const rawHeight = toFiniteOrNull(s.heightCm);
+  const rawBirthYear = toFiniteOrNull(s.birthYear);
+  const rawMaint = toFiniteOrNull(s.maintenanceKcal);
+  const rawProtMin = toFiniteOrNull(s.proteinMinG);
+  const rawProtMax = toFiniteOrNull(s.proteinMaxG);
+  const rawLunchWeek = toFiniteOrNull(s.restaurantLunchPerWeek);
+  const rawAdherence = toFiniteOrNull(s.adherenceMinDays14);
+  const rawWorkouts = toFiniteOrNull(s.plannedWorkoutsPerWeek);
+
+  const workoutLabelsArr = Array.isArray(s.workoutLabels)
+    ? s.workoutLabels.map(x => (typeof x === 'string' ? x.trim().slice(0, 60) : '')).filter(Boolean)
+    : (typeof s.workoutLabels === 'string'
+      ? s.workoutLabels.split(',').map(x => x.trim().slice(0, 60)).filter(Boolean)
+      : []);
+
+  // Striktne len povolené polia Config (nikdy apiUrl, token, Data, Sets ani Body_Measures)
+  const configObj = {
+    client_label: typeof s.clientLabel === 'string' ? s.clientLabel.trim().slice(0, 60) : '',
+    goal_type: normalizeEnumOrNull(s.goalType, ALLOWED_GOAL_TYPES) || 'rekompozicia',
+    start_weight_kg: toFiniteOrNull(s.startWeightKg),
+    target_weight_kg: toFiniteOrNull(s.targetWeightKg),
+    height_cm: rawHeight !== null ? Math.round(rawHeight) : null,
+    birth_year: rawBirthYear !== null ? Math.round(rawBirthYear) : null,
+    sex: normalizeSex(s.sex),
+    goal_steps: rawSteps !== null ? Math.round(rawSteps) : 10000,
+    max_steps: rawMaxSteps !== null ? Math.round(rawMaxSteps) : 100000,
+    goal_kcal: rawKcal !== null ? Math.round(rawKcal) : null,
+    maintenance_kcal: rawMaint !== null ? Math.round(rawMaint) : null,
+    goal_protein_g: rawProtein !== null ? Math.round(rawProtein) : null,
+    protein_min_g: rawProtMin !== null ? Math.round(rawProtMin) : null,
+    protein_max_g: rawProtMax !== null ? Math.round(rawProtMax) : null,
+    enabled_modules: enabledMods.length > 0 ? enabledMods : fallbackMods.slice(),
+    moduleOrder: normalizeModuleOrder(s.moduleOrder),
+    meal_structure: normalizeEnumOrNull(s.mealStructure, ALLOWED_MEAL_STRUCTURES) || 'hybrid_anchors',
+    diet_mode: normalizeEnumOrNull(s.dietMode, ALLOWED_DIET_MODES) || 'flat',
+    activity_profile: normalizeEnumOrNull(s.activityProfile, ALLOWED_ACTIVITY_PROFILES) || 'steps_only',
+    restaurant_lunch_mode: normalizeEnumOrNull(s.restaurantLunchMode, ['none', 'occasional', 'regular']) || 'none',
+    restaurant_lunch_per_week: rawLunchWeek !== null ? Math.max(0, Math.min(14, Math.round(rawLunchWeek))) : 0,
+    adherence_min_days_14: rawAdherence !== null ? Math.max(1, Math.min(14, Math.round(rawAdherence))) : 11,
+    whey_available: Boolean(s.wheyAvailable),
+    planned_workouts_per_week: rawWorkouts !== null ? Math.max(0, Math.min(14, Math.round(rawWorkouts))) : 3,
+    training_split: typeof s.trainingSplit === 'string' && s.trainingSplit.trim() ? s.trainingSplit.trim().slice(0, 60) : 'Full Body',
+    workout_labels: workoutLabelsArr.length > 0 ? workoutLabelsArr.join(', ') : '',
+    coach_tone: normalizeEnumOrNull(s.coachTone, ALLOWED_COACH_TONES) || 'kombinovany',
+    report_folder_id: typeof s.reportFolderId === 'string' ? s.reportFolderId.trim().slice(0, 128) : '',
+    report_email: typeof s.reportEmail === 'string' ? s.reportEmail.trim().slice(0, 120) : ''
+  };
+
+  return {
+    schema_version: 'kroky_config_v1',
+    saved_at: new Date().toISOString(),
+    config: configObj
+  };
+}
+
+function parseConfigSnapshotImport(rawInput, maxStepsCap) {
+  let parsed = null;
+  if (typeof rawInput === 'string') {
+    const trimmed = rawInput.trim();
+    if (!trimmed) {
+      return { ok: false, error: 'Vlož JSON snapshot konfigurácie alebo vyber .json súbor.' };
+    }
+    try {
+      parsed = JSON.parse(trimmed);
+    } catch (_) {
+      return { ok: false, error: 'Neplatný JSON formát súboru konfigurácie.' };
+    }
+  } else if (rawInput && typeof rawInput === 'object' && !Array.isArray(rawInput)) {
+    parsed = rawInput;
+  } else {
+    return { ok: false, error: 'Neplatný vstup pre obnovenie konfigurácie.' };
+  }
+
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    return { ok: false, error: 'Snapshot konfigurácie musí byť JSON objekt.' };
+  }
+
+  let sourceObj = parsed;
+  if (Object.prototype.hasOwnProperty.call(parsed, 'config')) {
+    if (!parsed.config || typeof parsed.config !== 'object' || Array.isArray(parsed.config)) {
+      return { ok: false, error: 'Pole "config" v JSON snapshotu musí byť objekt.' };
+    }
+    sourceObj = parsed.config;
+  }
+
+  const aliasToCanonical = {
+    goal: 'goal_type',
+    steps: 'goal_steps',
+    meal_mode: 'meal_structure'
+  };
+  const filteredInput = {};
+  const ignoredKeys = [];
+  const rawKeys = Object.keys(sourceObj);
+
+  for (let i = 0; i < rawKeys.length; i++) {
+    const k = rawKeys[i];
+    if (FORBIDDEN_CONFIG_KEYS.indexOf(k) !== -1) {
+      ignoredKeys.push(k);
+      continue;
+    }
+    const mappedKey = aliasToCanonical[k] || k;
+    if (ALLOWED_CLIENT_CONFIG_KEYS.indexOf(mappedKey) === -1) {
+      ignoredKeys.push(k);
+      continue;
+    }
+    const v = sourceObj[k];
+    // Neprítomné alebo prázdne polia nikdy potichu nevypínajú enabled_modules ani nemažú existujúce ciele
+    if (v === null || v === undefined) continue;
+    if (typeof v === 'string' && !v.trim()) continue;
+    if (Array.isArray(v) && v.length === 0) continue;
+
+    filteredInput[k] = v;
+  }
+
+  const patch = buildSafeSetConfigPatch(filteredInput, maxStepsCap);
+  const appliedKeys = Object.keys(patch);
+  if (appliedKeys.length === 0) {
+    return {
+      ok: false,
+      error: 'V JSON sa nenašli žiadne platné konfiguračné polia na obnovenie.',
+      ignoredKeys: ignoredKeys
+    };
+  }
+
+  return {
+    ok: true,
+    schemaVersion: typeof parsed.schema_version === 'string' ? parsed.schema_version.trim() : null,
+    savedAt: typeof parsed.saved_at === 'string' ? parsed.saved_at.trim() : null,
+    patch: patch,
+    appliedKeys: appliedKeys,
+    appliedCount: appliedKeys.length,
+    ignoredKeys: ignoredKeys
+  };
 }
 
 function parseLunchFlags(raw) {
@@ -5032,6 +5185,134 @@ function applyOnboardingPatchLocally(safePatch) {
   }
 }
 
+function setConfigBackupStatus(kind, message) {
+  if (!el.configBackupStatus) return;
+  if (!message) {
+    el.configBackupStatus.hidden = true;
+    el.configBackupStatus.textContent = '';
+    el.configBackupStatus.className = 'onb-sync-status';
+    return;
+  }
+  el.configBackupStatus.hidden = false;
+  el.configBackupStatus.textContent = message;
+  el.configBackupStatus.className = 'onb-sync-status' + (kind ? ' is-' + kind : '');
+}
+
+function handleExportConfigJson() {
+  const snapshot = buildConfigSnapshotExport(state);
+  const jsonText = JSON.stringify(snapshot, null, 2);
+  const datePart = (state.todayKey || getLocalTodayKey() || 'snapshot').replace(/[^0-9-]/g, '');
+  const filename = 'kroky-config-' + datePart + '.json';
+  const blob = new Blob([jsonText], { type: 'application/json;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  a.rel = 'noopener';
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+  vibrate(8);
+  setConfigBackupStatus('ok', 'Konfigurácia exportovaná do ' + filename + ' (bez URL, tokenu a histórie).');
+  showToast('Konfigurácia exportovaná');
+}
+
+async function handleCopyConfigJson() {
+  const snapshot = buildConfigSnapshotExport(state);
+  const jsonText = JSON.stringify(snapshot, null, 2);
+  vibrate(8);
+  try {
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      await navigator.clipboard.writeText(jsonText);
+      setConfigBackupStatus('ok', 'JSON konfigurácie skopírovaný do schránky (bez URL, tokenu a histórie).');
+      showToast('JSON skopírovaný');
+      return;
+    }
+  } catch (_) {}
+  if (el.configImportTextarea) {
+    const parentDetails = el.configImportTextarea.closest('details');
+    if (parentDetails) parentDetails.open = true;
+    el.configImportTextarea.value = jsonText;
+    el.configImportTextarea.focus();
+    el.configImportTextarea.select();
+  }
+  setConfigBackupStatus('ok', 'JSON vložený do poľa nižšie — skopíruj si ho ručne.');
+  showToast('JSON pripravený na skopírovanie');
+}
+
+async function handleRestoreConfigSnapshot(rawJsonText) {
+  const parsed = parseConfigSnapshotImport(rawJsonText, state.maxSteps);
+  if (!parsed.ok) {
+    setConfigBackupStatus('error', parsed.error || 'Nepodarilo sa obnoviť konfiguráciu.');
+    showToast('Neplatný JSON konfigurácie');
+    return;
+  }
+
+  const patch = parsed.patch;
+  const count = parsed.appliedCount;
+  applyOnboardingPatchLocally(patch);
+
+  if (!state.config) {
+    setConfigBackupStatus('ok', 'Obnovených ' + count + ' polí lokálne. Po pripojení tabuľky sa zosynchronizujú do Config.');
+    showToast('Obnovených ' + count + ' polí lokálne');
+    return;
+  }
+
+  if (!navigator.onLine) {
+    setConfigBackupStatus('error', 'Obnovených ' + count + ' polí lokálne · sync do tabuľky zlyhal (offline).');
+    setSync('Sync profilu zlyhal', 'error');
+    showToast('Offline — profil obnovený len lokálne');
+    return;
+  }
+
+  setConfigBackupStatus('saving', 'Obnovených ' + count + ' polí · synchronizujem do tabuľky…');
+  setSync('Ukladám profil…', 'saving');
+
+  try {
+    const res = await apiCall(state.config, {
+      action: 'setConfig',
+      config: patch,
+      opId: genOpId()
+    });
+    if (res && typeof res === 'object') {
+      if (Object.prototype.hasOwnProperty.call(patch, 'enabled_modules') && Array.isArray(res.enabledModules) && res.enabledModules.length > 0) {
+        state.serverEnabledModules = normalizeEnabledModules(res.enabledModules);
+        state.enabledModules = state.serverEnabledModules.slice();
+        state.hasUserModuleOverride = false;
+        state.userEnabledModules = null;
+      }
+      if (Object.prototype.hasOwnProperty.call(patch, 'meal_structure') && typeof res.mealStructure === 'string') {
+        state.serverMealStructure = normalizeMealStructure(res.mealStructure);
+        state.mealStructure = state.serverMealStructure;
+        state.hasUserMealStructureOverride = false;
+        state.userMealStructure = null;
+      }
+      if (Object.prototype.hasOwnProperty.call(patch, 'moduleOrder') && Array.isArray(res.moduleOrder) && res.moduleOrder.length > 0) {
+        state.moduleOrder = normalizeModuleOrder(res.moduleOrder);
+      }
+      state.configPopulated = true;
+      saveSnapshot();
+      render();
+      if (window.KrokyTraining && typeof window.KrokyTraining.onProfileUpdated === 'function') {
+        window.KrokyTraining.onProfileUpdated();
+      }
+    }
+    setSync('Uložené', 'ok');
+    setConfigBackupStatus('ok', 'Obnovených ' + count + ' polí · uložené do tabuľky Config.');
+    showToast('Konfigurácia obnovená (' + count + ' polí)');
+  } catch (err) {
+    const reason = err instanceof AuthError
+      ? 'Neplatný alebo zamietnutý token.'
+      : (err && err.code === 'UNKNOWN_ACTION'
+        ? 'Apps Script na serveri nepozná akciu setConfig — nasaď novú verziu Code.gs.'
+        : (err && err.message ? err.message : 'Chyba servera.'));
+    setSync('Sync profilu zlyhal', 'error');
+    setConfigBackupStatus('error', 'Obnovených ' + count + ' polí lokálne · sync do tabuľky zlyhal: ' + reason);
+    showToast('Sync profilu zlyhal');
+  }
+}
+
 async function saveOnboardingProfile() {
   if (state.onboardingSaving || !state.onboardingDraft) return;
   syncDraftInputsToStateDraft();
@@ -5209,6 +5490,47 @@ if (el.setupOnboardingBtn) {
   el.setupOnboardingBtn.addEventListener('click', () => {
     vibrate(6);
     openOnboardingModal('settings');
+  });
+}
+
+if (el.configExportBtn) {
+  el.configExportBtn.addEventListener('click', () => handleExportConfigJson());
+}
+
+if (el.configCopyBtn) {
+  el.configCopyBtn.addEventListener('click', () => handleCopyConfigJson());
+}
+
+if (el.configImportFileBtn && el.configImportFileInput) {
+  el.configImportFileBtn.addEventListener('click', () => {
+    vibrate(6);
+    el.configImportFileInput.value = '';
+    el.configImportFileInput.click();
+  });
+
+  el.configImportFileInput.addEventListener('change', () => {
+    const file = el.configImportFileInput.files && el.configImportFileInput.files[0];
+    if (!file) return;
+    if (file.size > 65536) {
+      setConfigBackupStatus('error', 'Súbor je príliš veľký (max 64 KB).');
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      const content = typeof reader.result === 'string' ? reader.result : '';
+      handleRestoreConfigSnapshot(content);
+    };
+    reader.onerror = () => {
+      setConfigBackupStatus('error', 'Nepodarilo sa prečítať vybraný súbor.');
+    };
+    reader.readAsText(file, 'utf-8');
+  });
+}
+
+if (el.configImportApplyBtn && el.configImportTextarea) {
+  el.configImportApplyBtn.addEventListener('click', () => {
+    vibrate(8);
+    handleRestoreConfigSnapshot(el.configImportTextarea.value);
   });
 }
 
@@ -6117,6 +6439,8 @@ window.KrokyApp = {
   buildUnifiedMacroDayPatch,
   openOnboardingModal,
   buildSafeSetConfigPatch,
+  buildConfigSnapshotExport,
+  parseConfigSnapshotImport,
   validateOnboardingField,
   isConfigUnpopulated,
   getWorkoutLabels,
