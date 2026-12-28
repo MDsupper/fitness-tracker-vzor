@@ -101,7 +101,7 @@ test('sw.js cache version, training.js precache, localStorage keys, and hygiene 
   const appJs = read('app.js');
   const trainingJs = read('training.js');
 
-  assert.ok(swJs.includes("CACHE_NAME = 'kroky-shell-v10'"), 'sw.js must use kroky-shell-v10');
+  assert.ok(swJs.includes("CACHE_NAME = 'kroky-shell-v11'"), 'sw.js must use kroky-shell-v11');
   assert.ok(swJs.includes("'./training.js'"), 'sw.js must precache ./training.js');
   assert.ok(/cache\s*:\s*'reload'/.test(swJs), "sw.js must use { cache: 'reload' }");
 
@@ -1886,4 +1886,221 @@ test('Bottom nav includes #navSettings as 4th always-visible item and removes #s
     /\.bottom-nav-inner\.is-cols-4\s+\.nav-btn\s*\{[\s\S]*?min-height:\s*(?:4[4-9]|[5-9]\d)px/.test(css),
     '4-item #bottomNav buttons must preserve >= 44px touch target height'
   );
+});
+
+test('Training planned layer: reload persistence, template-switch survival, flushSaveStore, and strict isolation from Sets/PR/stats', async () => {
+  const vm = await import('node:vm');
+  const html = read('index.html');
+  const trainingJs = stripJsComments(read('training.js'));
+
+  // 1. UI & lifecycle wiring checks
+  assert.ok(html.includes('id="trainingPlannedSummary"'), '#trainingPlannedSummary must exist in index.html');
+  assert.ok(html.includes('id="trainingClearPlannedBtn"'), '#trainingClearPlannedBtn must exist in index.html');
+  assert.ok(trainingJs.includes('function flushSaveStore('), 'training.js must define flushSaveStore');
+  assert.ok(
+    /visibilityState === 'hidden'[\s\S]*?flushSaveStore\(\)/.test(trainingJs),
+    'visibilitychange (hidden) must call flushSaveStore()'
+  );
+  assert.ok(
+    /addEventListener\('pagehide',\s*flushSaveStore\)/.test(trainingJs),
+    'pagehide must call flushSaveStore'
+  );
+
+  // 2. Structural isolation: forbidden functions must NEVER reference .planned
+  const functionBounds = [
+    ['computeExerciseHistory', 'function computeExerciseHistory(', 'function applyLastWeightToDraftSets('],
+    ['buildTrainingSaveSets', 'function buildTrainingSaveSets(', 'function isSetBeatingPr('],
+    ['isSetBeatingPr', 'function isSetBeatingPr(', 'function exerciseHasNewPr('],
+    ['exerciseHasNewPr', 'function exerciseHasNewPr(', 'function getWarmupSpec('],
+    ['isExerciseComplete', 'function isExerciseComplete(', 'function computeProgressStats('],
+    ['computeProgressStats', 'function computeProgressStats(', 'function sanitizePlannedSets('],
+    ['computeSummary', 'function computeSummary(', 'function updateSummaryDom('],
+    ['exportGymCsv', 'function exportGymCsv(', 'async function fetchTraining('],
+    ['fetchTraining', 'async function fetchTraining(', 'function handleSaveTraining('],
+    ['applyProgramImportToStore', 'function applyProgramImportToStore(', 'function selectWorkoutLabel('],
+    ['handleTrainingSavedEvent', 'function handleTrainingSavedEvent(', 'function onTabActivated(']
+  ];
+  for (const [name, startMarker, endMarker] of functionBounds) {
+    const sIdx = trainingJs.indexOf(startMarker);
+    const eIdx = trainingJs.indexOf(endMarker);
+    assert.ok(sIdx !== -1 && eIdx > sIdx, `Function ${name} must be extractable for isolation check`);
+    const body = trainingJs.slice(sIdx, eIdx);
+    assert.equal(/\.planned\b/.test(body), false, `${name} must NEVER read or overwrite .planned`);
+  }
+
+  // 3. Extract pure helpers + store persistence into a VM with mocked localStorage & timers
+  const sliceBetween = (startStr, endStr) => {
+    const a = trainingJs.indexOf(startStr);
+    const b = trainingJs.indexOf(endStr);
+    assert.ok(a !== -1 && b > a, `Expected slice ${startStr} .. ${endStr}`);
+    return trainingJs.slice(a, b);
+  };
+
+  const memStorage = new Map();
+  let timerSeq = 1;
+  const timers = new Map();
+  const ctx = {
+    STORAGE_TRAINING_KEY: 'steps_pwa_training_v1',
+    DEFAULT_WORKOUT_LABELS: ['Full Body A', 'Full Body B', 'Full Body C'],
+    SET_TYPES: ['working', 'warmup', 'backoff', 'drop'],
+    RPE_OPTIONS: ['', '6', '6.5', '7', '7.5', '8', '8.5', '9', '9.5', '10'],
+    WEIGHT_STEPS: [2.5, 1, 5, 0.5],
+    saveTimer: null,
+    store: null,
+    localStorage: {
+      getItem: (k) => (memStorage.has(k) ? memStorage.get(k) : null),
+      setItem: (k, v) => { memStorage.set(k, String(v)); },
+      removeItem: (k) => { memStorage.delete(k); }
+    },
+    setTimeout: (fn) => {
+      const id = timerSeq++;
+      timers.set(id, fn);
+      return id;
+    },
+    clearTimeout: (id) => {
+      timers.delete(id);
+    },
+    Date,
+    Math,
+    Object,
+    Array,
+    String,
+    Number,
+    Boolean,
+    RegExp,
+    JSON,
+    parseInt,
+    isFinite
+  };
+  vm.createContext(ctx);
+  vm.runInContext([
+    sliceBetween('function defaultPrefs(', 'function getPrefs('),
+    sliceBetween('function defaultStore(', 'function parseDecimal('),
+    'function parseDecimal(raw) { if (raw === null || raw === undefined) return null; if (typeof raw === "number") return isFinite(raw) ? raw : null; const s = String(raw).trim().replace(",", "."); if (!s) return null; const n = Number(s); return isFinite(n) ? n : null; }',
+    'function parseIntValue(raw) { if (raw === null || raw === undefined) return null; if (typeof raw === "number") return isFinite(raw) ? Math.round(raw) : null; const s = String(raw).trim(); if (!/^-?\\d+$/.test(s)) return null; const n = parseInt(s, 10); return isFinite(n) ? n : null; }',
+    'function round1(n) { return Math.round(n * 10) / 10; }',
+    'function formatLoad(n) { if (n === null || n === undefined || !isFinite(n)) return ""; return Number(n) % 1 === 0 ? String(Math.round(n)) : Number(n).toFixed(1).replace(".", ","); }',
+    sliceBetween('function normalizeExerciseName(', 'function getWarmupSpec('),
+    sliceBetween('function isExerciseComplete(', 'function renderPlannedBox('),
+    sliceBetween('function applyProgramImportToStore(', 'function selectWorkoutLabel('),
+    sliceBetween('function computeSummary(', 'function updateSummaryDom(')
+  ].join('\n'), ctx);
+
+  // 4. Backward compatibility: legacy snapshot without planned -> planned: {}
+  memStorage.set('steps_pwa_training_v1', JSON.stringify({
+    version: 1,
+    fetchedAt: 12345,
+    workoutLabels: ['Full Body A', 'Full Body B'],
+    program: {},
+    lastByWorkout: {},
+    recentSessions: [],
+    drafts: {}
+  }));
+  ctx.store = ctx.loadStore();
+  assert.deepEqual(Object.keys(ctx.store.planned), []);
+
+  // 5. Save planned entry for tomorrow's Full Body A with unnormalized name + debounced flush
+  const ok = ctx.setPlannedExercise(ctx.store, 'Full Body A', '  Drep – s činkou  ', {
+    targetDate: '2026-12-29',
+    note: 'Skúsiť +2,5 kg',
+    sets: [
+      { setType: 'working', loadKg: '120', reps: '8', rpe: '8' },
+      { setType: 'working', loadKg: '120', reps: '8', rpe: '8.5' },
+      { setType: 'working', loadKg: '120', reps: '7', rpe: '9' }
+    ]
+  });
+  assert.equal(ok, true);
+
+  // Simulate debounced edit followed by immediate visibilitychange/pagehide flush
+  const writesBefore = memStorage.get('steps_pwa_training_v1');
+  ctx.scheduleSaveStore();
+  assert.equal(timers.size, 1, 'scheduleSaveStore must queue a pending timeout');
+  ctx.flushSaveStore();
+  assert.equal(timers.size, 0, 'flushSaveStore must clear pending timer');
+  assert.notEqual(memStorage.get('steps_pwa_training_v1'), writesBefore, 'flushSaveStore must persist synchronously');
+
+  // 6. Simulate page reload + date rollover + Program import + template switch
+  const reloaded = ctx.loadStore();
+  ctx.applyProgramImportToStore(reloaded, {
+    ok: true,
+    split: 'Upper/Lower',
+    workoutLabels: ['Upper A', 'Lower A'],
+    program: { 'Upper A': [{ exerciseName: 'Bench', targetSets: 3 }] }
+  });
+  const savedAfterReload = ctx.getPlannedExercise(reloaded, 'Full Body A', 'drep - s činkou');
+  assert.ok(savedAfterReload, 'planned entry must survive reload and Program import');
+  assert.equal(savedAfterReload.targetDate, '2026-12-29');
+  assert.equal(savedAfterReload.note, 'Skúsiť +2,5 kg');
+  assert.equal(savedAfterReload.sets.length, 3);
+  assert.equal(savedAfterReload.sets[0].loadKg, '120');
+  assert.equal(savedAfterReload.sets[0].reps, '8');
+  assert.equal(savedAfterReload.sets[0].rpe, '8');
+  assert.ok(ctx.formatPlannedSummary(savedAfterReload).includes('29.12.'));
+
+  // 7. Complete isolation: empty draft with populated store.planned yields zero Sets, zero PRs, zero volume, 0% progress
+  const emptyDraft = {
+    sessionId: 'tr_20261229_test',
+    workoutLabel: 'Full Body A',
+    exercises: [
+      {
+        exerciseName: 'Drep - s činkou',
+        targetSets: 3,
+        targetReps: '8',
+        sets: [
+          { setType: 'working', loadKg: '', reps: '', rir: '', rpe: '', note: '', done: false },
+          { setType: 'working', loadKg: '', reps: '', rir: '', rpe: '', note: '', done: false },
+          { setType: 'working', loadKg: '', reps: '', rir: '', rpe: '', note: '', done: false }
+        ]
+      }
+    ]
+  };
+  const fakeHistSource = {
+    lastByWorkout: {
+      'Full Body A': {
+        dateKey: '2026-12-20',
+        exercises: [{ exerciseName: 'Drep - s činkou', sets: [{ setType: 'working', loadKg: 100, reps: 8 }] }]
+      }
+    },
+    recentSessions: [],
+    planned: reloaded.planned
+  };
+  const hist = ctx.computeExerciseHistory('Full Body A', 'Drep - s činkou', fakeHistSource);
+  assert.equal(hist.lastSet.loadKg, 100, 'computeExerciseHistory must ignore planned 120 kg');
+  assert.equal(hist.pr.loadKg, 100, 'PR must stay 100 kg, never planned 120 kg');
+
+  const summaryBefore = ctx.computeSummary(emptyDraft);
+  assert.equal(summaryBefore.workingSetsCount, 0);
+  assert.equal(summaryBefore.workingVolumeKg, 0);
+  assert.equal(summaryBefore.doneSetsCount, 0);
+
+  const progBefore = ctx.computeProgressStats(emptyDraft);
+  assert.equal(progBefore.completedEx, 0);
+  assert.equal(progBefore.pct, 0);
+
+  assert.equal(ctx.isExerciseComplete(emptyDraft.exercises[0]), false);
+  assert.equal(ctx.exerciseHasNewPr(emptyDraft.exercises[0], hist), false);
+  assert.equal(ctx.isSetBeatingPr(emptyDraft.exercises[0].sets[0], hist), false);
+  assert.equal(ctx.buildTrainingSaveSets(emptyDraft).ok, false, 'Empty draft with only planned data must not save to Sets');
+
+  // 8. Applying planned on demand fills draft sets with done: false
+  const appliedCount = ctx.applyPlannedToDraftSets(emptyDraft.exercises[0].sets, savedAfterReload);
+  assert.equal(appliedCount, 3);
+  assert.equal(emptyDraft.exercises[0].sets[0].loadKg, '120');
+  assert.equal(emptyDraft.exercises[0].sets[0].reps, '8');
+  assert.equal(emptyDraft.exercises[0].sets[0].rpe, '8');
+  assert.equal(emptyDraft.exercises[0].sets[0].done, false);
+  assert.equal(emptyDraft.exercises[0].sets[1].done, false);
+  assert.equal(emptyDraft.exercises[0].sets[2].done, false);
+
+  // Clear only Full Body A without deleting Full Body B
+  ctx.setPlannedExercise(reloaded, 'Full Body B', 'RDL', {
+    targetDate: null,
+    note: '',
+    sets: [{ setType: 'working', loadKg: '90', reps: '10', rpe: '7.5' }]
+  });
+  assert.equal(ctx.clearPlannedExercise(reloaded, 'Full Body A', 'Drep - s činkou'), true);
+  assert.equal(ctx.getPlannedExercise(reloaded, 'Full Body A', 'Drep - s činkou'), null);
+  assert.ok(ctx.getPlannedExercise(reloaded, 'Full Body B', 'RDL'), 'Full Body B plan must remain intact');
+  assert.equal(ctx.clearPlannedWorkout(reloaded, 'Full Body B'), true);
+  assert.equal(Object.keys(reloaded.planned).length, 0);
 });
