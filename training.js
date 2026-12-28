@@ -1160,10 +1160,7 @@
         };
 
     if (localState.sets.length === 0) {
-      const n = Math.max(1, Math.min(8, parseIntValue(ex.targetSets) || 3));
-      for (let i = 0; i < n; i++) {
-        localState.sets.push({ setType: 'working', loadKg: '', reps: '', rpe: '' });
-      }
+      localState.sets.push({ setType: 'working', loadKg: '', reps: '', rpe: '' });
     }
 
     const box = document.createElement('div');

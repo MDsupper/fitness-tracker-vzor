@@ -917,10 +917,9 @@
                 <button class="btn-solid training-step-nav-btn" id="trainingStepNextBtn" type="button">Ďalej ›</button>
               </div>
 
-              <!-- Hlavné akcie tréningu -->
-              <div class="training-actions-bar">
+              <!-- Pridanie cviku (bezpečne oddelené od uloženia tréningu) -->
+              <div class="training-add-row">
                 <button class="btn-ghost training-add-ex-btn" id="trainingAddExerciseBtn" type="button">+ Pridať cvik</button>
-                <button class="btn-solid training-save-btn" id="trainingSaveBtn" type="button">Uložiť tréning</button>
               </div>
 
               <!-- Živý súhrn pracovného objemu (prísne len working série) -->
@@ -941,6 +940,11 @@
                 </div>
                 <div class="training-summary-note" id="trainingSummaryNote">Do objemu sa počítajú len pracovné série (W).</div>
               </section>
+
+              <!-- Uloženie tréningu pod súhrnom (prevencia nechceného stlačenia pri Ďalej ›) -->
+              <div class="training-save-wrap">
+                <button class="btn-solid training-save-btn" id="trainingSaveBtn" type="button">Uložiť tréning</button>
+              </div>
 
               <!-- História posledných sedení -->
               <section class="card training-history-card" aria-label="Posledné tréningy">

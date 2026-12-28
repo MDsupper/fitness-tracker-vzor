@@ -3957,18 +3957,30 @@ body.setup-open .app-scroll {
   color: var(--ink-muted);
 }
 
-.training-actions-bar {
-  display: grid;
-  grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr);
-  gap: 8px;
+.training-add-row {
+  display: flex;
   width: 100%;
 }
 
-.training-add-ex-btn,
-.training-save-btn {
-  min-height: 46px;
-  padding: 10px 10px;
+.training-add-ex-btn {
+  width: 100%;
+  min-height: 44px;
+  padding: 10px 12px;
   font-size: 13.5px;
+}
+
+.training-save-wrap {
+  display: flex;
+  width: 100%;
+  padding-top: 8px;
+  margin-top: 4px;
+}
+
+.training-save-btn {
+  width: 100%;
+  min-height: 46px;
+  padding: 10px 14px;
+  font-size: 14px;
 }
 
 .training-history-list {

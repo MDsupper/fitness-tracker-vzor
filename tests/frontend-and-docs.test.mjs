@@ -101,7 +101,7 @@ test('sw.js cache version, training.js precache, localStorage keys, and hygiene 
   const appJs = read('app.js');
   const trainingJs = read('training.js');
 
-  assert.ok(swJs.includes("CACHE_NAME = 'kroky-shell-v11'"), 'sw.js must use kroky-shell-v11');
+  assert.ok(swJs.includes("CACHE_NAME = 'kroky-shell-v12'"), 'sw.js must use kroky-shell-v12');
   assert.ok(swJs.includes("'./training.js'"), 'sw.js must precache ./training.js');
   assert.ok(/cache\s*:\s*'reload'/.test(swJs), "sw.js must use { cache: 'reload' }");
 
@@ -970,8 +970,8 @@ test('Training mode hides global bottomNav completely, preserves ← Kroky retur
     'trainingExercises',
     'trainingStepBar',
     'trainingAddExerciseBtn',
-    'trainingSaveBtn',
     'trainingSummaryCard',
+    'trainingSaveBtn',
     'trainingHistory'
   ];
   let lastPos = -1;
@@ -1905,6 +1905,20 @@ test('Training planned layer: reload persistence, template-switch survival, flus
     /addEventListener\('pagehide',\s*flushSaveStore\)/.test(trainingJs),
     'pagehide must call flushSaveStore'
   );
+  // Single-row default in renderPlannedBox (must NOT pre-expand ex.targetSets to 3 rows)
+  const renderPlannedBody = trainingJs.slice(
+    trainingJs.indexOf('function renderPlannedBox('),
+    trainingJs.indexOf('function renderManagePlannedSummary(')
+  );
+  assert.ok(
+    /if\s*\(localState\.sets\.length === 0\)\s*\{\s*localState\.sets\.push\(\{\s*setType:\s*'working',\s*loadKg:\s*'',\s*reps:\s*'',\s*rpe:\s*''\s*\}\);\s*\}/.test(renderPlannedBody),
+    'renderPlannedBox must default to a single P1 row when empty'
+  );
+  // Uložiť tréning safely positioned below #trainingSummaryCard
+  const stepBarPos = html.indexOf('id="trainingStepBar"');
+  const summaryPos = html.indexOf('id="trainingSummaryCard"');
+  const saveBtnPos = html.indexOf('id="trainingSaveBtn"');
+  assert.ok(stepBarPos < summaryPos && summaryPos < saveBtnPos, '#trainingSaveBtn must appear below #trainingSummaryCard');
 
   // 2. Structural isolation: forbidden functions must NEVER reference .planned
   const functionBounds = [
