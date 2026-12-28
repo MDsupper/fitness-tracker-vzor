@@ -101,7 +101,7 @@ test('sw.js cache version, training.js precache, localStorage keys, and hygiene 
   const appJs = read('app.js');
   const trainingJs = read('training.js');
 
-  assert.ok(swJs.includes("CACHE_NAME = 'kroky-shell-v16'"), 'sw.js must use kroky-shell-v16');
+  assert.ok(swJs.includes("CACHE_NAME = 'kroky-shell-v17'"), 'sw.js must use kroky-shell-v17');
   assert.ok(swJs.includes("'./training.js'"), 'sw.js must precache ./training.js');
   assert.ok(/cache\s*:\s*'reload'/.test(swJs), "sw.js must use { cache: 'reload' }");
 
@@ -2397,4 +2397,98 @@ test('Training equipmentSettings: backward-compatible loadStore, cross-workout c
   assert.equal(ctx.setEquipmentSettingOverride(reloaded, 'Leg Press - šikmý', '   '), true);
   assert.equal('leg press - šikmý' in reloaded.equipmentSettings, false);
   assert.equal(ctx.resolveEquipmentSetting(reloaded, 'Leg Press - šikmý', 'Starý program'), 'Opierka 3, doraz 1');
+});
+
+test('Stats view (#reportModalBackdrop): 7d/14d/30d toggle, CSP-safe SVG charts, raw-only moving average, and null-safe recovery/days', async () => {
+  const vm = await import('node:vm');
+  const html = read('index.html');
+  const appJs = stripJsComments(read('app.js'));
+  const css = read('styles.css').replace(/\/\*[\s\S]*?\*\//g, '');
+
+  // 1. Markup checks inside #reportModalBackdrop
+  const startIdx = html.indexOf('id="reportModalBackdrop"');
+  const endIdx = html.indexOf('id="modulesModalBackdrop"');
+  assert.ok(startIdx !== -1 && endIdx > startIdx);
+  const modalHtml = html.slice(startIdx, endIdx);
+  for (const id of [
+    'reportPeriod7Btn', 'reportPeriod14Btn', 'reportPeriod30Btn',
+    'reportSummary', 'statsWeightCard', 'statsWeightChart',
+    'statsWeightMin', 'statsWeightMax', 'statsWeightDelta',
+    'statsStepsCard', 'statsStepsChart',
+    'statsRecoveryCard', 'statsRecoveryGrid',
+    'statsRecentDaysCard', 'statsRecentDaysList',
+    'reportDownloadBtn'
+  ]) {
+    assert.ok(modalHtml.includes(`id="${id}"`), `Missing #${id} inside #reportModalBackdrop`);
+  }
+
+  // 2. CSS checks: 3-column period toggle, 16px cards, 44px controls, no forbidden properties
+  assert.ok(/\.report-period-segmented\s*\{[\s\S]*?repeat\(3,/.test(css), '.report-period-segmented must have 3 columns');
+  assert.ok(/\.stats-card\s*\{[\s\S]*?border-radius:\s*16px/.test(css), '.stats-card must use 16px radius');
+  assert.ok(/\.report-close-btn\s*\{[\s\S]*?min-height:\s*44px/.test(css), '.report-close-btn must be >= 44px');
+
+  // 3. CSP-safe rendering checks (createElementNS SVG, zero innerHTML)
+  for (const [fnName, s, e] of [
+    ['renderStatsWeightChart', 'function renderStatsWeightChart(', 'function renderStatsStepsChart('],
+    ['renderStatsStepsChart', 'function renderStatsStepsChart(', 'function renderStatsRecovery('],
+    ['renderStatsRecovery', 'function renderStatsRecovery(', 'function renderStatsRecentDays('],
+    ['renderStatsRecentDays', 'function renderStatsRecentDays(', 'function formatConfidenceLabel(']
+  ]) {
+    const a = appJs.indexOf(s);
+    const b = appJs.indexOf(e);
+    assert.ok(a !== -1 && b > a, `${fnName} must be extractable`);
+    const body = appJs.slice(a, b);
+    assert.ok(!body.includes('innerHTML'), `${fnName} must NOT use innerHTML`);
+    if (fnName.includes('Chart')) {
+      assert.ok(body.includes('createElementNS'), `${fnName} must render SVG via createElementNS`);
+    }
+  }
+
+  // 4. Behavioral VM test of normalizeStatsDailyRow, buildStatsWeightModel, and buildStatsSummaryFromRows
+  const fnStart = appJs.indexOf('function normalizeStatsDailyRow(');
+  const fnEnd = appJs.indexOf('function getLocal7DayRows(');
+  assert.ok(fnStart !== -1 && fnEnd > fnStart);
+  const ctx = {
+    Math, Number, Array, Object, String, Boolean, RegExp, isFinite,
+    shiftDateKey: (iso, delta) => {
+      const [y, m, d] = iso.split('-').map(Number);
+      const dt = new Date(Date.UTC(y, m - 1, d + delta, 12, 0, 0));
+      return dt.toISOString().slice(0, 10);
+    }
+  };
+  vm.createContext(ctx);
+  vm.runInContext(appJs.slice(fnStart, fnEnd), ctx);
+
+  const sampleRows = [
+    { dateKey: '2026-12-22', weight: 84.0, movingAvg7: 999, steps: 8000, kcal: 2100, training: true, workoutLabel: 'Full Body A', sleepDurationMin: 450, restingHr: 58, navelCm: 86.0, note: 'OK' },
+    { dateKey: '2026-12-23', weight: null, movingAvg7: 999, steps: 10500, kcal: null, training: false, sleepDurationMin: null, restingHr: null, navelCm: null },
+    { dateKey: '2026-12-24', weight: 83.6, movingAvg7: 999, steps: 9500, kcal: 2050, training: true, workoutLabel: 'Full Body B', sleepDurationMin: 480, restingHr: 56, navelCm: null }
+  ];
+  const stats = ctx.buildStatsSummaryFromRows(sampleRows);
+  assert.equal(stats.loggedWeightDays, 2);
+  assert.equal(stats.weightModel.minKg, 83.6);
+  assert.equal(stats.weightModel.maxKg, 84.0);
+  assert.equal(stats.weightModel.deltaKg, -0.4);
+  // Ignores fake movingAvg7: 999 and null weight day -> (84.0 + 83.6) / 2 = 83.8
+  assert.equal(stats.weightModel.latestAvgKg, 83.8);
+  assert.equal(stats.weightModel.points[1].weight, null);
+  assert.equal(stats.weightModel.points[1].ma7, 84.0);
+  assert.equal(stats.loggedKcalDays, 2);
+  assert.equal(stats.avgKcal, 2075);
+  assert.equal(stats.workoutsCount, 2);
+  assert.equal(stats.avgSleepMin, 465);
+  assert.equal(stats.loggedSleepDays, 2);
+  assert.equal(stats.avgRestingHr, 57);
+  assert.equal(stats.loggedHrDays, 2);
+  assert.equal(stats.latestNavelCm, 86.0);
+  assert.equal(stats.loggedNavelDays, 1);
+
+  // Empty/null row stays null (never 0)
+  const emptyStats = ctx.buildStatsSummaryFromRows([{ dateKey: '2026-12-28', weight: null, steps: 0, kcal: null, sleepDurationMin: null, restingHr: null, navelCm: null }]);
+  assert.equal(emptyStats.avgWeightKg, null);
+  assert.equal(emptyStats.avgKcal, null);
+  assert.equal(emptyStats.loggedKcalDays, 0);
+  assert.equal(emptyStats.avgSleepMin, null);
+  assert.equal(emptyStats.avgRestingHr, null);
+  assert.equal(emptyStats.latestNavelCm, null);
 });

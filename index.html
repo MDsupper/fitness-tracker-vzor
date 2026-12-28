@@ -1070,15 +1070,16 @@
     </nav>
   </div>
 
-  <!-- Modál pre prehľad a stiahnutie reportu (strict CSP: len bezpečné DOM vykreslenie) -->
+  <!-- Modál pre Stats prehľad a stiahnutie reportu (strict CSP: len bezpečné DOM/SVG vykreslenie) -->
   <div class="modal-backdrop" id="reportModalBackdrop" hidden>
     <div class="modal-sheet report-modal-sheet" role="dialog" aria-modal="true" aria-labelledby="reportModalTitle">
       <div class="report-head">
-        <div class="modal-title no-margin" id="reportModalTitle">Report pokroku</div>
+        <div class="modal-title no-margin" id="reportModalTitle">Stats · Prehľad</div>
         <button class="icon-btn report-close-btn" id="reportCloseBtn" type="button" aria-label="Zavrieť report">Zavrieť</button>
       </div>
 
       <div class="segmented report-period-segmented" role="group" aria-label="Obdobie reportu">
+        <button class="seg-btn" id="reportPeriod7Btn" type="button" aria-pressed="false">7 dní</button>
         <button class="seg-btn active" id="reportPeriod14Btn" type="button" aria-pressed="true">14 dní</button>
         <button class="seg-btn" id="reportPeriod30Btn" type="button" aria-pressed="false">30 dní</button>
       </div>
@@ -1087,12 +1088,62 @@
 
       <div class="report-meta" id="reportMeta">Vyber obdobie a načítaj prehľad.</div>
 
+      <!-- 2×2 KPI mriežka -->
       <div class="report-summary-grid" id="reportSummary" hidden></div>
+
+      <!-- Trend váhy: surové body + 7d kĺzavý priemer (CSP-safe SVG) -->
+      <section class="stats-card" id="statsWeightCard" aria-label="Trend váhy" hidden>
+        <div class="stats-card-head">
+          <h3 class="stats-card-title">Trend váhy</h3>
+          <span class="stats-card-meta" id="statsWeightMeta"></span>
+        </div>
+        <div class="stats-chart-wrap" id="statsWeightChart"></div>
+        <div class="stats-chip-row" aria-label="Súhrn hmotnosti">
+          <div class="stats-mini-chip">
+            <span class="stats-mini-chip-label">MIN</span>
+            <span class="stats-mini-chip-val" id="statsWeightMin">—</span>
+          </div>
+          <div class="stats-mini-chip">
+            <span class="stats-mini-chip-label">MAX</span>
+            <span class="stats-mini-chip-val" id="statsWeightMax">—</span>
+          </div>
+          <div class="stats-mini-chip">
+            <span class="stats-mini-chip-label">DELTA</span>
+            <span class="stats-mini-chip-val" id="statsWeightDelta">—</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- Trend krokov (CSP-safe SVG) -->
+      <section class="stats-card" id="statsStepsCard" aria-label="Trend krokov" hidden>
+        <div class="stats-card-head">
+          <h3 class="stats-card-title">Trend krokov</h3>
+          <span class="stats-card-meta" id="statsStepsMeta"></span>
+        </div>
+        <div class="stats-chart-wrap" id="statsStepsChart"></div>
+      </section>
+
+      <!-- Regenerácia & miery (null-safe) -->
+      <section class="stats-card" id="statsRecoveryCard" aria-label="Regenerácia a miery" hidden>
+        <div class="stats-card-head">
+          <h3 class="stats-card-title">Regenerácia &amp; miery</h3>
+        </div>
+        <div class="stats-recovery-grid" id="statsRecoveryGrid"></div>
+      </section>
+
+      <!-- POSLEDNÉ DNI -->
+      <section class="stats-card" id="statsRecentDaysCard" aria-label="Posledné dni" hidden>
+        <div class="stats-card-head">
+          <h3 class="stats-card-title">POSLEDNÉ DNI</h3>
+          <span class="stats-card-meta" id="statsRecentDaysMeta"></span>
+        </div>
+        <div class="stats-days-list" id="statsRecentDaysList"></div>
+      </section>
 
       <div class="report-note" id="reportNote" hidden></div>
 
       <div class="report-actions" id="reportActions" hidden>
-        <button class="btn-solid" id="reportDownloadBtn" type="button">Stiahnuť HTML</button>
+        <button class="btn-solid" id="reportDownloadBtn" type="button">Stiahnuť HTML report</button>
         <p class="report-download-hint" id="reportDownloadHint">Stiahnutý súbor .html otvoríš priamo v prehliadači s plnými štýlmi, grafmi aj tlačou do PDF.</p>
       </div>
     </div>

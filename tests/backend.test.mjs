@@ -1096,6 +1096,12 @@ test('doPost end-to-end: v10.2 Config fields, Data extra cols, Body_Measures tol
   const rep14 = env.post({ token: TEST_TOKEN, action: 'report', days: 14 });
   assert.equal(rep14.ok, true);
   assert.equal(rep14.data.periodDays, 14);
+  assert.ok(Array.isArray(rep14.data.dailyRows) && rep14.data.dailyRows.length === 14, 'report must return 14 read-only dailyRows');
+  const firstDaily = rep14.data.dailyRows[0];
+  for (const k of ['dateKey', 'weight', 'steps', 'kcal', 'training', 'workoutLabel', 'activity', 'sleepDurationMin', 'restingHr', 'navelCm', 'note']) {
+    assert.ok(k in firstDaily, `report.dailyRows item missing ${k}`);
+  }
+  assert.equal('movingAvg' in firstDaily || 'movingAvg7' in firstDaily, false, 'dailyRows must NOT include derived moving-average fields');
   assert.ok(rep14.data.html.includes('<!DOCTYPE html>'));
   assert.ok(!rep14.data.html.includes(TEST_TOKEN));
   for (const field of [

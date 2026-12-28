@@ -214,7 +214,7 @@ const state = {
   editorField: null,
   editorTriggerEl: null,
   modalMode: null,
-  reportPeriodDays: 14,
+  reportPeriodDays: 7,
   reportLoading: false,
   reportData: null,
   overlayStack: [],
@@ -420,11 +420,26 @@ const el = {
 
   reportModalBackdrop: document.getElementById('reportModalBackdrop'),
   reportCloseBtn: document.getElementById('reportCloseBtn'),
+  reportPeriod7Btn: document.getElementById('reportPeriod7Btn'),
   reportPeriod14Btn: document.getElementById('reportPeriod14Btn'),
   reportPeriod30Btn: document.getElementById('reportPeriod30Btn'),
   reportLoadBtn: document.getElementById('reportLoadBtn'),
   reportMeta: document.getElementById('reportMeta'),
   reportSummary: document.getElementById('reportSummary'),
+  statsWeightCard: document.getElementById('statsWeightCard'),
+  statsWeightMeta: document.getElementById('statsWeightMeta'),
+  statsWeightChart: document.getElementById('statsWeightChart'),
+  statsWeightMin: document.getElementById('statsWeightMin'),
+  statsWeightMax: document.getElementById('statsWeightMax'),
+  statsWeightDelta: document.getElementById('statsWeightDelta'),
+  statsStepsCard: document.getElementById('statsStepsCard'),
+  statsStepsMeta: document.getElementById('statsStepsMeta'),
+  statsStepsChart: document.getElementById('statsStepsChart'),
+  statsRecoveryCard: document.getElementById('statsRecoveryCard'),
+  statsRecoveryGrid: document.getElementById('statsRecoveryGrid'),
+  statsRecentDaysCard: document.getElementById('statsRecentDaysCard'),
+  statsRecentDaysMeta: document.getElementById('statsRecentDaysMeta'),
+  statsRecentDaysList: document.getElementById('statsRecentDaysList'),
   reportNote: document.getElementById('reportNote'),
   reportActions: document.getElementById('reportActions'),
   reportDownloadBtn: document.getElementById('reportDownloadBtn'),
@@ -4660,11 +4675,488 @@ function sanitizeReportFilename(name) {
 }
 
 function formatReportPeriodButtons() {
-  const is14 = state.reportPeriodDays !== 30;
+  const is7 = state.reportPeriodDays === 7;
+  const is14 = state.reportPeriodDays === 14;
+  const is30 = state.reportPeriodDays === 30;
+  if (el.reportPeriod7Btn) {
+    el.reportPeriod7Btn.classList.toggle('active', is7);
+    el.reportPeriod7Btn.setAttribute('aria-pressed', is7 ? 'true' : 'false');
+  }
   el.reportPeriod14Btn.classList.toggle('active', is14);
   el.reportPeriod14Btn.setAttribute('aria-pressed', is14 ? 'true' : 'false');
-  el.reportPeriod30Btn.classList.toggle('active', !is14);
-  el.reportPeriod30Btn.setAttribute('aria-pressed', !is14 ? 'true' : 'false');
+  el.reportPeriod30Btn.classList.toggle('active', is30);
+  el.reportPeriod30Btn.setAttribute('aria-pressed', is30 ? 'true' : 'false');
+}
+
+function normalizeStatsDailyRow(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const key = typeof raw.dateKey === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(raw.dateKey.trim())
+    ? raw.dateKey.trim()
+    : (typeof raw.key === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(raw.key.trim()) ? raw.key.trim() : '');
+  if (!key) return null;
+  const wNum = (raw.weight !== null && raw.weight !== undefined && raw.weight !== '') ? Number(raw.weight) : null;
+  const weight = (wNum !== null && isFinite(wNum) && wNum > 0) ? Math.round(wNum * 10) / 10 : null;
+  const stNum = (raw.steps !== null && raw.steps !== undefined && raw.steps !== '') ? Number(raw.steps) : 0;
+  const steps = (isFinite(stNum) && stNum >= 0) ? Math.round(stNum) : 0;
+  const kNum = (raw.kcal !== null && raw.kcal !== undefined && raw.kcal !== '') ? Number(raw.kcal) : null;
+  const kcal = (kNum !== null && isFinite(kNum) && kNum >= 0) ? Math.round(kNum) : null;
+  const slNum = (raw.sleepDurationMin !== null && raw.sleepDurationMin !== undefined && raw.sleepDurationMin !== '') ? Number(raw.sleepDurationMin) : null;
+  const sleepDurationMin = (slNum !== null && isFinite(slNum) && slNum > 0) ? Math.round(slNum) : null;
+  const hrNum = (raw.restingHr !== null && raw.restingHr !== undefined && raw.restingHr !== '') ? Number(raw.restingHr) : null;
+  const restingHr = (hrNum !== null && isFinite(hrNum) && hrNum > 0) ? Math.round(hrNum) : null;
+  const nvNum = (raw.navelCm !== null && raw.navelCm !== undefined && raw.navelCm !== '') ? Number(raw.navelCm) : null;
+  const navelCm = (nvNum !== null && isFinite(nvNum) && nvNum > 0) ? Math.round(nvNum * 10) / 10 : null;
+  return {
+    dateKey: key,
+    weight: weight,
+    steps: steps,
+    kcal: kcal,
+    training: Boolean(raw.training),
+    workoutLabel: (typeof raw.workoutLabel === 'string' && raw.workoutLabel.trim()) ? raw.workoutLabel.trim() : null,
+    activity: (typeof raw.activity === 'string' && raw.activity.trim()) ? raw.activity.trim() : null,
+    sleepDurationMin: sleepDurationMin,
+    restingHr: restingHr,
+    navelCm: navelCm,
+    note: (typeof raw.note === 'string' && raw.note.trim()) ? raw.note.trim() : null
+  };
+}
+
+function buildStatsWeightModel(dailyRows) {
+  const rows = Array.isArray(dailyRows) ? dailyRows.map(normalizeStatsDailyRow).filter(Boolean) : [];
+  rows.sort((a, b) => a.dateKey.localeCompare(b.dateKey));
+  const byKey = {};
+  rows.forEach(r => { byKey[r.dateKey] = r; });
+
+  const points = [];
+  const rawVals = [];
+  let latestAvgKg = null;
+
+  for (let i = 0; i < rows.length; i++) {
+    const r = rows[i];
+    if (r.weight !== null) rawVals.push(r.weight);
+    // 7-day rolling moving average computed STRICTLY from raw weight entries (never derived columns)
+    let sum = 0;
+    let count = 0;
+    for (let offset = -6; offset <= 0; offset++) {
+      const k = shiftDateKey(r.dateKey, offset);
+      const src = byKey[k];
+      if (src && src.weight !== null) {
+        sum += src.weight;
+        count += 1;
+      }
+    }
+    const ma7 = count > 0 ? Math.round((sum / count) * 10) / 10 : null;
+    if (ma7 !== null) latestAvgKg = ma7;
+    points.push({ dateKey: r.dateKey, weight: r.weight, ma7: ma7 });
+  }
+
+  return {
+    points: points,
+    loggedDays: rawVals.length,
+    latestAvgKg: latestAvgKg,
+    minKg: rawVals.length > 0 ? Math.min.apply(null, rawVals) : null,
+    maxKg: rawVals.length > 0 ? Math.max.apply(null, rawVals) : null,
+    deltaKg: rawVals.length >= 2 ? Math.round((rawVals[rawVals.length - 1] - rawVals[0]) * 10) / 10 : null
+  };
+}
+
+function buildStatsSummaryFromRows(dailyRows) {
+  const rows = Array.isArray(dailyRows) ? dailyRows.map(normalizeStatsDailyRow).filter(Boolean) : [];
+  rows.sort((a, b) => a.dateKey.localeCompare(b.dateKey));
+  const weightModel = buildStatsWeightModel(rows);
+  let wSum = 0, wCnt = 0;
+  let sSum = 0, sCnt = 0;
+  let kSum = 0, kCnt = 0;
+  let slSum = 0, slCnt = 0;
+  let hrSum = 0, hrCnt = 0;
+  let nvLatest = null, nvCnt = 0;
+  let workoutsCount = 0;
+
+  rows.forEach(r => {
+    if (r.weight !== null) { wSum += r.weight; wCnt += 1; }
+    if (r.steps > 0) { sSum += r.steps; sCnt += 1; }
+    if (r.kcal !== null && r.kcal > 0) { kSum += r.kcal; kCnt += 1; }
+    if (r.sleepDurationMin !== null) { slSum += r.sleepDurationMin; slCnt += 1; }
+    if (r.restingHr !== null) { hrSum += r.restingHr; hrCnt += 1; }
+    if (r.navelCm !== null) { nvLatest = r.navelCm; nvCnt += 1; }
+    if (r.training) workoutsCount += 1;
+  });
+
+  return {
+    rows: rows,
+    weightModel: weightModel,
+    avgWeightKg: wCnt > 0 ? Math.round((wSum / wCnt) * 10) / 10 : null,
+    loggedWeightDays: wCnt,
+    avgSteps: sCnt > 0 ? Math.round(sSum / sCnt) : null,
+    loggedStepsDays: sCnt,
+    avgKcal: kCnt > 0 ? Math.round(kSum / kCnt) : null,
+    loggedKcalDays: kCnt,
+    avgSleepMin: slCnt > 0 ? Math.round(slSum / slCnt) : null,
+    loggedSleepDays: slCnt,
+    avgRestingHr: hrCnt > 0 ? Math.round(hrSum / hrCnt) : null,
+    loggedHrDays: hrCnt,
+    latestNavelCm: nvLatest,
+    loggedNavelDays: nvCnt,
+    workoutsCount: workoutsCount
+  };
+}
+
+function getLocal7DayRows() {
+  const keys = Array.isArray(state.recentKeys) ? state.recentKeys.slice(-7) : [];
+  return keys.map(k => {
+    const d = getEffectiveDay(k);
+    return normalizeStatsDailyRow({
+      dateKey: d.key || k,
+      weight: d.weight,
+      steps: d.steps,
+      kcal: d.kcal,
+      training: d.training,
+      workoutLabel: d.workoutLabel,
+      activity: d.activity,
+      sleepDurationMin: d.sleepDurationMin,
+      restingHr: d.restingHr,
+      navelCm: d.navelCm,
+      note: d.note
+    });
+  }).filter(Boolean);
+}
+
+function renderStatsWeightChart(weightModel) {
+  if (!el.statsWeightCard || !el.statsWeightChart) return;
+  el.statsWeightChart.textContent = '';
+  el.statsWeightMin.textContent = weightModel.minKg !== null ? formatWeight(weightModel.minKg) + ' kg' : '—';
+  el.statsWeightMax.textContent = weightModel.maxKg !== null ? formatWeight(weightModel.maxKg) + ' kg' : '—';
+  el.statsWeightDelta.textContent = weightModel.deltaKg !== null ? formatSignedDecimal(weightModel.deltaKg, 'kg') : '—';
+  el.statsWeightMeta.textContent = weightModel.loggedDays > 0
+    ? weightModel.loggedDays + '/' + weightModel.points.length + ' vážení'
+    : 'Bez váženia';
+
+  const vals = [];
+  weightModel.points.forEach(p => {
+    if (p.weight !== null) vals.push(p.weight);
+    if (p.ma7 !== null) vals.push(p.ma7);
+  });
+
+  if (vals.length === 0) {
+    const empty = document.createElement('div');
+    empty.className = 'stats-empty-msg';
+    empty.textContent = 'Zatiaľ bez váženia v zvolenom období.';
+    el.statsWeightChart.appendChild(empty);
+    el.statsWeightCard.hidden = false;
+    return;
+  }
+
+  const W = 310;
+  const H = 128;
+  const padL = 36;
+  const padR = 12;
+  const padT = 12;
+  const padB = 22;
+  const plotW = W - padL - padR;
+  const plotH = H - padT - padB;
+  const minV = Math.min.apply(null, vals);
+  const maxV = Math.max.apply(null, vals);
+  const padV = Math.max(0.2, (maxV - minV) * 0.15);
+  const lo = minV - padV;
+  const hi = maxV + padV;
+  const span = Math.max(0.4, hi - lo);
+  const count = weightModel.points.length;
+
+  const toX = (idx) => count > 1 ? padL + (idx / (count - 1)) * plotW : padL + plotW / 2;
+  const toY = (v) => padT + (1 - (v - lo) / span) * plotH;
+
+  const svgNS = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(svgNS, 'svg');
+  svg.setAttribute('viewBox', '0 0 ' + W + ' ' + H);
+  svg.setAttribute('width', '100%');
+  svg.setAttribute('height', String(H));
+  svg.setAttribute('class', 'stats-chart-svg');
+  svg.setAttribute('role', 'img');
+  svg.setAttribute('aria-label', 'Trend váhy: surové merania a 7-dňový kĺzavý priemer');
+
+  // Subtle top/mid/bottom guide lines + Y labels
+  [minV, (minV + maxV) / 2, maxV].forEach((tickVal, idx) => {
+    const y = Math.round(toY(tickVal) * 10) / 10;
+    const grid = document.createElementNS(svgNS, 'line');
+    grid.setAttribute('x1', String(padL));
+    grid.setAttribute('x2', String(W - padR));
+    grid.setAttribute('y1', String(y));
+    grid.setAttribute('y2', String(y));
+    grid.setAttribute('stroke', '#E5E7EB');
+    grid.setAttribute('stroke-width', '1');
+    if (idx === 1) grid.setAttribute('stroke-dasharray', '3 3');
+    svg.appendChild(grid);
+
+    const lbl = document.createElementNS(svgNS, 'text');
+    lbl.setAttribute('x', String(padL - 5));
+    lbl.setAttribute('y', String(y + 3.5));
+    lbl.setAttribute('text-anchor', 'end');
+    lbl.setAttribute('fill', '#6B7280');
+    lbl.setAttribute('font-size', '10');
+    lbl.textContent = formatWeight(tickVal);
+    svg.appendChild(lbl);
+  });
+
+  // 7d moving average area + curve
+  const maCoords = [];
+  weightModel.points.forEach((p, idx) => {
+    if (p.ma7 !== null) {
+      maCoords.push({ x: Math.round(toX(idx) * 10) / 10, y: Math.round(toY(p.ma7) * 10) / 10 });
+    }
+  });
+  if (maCoords.length >= 2) {
+    const areaPts = [maCoords[0].x + ',' + (H - padB)]
+      .concat(maCoords.map(c => c.x + ',' + c.y), [maCoords[maCoords.length - 1].x + ',' + (H - padB)])
+      .join(' ');
+    const area = document.createElementNS(svgNS, 'polygon');
+    area.setAttribute('points', areaPts);
+    area.setAttribute('fill', '#0F4C81');
+    area.setAttribute('fill-opacity', '0.12');
+    svg.appendChild(area);
+
+    const poly = document.createElementNS(svgNS, 'polyline');
+    poly.setAttribute('points', maCoords.map(c => c.x + ',' + c.y).join(' '));
+    poly.setAttribute('fill', 'none');
+    poly.setAttribute('stroke', '#0F4C81');
+    poly.setAttribute('stroke-width', '2.25');
+    poly.setAttribute('stroke-linecap', 'round');
+    poly.setAttribute('stroke-linejoin', 'round');
+    svg.appendChild(poly);
+  }
+
+  // Raw weight dots (plotted cleanly over guide lines)
+  weightModel.points.forEach((p, idx) => {
+    if (p.weight === null) return;
+    const dot = document.createElementNS(svgNS, 'circle');
+    dot.setAttribute('cx', String(Math.round(toX(idx) * 10) / 10));
+    dot.setAttribute('cy', String(Math.round(toY(p.weight) * 10) / 10));
+    dot.setAttribute('r', '3');
+    dot.setAttribute('fill', '#FFFFFF');
+    dot.setAttribute('stroke', '#0F4C81');
+    dot.setAttribute('stroke-width', '1.8');
+    svg.appendChild(dot);
+  });
+
+  // First & last date labels on X axis
+  if (count > 0) {
+    const firstLbl = document.createElementNS(svgNS, 'text');
+    firstLbl.setAttribute('x', String(padL));
+    firstLbl.setAttribute('y', String(H - 5));
+    firstLbl.setAttribute('fill', '#6B7280');
+    firstLbl.setAttribute('font-size', '10');
+    firstLbl.textContent = formatShortDate(weightModel.points[0].dateKey);
+    svg.appendChild(firstLbl);
+
+    if (count > 1) {
+      const lastLbl = document.createElementNS(svgNS, 'text');
+      lastLbl.setAttribute('x', String(W - padR));
+      lastLbl.setAttribute('y', String(H - 5));
+      lastLbl.setAttribute('text-anchor', 'end');
+      lastLbl.setAttribute('fill', '#6B7280');
+      lastLbl.setAttribute('font-size', '10');
+      lastLbl.textContent = formatShortDate(weightModel.points[count - 1].dateKey);
+      svg.appendChild(lastLbl);
+    }
+  }
+
+  el.statsWeightChart.appendChild(svg);
+  el.statsWeightCard.hidden = false;
+}
+
+function renderStatsStepsChart(rows, goalSteps) {
+  if (!el.statsStepsCard || !el.statsStepsChart) return;
+  el.statsStepsChart.textContent = '';
+  const goalVal = Math.max(1, toFiniteOrNull(goalSteps) || 10000);
+  const validSteps = rows.map(r => r.steps || 0);
+  const maxS = Math.max(goalVal, validSteps.length > 0 ? Math.max.apply(null, validSteps) : 0);
+  const posSteps = validSteps.filter(v => v > 0);
+  const avgS = posSteps.length > 0 ? Math.round(posSteps.reduce((a, b) => a + b, 0) / posSteps.length) : null;
+  el.statsStepsMeta.textContent = (avgS !== null ? 'Ø ' + formatNum(avgS) : '—') + ' · cieľ ' + formatNum(goalVal);
+
+  if (rows.length === 0) {
+    const empty = document.createElement('div');
+    empty.className = 'stats-empty-msg';
+    empty.textContent = 'Zatiaľ bez dát krokov.';
+    el.statsStepsChart.appendChild(empty);
+    el.statsStepsCard.hidden = false;
+    return;
+  }
+
+  const W = 310;
+  const H = 112;
+  const padL = 8;
+  const padR = 8;
+  const padT = 10;
+  const padB = 22;
+  const plotW = W - padL - padR;
+  const plotH = H - padT - padB;
+  const n = rows.length;
+  const slotW = plotW / n;
+  const barW = Math.max(4, Math.min(28, slotW - (n <= 14 ? 4 : 2)));
+  const goalY = Math.round((padT + (1 - goalVal / maxS) * plotH) * 10) / 10;
+
+  const svgNS = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(svgNS, 'svg');
+  svg.setAttribute('viewBox', '0 0 ' + W + ' ' + H);
+  svg.setAttribute('width', '100%');
+  svg.setAttribute('height', String(H));
+  svg.setAttribute('class', 'stats-chart-svg');
+  svg.setAttribute('role', 'img');
+  svg.setAttribute('aria-label', 'Trend krokov za zvolené obdobie');
+
+  const base = document.createElementNS(svgNS, 'line');
+  base.setAttribute('x1', String(padL));
+  base.setAttribute('x2', String(W - padR));
+  base.setAttribute('y1', String(H - padB));
+  base.setAttribute('y2', String(H - padB));
+  base.setAttribute('stroke', '#E5E7EB');
+  base.setAttribute('stroke-width', '1');
+  svg.appendChild(base);
+
+  const gLine = document.createElementNS(svgNS, 'line');
+  gLine.setAttribute('x1', String(padL));
+  gLine.setAttribute('x2', String(W - padR));
+  gLine.setAttribute('y1', String(goalY));
+  gLine.setAttribute('y2', String(goalY));
+  gLine.setAttribute('stroke', '#15803D');
+  gLine.setAttribute('stroke-opacity', '0.55');
+  gLine.setAttribute('stroke-width', '1.25');
+  gLine.setAttribute('stroke-dasharray', '4 3');
+  svg.appendChild(gLine);
+
+  rows.forEach((r, idx) => {
+    const val = Math.max(0, r.steps || 0);
+    const barH = val > 0 ? Math.max(3, Math.round((val / maxS) * plotH * 10) / 10) : 0;
+    const x = Math.round((padL + idx * slotW + (slotW - barW) / 2) * 10) / 10;
+    if (barH > 0) {
+      const rect = document.createElementNS(svgNS, 'rect');
+      rect.setAttribute('x', String(x));
+      rect.setAttribute('y', String(Math.round((H - padB - barH) * 10) / 10));
+      rect.setAttribute('width', String(Math.round(barW * 10) / 10));
+      rect.setAttribute('height', String(barH));
+      rect.setAttribute('rx', n <= 14 ? '5' : '2');
+      rect.setAttribute('fill', val >= goalVal ? '#15803D' : '#0F4C81');
+      svg.appendChild(rect);
+    }
+  });
+
+  const firstLbl = document.createElementNS(svgNS, 'text');
+  firstLbl.setAttribute('x', String(padL));
+  firstLbl.setAttribute('y', String(H - 5));
+  firstLbl.setAttribute('fill', '#6B7280');
+  firstLbl.setAttribute('font-size', '10');
+  firstLbl.textContent = formatShortDate(rows[0].dateKey);
+  svg.appendChild(firstLbl);
+
+  if (n > 1) {
+    const lastLbl = document.createElementNS(svgNS, 'text');
+    lastLbl.setAttribute('x', String(W - padR));
+    lastLbl.setAttribute('y', String(H - 5));
+    lastLbl.setAttribute('text-anchor', 'end');
+    lastLbl.setAttribute('fill', '#6B7280');
+    lastLbl.setAttribute('font-size', '10');
+    lastLbl.textContent = formatShortDate(rows[n - 1].dateKey);
+    svg.appendChild(lastLbl);
+  }
+
+  el.statsStepsChart.appendChild(svg);
+  el.statsStepsCard.hidden = false;
+}
+
+function renderStatsRecovery(stats) {
+  if (!el.statsRecoveryCard || !el.statsRecoveryGrid) return;
+  el.statsRecoveryGrid.textContent = '';
+
+  const cells = [
+    {
+      label: 'Spánok',
+      value: stats.avgSleepMin !== null ? minutesToSleep(stats.avgSleepMin) : '—',
+      sub: stats.loggedSleepDays > 0 ? stats.loggedSleepDays + ' dní' : 'chýba'
+    },
+    {
+      label: 'Pokojový tep',
+      value: stats.avgRestingHr !== null ? stats.avgRestingHr + ' bpm' : '—',
+      sub: stats.loggedHrDays > 0 ? stats.loggedHrDays + ' dní' : 'chýba'
+    },
+    {
+      label: 'Obvod pupka',
+      value: stats.latestNavelCm !== null ? formatWeight(stats.latestNavelCm) + ' cm' : '—',
+      sub: stats.loggedNavelDays > 0 ? stats.loggedNavelDays + ' meraní' : 'chýba'
+    }
+  ];
+
+  cells.forEach(c => {
+    const box = document.createElement('div');
+    box.className = 'stats-recovery-cell';
+
+    const lbl = document.createElement('span');
+    lbl.className = 'stats-recovery-label';
+    lbl.textContent = c.label;
+
+    const val = document.createElement('span');
+    val.className = 'stats-recovery-val';
+    val.textContent = c.value;
+
+    const sub = document.createElement('span');
+    sub.className = 'stats-recovery-sub';
+    sub.textContent = c.sub;
+
+    box.appendChild(lbl);
+    box.appendChild(val);
+    box.appendChild(sub);
+    el.statsRecoveryGrid.appendChild(box);
+  });
+
+  el.statsRecoveryCard.hidden = false;
+}
+
+function renderStatsRecentDays(rows) {
+  if (!el.statsRecentDaysCard || !el.statsRecentDaysList) return;
+  el.statsRecentDaysList.textContent = '';
+  el.statsRecentDaysMeta.textContent = rows.length + ' dní';
+
+  if (rows.length === 0) {
+    const empty = document.createElement('div');
+    empty.className = 'stats-empty-msg';
+    empty.textContent = 'Žiadne denné záznamy.';
+    el.statsRecentDaysList.appendChild(empty);
+    el.statsRecentDaysCard.hidden = false;
+    return;
+  }
+
+  const ordered = rows.slice().sort((a, b) => b.dateKey.localeCompare(a.dateKey));
+  ordered.forEach(r => {
+    const rowEl = document.createElement('div');
+    rowEl.className = 'stats-day-row';
+
+    const dateEl = document.createElement('span');
+    dateEl.className = 'stats-day-date';
+    dateEl.textContent = formatShortDate(r.dateKey);
+
+    const parts = [];
+    parts.push(formatNum(r.steps || 0) + ' kr.');
+    if (r.weight !== null) parts.push(formatWeight(r.weight) + ' kg');
+    if (r.kcal !== null) parts.push(formatNum(r.kcal) + ' kcal');
+    if (r.note) parts.push('pozn.');
+
+    const metricsEl = document.createElement('span');
+    metricsEl.className = 'stats-day-metrics';
+    metricsEl.textContent = parts.join(' · ');
+
+    rowEl.appendChild(dateEl);
+    rowEl.appendChild(metricsEl);
+
+    if (r.training) {
+      const badge = document.createElement('span');
+      badge.className = 'stats-day-badge';
+      badge.textContent = r.workoutLabel ? r.workoutLabel : (r.activity || 'Tréning');
+      rowEl.appendChild(badge);
+    }
+
+    el.statsRecentDaysList.appendChild(rowEl);
+  });
+
+  el.statsRecentDaysCard.hidden = false;
 }
 
 function formatConfidenceLabel(conf) {
@@ -4703,6 +5195,8 @@ function appendReportStatCard(container, label, value, sub, valueClass) {
 
 function renderReportView() {
   formatReportPeriodButtons();
+  const is7 = state.reportPeriodDays === 7;
+  el.reportLoadBtn.hidden = is7;
   el.reportLoadBtn.disabled = state.reportLoading;
   el.reportLoadBtn.textContent = state.reportLoading ? 'Načítavam…' : 'Načítať report';
   el.reportMeta.classList.remove('is-error');
@@ -4712,10 +5206,73 @@ function renderReportView() {
     return;
   }
 
+  function hideStatsCards() {
+    if (el.statsWeightCard) el.statsWeightCard.hidden = true;
+    if (el.statsStepsCard) el.statsStepsCard.hidden = true;
+    if (el.statsRecoveryCard) el.statsRecoveryCard.hidden = true;
+    if (el.statsRecentDaysCard) el.statsRecentDaysCard.hidden = true;
+  }
+
+  // Offline-capable 7d view directly from steps_pwa_snapshot_v2 + steps_pwa_queue_v2
+  if (is7) {
+    const localRows = getLocal7DayRows();
+    const localStats = buildStatsSummaryFromRows(localRows);
+    const firstLbl = localRows.length > 0 ? formatShortDate(localRows[0].dateKey) : '';
+    const lastLbl = localRows.length > 0 ? formatShortDate(localRows[localRows.length - 1].dateKey) : '';
+    const metaParts = [];
+    if (state.clientLabel) metaParts.push(state.clientLabel);
+    if (firstLbl && lastLbl) metaParts.push(firstLbl + ' – ' + lastLbl);
+    metaParts.push('7 dní · lokálne');
+    el.reportMeta.textContent = metaParts.join(' · ');
+
+    el.reportSummary.textContent = '';
+    const wAvg = localStats.weightModel.latestAvgKg !== null ? localStats.weightModel.latestAvgKg : localStats.avgWeightKg;
+    appendReportStatCard(
+      el.reportSummary,
+      '7d priemer váhy',
+      wAvg !== null ? formatWeight(wAvg) + ' kg' : '—',
+      localStats.weightModel.deltaKg !== null
+        ? 'Delta ' + formatSignedDecimal(localStats.weightModel.deltaKg, 'kg')
+        : (localStats.loggedWeightDays > 0 ? localStats.loggedWeightDays + '/7 dní' : 'Bez váhy'),
+      ''
+    );
+    appendReportStatCard(
+      el.reportSummary,
+      'Priem. kroky',
+      localStats.avgSteps !== null ? formatNum(localStats.avgSteps) : '—',
+      state.goal ? 'Cieľ ' + formatNum(state.goal) : '',
+      localStats.avgSteps !== null && localStats.avgSteps >= state.goal ? 'is-good' : ''
+    );
+    appendReportStatCard(
+      el.reportSummary,
+      'Tréningy',
+      String(localStats.workoutsCount),
+      state.plannedWorkoutsPerWeek ? 'Plán ' + state.plannedWorkoutsPerWeek + '/týž.' : 'za 7 dní',
+      localStats.workoutsCount > 0 ? 'is-good' : ''
+    );
+    appendReportStatCard(
+      el.reportSummary,
+      'Priem. kalórie',
+      localStats.avgKcal !== null ? formatNum(localStats.avgKcal) + ' kcal' : '—',
+      localStats.loggedKcalDays + '/7 zapísaných dní',
+      ''
+    );
+    el.reportSummary.hidden = false;
+
+    renderStatsWeightChart(localStats.weightModel);
+    renderStatsStepsChart(localRows, state.goal);
+    renderStatsRecovery(localStats);
+    renderStatsRecentDays(localRows);
+    el.reportNote.hidden = true;
+    el.reportActions.hidden = true;
+    return;
+  }
+
   const data = state.reportData;
-  if (!data || !data.summary) {
+  if (!data || !data.summary || (data.periodDays && data.periodDays !== state.reportPeriodDays)) {
     el.reportSummary.hidden = true;
     el.reportSummary.textContent = '';
+    hideStatsCards();
     el.reportNote.hidden = true;
     el.reportNote.textContent = '';
     el.reportActions.hidden = true;
@@ -4735,6 +5292,9 @@ function renderReportView() {
   metaParts.push((data.periodDays || state.reportPeriodDays) + ' dní');
   el.reportMeta.textContent = metaParts.join(' · ');
 
+  const hasDailyRows = Array.isArray(data.dailyRows) && data.dailyRows.length > 0;
+  const rowStats = hasDailyRows ? buildStatsSummaryFromRows(data.dailyRows) : null;
+
   el.reportSummary.textContent = '';
   const avgW = toFiniteOrNull(s.avgWeightKg);
   const chgW = toFiniteOrNull(s.weightChangeKg);
@@ -4751,16 +5311,6 @@ function renderReportView() {
     weightTone
   );
 
-  const avgKcal = toFiniteOrNull(s.avgKcal);
-  const kcalDays = toFiniteOrNull(s.loggedKcalDays);
-  appendReportStatCard(
-    el.reportSummary,
-    'Priem. kalórie',
-    avgKcal !== null ? formatNum(avgKcal) + ' kcal' : '—',
-    kcalDays !== null ? kcalDays + ' zapísaných dní' : '',
-    ''
-  );
-
   const avgSteps = toFiniteOrNull(s.avgSteps);
   appendReportStatCard(
     el.reportSummary,
@@ -4770,89 +5320,50 @@ function renderReportView() {
     avgSteps !== null && avgSteps >= state.goal ? 'is-good' : ''
   );
 
-  const tdee = toFiniteOrNull(s.estimatedTdeeKcal);
-  appendReportStatCard(
-    el.reportSummary,
-    'Odhad TDEE',
-    tdee !== null ? formatNum(tdee) + ' kcal' : '—',
-    formatConfidenceLabel(s.tdeeConfidence),
-    ''
-  );
-
-  const latestNavel = toFiniteOrNull(s.latestNavelCm);
-  const chgNavel = toFiniteOrNull(s.navelChangeCm);
-  appendReportStatCard(
-    el.reportSummary,
-    'Obvod pupka',
-    latestNavel !== null ? formatWeight(latestNavel) + ' cm' : '—',
-    chgNavel !== null ? 'Zmena ' + formatSignedDecimal(chgNavel, 'cm') : 'Týždenné meranie',
-    chgNavel !== null ? (chgNavel < 0 ? 'is-good' : '') : ''
-  );
-
-  const jumpCount = toFiniteOrNull(s.retentionJumpCount);
-  appendReportStatCard(
-    el.reportSummary,
-    'Skoky retencie',
-    jumpCount !== null ? String(jumpCount) : '0',
-    'dní so skokom váhy',
-    jumpCount !== null && jumpCount > 0 ? 'is-warn' : ''
-  );
-
   const profile = normalizeActivityProfile(s.activityProfile || state.activityProfile);
   if (profile === 'gym') {
-    const wSets = toFiniteOrNull(s.workingSetsCount);
-    const wVol = toFiniteOrNull(s.workingVolumeLoadKg);
     const sSessions = toFiniteOrNull(s.strengthSessionsCount);
+    const wSets = toFiniteOrNull(s.workingSetsCount);
     const plannedWk = toFiniteOrNull(s.plannedWorkoutsPerWeek);
-    if (wSets !== null || wVol !== null || sSessions !== null) {
-      const trValue = wVol !== null
-        ? formatNum(Math.round(wVol)) + ' kg'
-        : (wSets !== null ? formatNum(wSets) + ' sérií' : formatNum(sSessions || 0) + ' tr.');
-      const subParts = [];
-      if (sSessions !== null) {
-        subParts.push(sSessions + ' tr.' + (plannedWk !== null ? ' (plán ' + plannedWk + '/týž.)' : ''));
-      }
-      if (wSets !== null) subParts.push(wSets + ' prac. sérií');
-      appendReportStatCard(
-        el.reportSummary,
-        'Silový tréning',
-        trValue,
-        subParts.join(' · '),
-        sSessions !== null && sSessions > 0 ? 'is-good' : ''
-      );
-    }
-  } else if (profile === 'home_light' || profile === 'other_sport') {
-    const actMin = toFiniteOrNull(s.activityTotalMin);
-    const actSess = toFiniteOrNull(s.activitySessionsCount);
-    const actEff = toFiniteOrNull(s.activityAvgEffort);
-    if (actMin !== null || actSess !== null) {
-      const actSubParts = [];
-      if (actSess !== null) actSubParts.push(actSess + ' aktivít');
-      if (actEff !== null) actSubParts.push('náročnosť ' + formatWeight(actEff) + '/5');
-      appendReportStatCard(
-        el.reportSummary,
-        'Pohyb',
-        actMin !== null ? formatNum(actMin) + ' min' : formatNum(actSess || 0) + '×',
-        actSubParts.join(' · '),
-        actMin !== null && actMin > 0 ? 'is-good' : ''
-      );
-    }
-  }
-
-  const inRegime = toFiniteOrNull(s.inRegimeDays14);
-  if (inRegime !== null) {
-    const minDays = normalizeAdherenceMinDays14(s.adherenceMinDays14 || state.adherenceMinDays14);
-    const calOk = inRegime >= minDays;
     appendReportStatCard(
       el.reportSummary,
-      'Disciplína (14 dní)',
-      Math.round(inRegime) + '/14 dní',
-      calOk ? 'V režime (cieľ ' + minDays + '/14)' : 'Cieľ ' + minDays + '/14 dní',
-      calOk ? 'is-good' : 'is-warn'
+      'Silový tréning',
+      sSessions !== null ? sSessions + '×' : (rowStats ? rowStats.workoutsCount + '×' : '—'),
+      (wSets !== null ? wSets + ' prac. sérií' : '') + (plannedWk !== null ? (wSets !== null ? ' · ' : '') + 'plán ' + plannedWk + '/týž.' : ''),
+      sSessions !== null && sSessions > 0 ? 'is-good' : ''
+    );
+  } else {
+    const actMin = toFiniteOrNull(s.activityTotalMin);
+    const actSess = toFiniteOrNull(s.activitySessionsCount);
+    appendReportStatCard(
+      el.reportSummary,
+      'Pohyb',
+      actMin !== null ? formatNum(actMin) + ' min' : (actSess !== null ? actSess + '×' : (rowStats ? rowStats.workoutsCount + '×' : '—')),
+      actSess !== null ? actSess + ' aktivít' : '',
+      actMin !== null && actMin > 0 ? 'is-good' : ''
     );
   }
 
+  const avgKcal = toFiniteOrNull(s.avgKcal);
+  const kcalDays = toFiniteOrNull(s.loggedKcalDays);
+  appendReportStatCard(
+    el.reportSummary,
+    'Priem. kalórie',
+    avgKcal !== null ? formatNum(avgKcal) + ' kcal' : '—',
+    (kcalDays !== null ? kcalDays : (rowStats ? rowStats.loggedKcalDays : 0)) + '/' + (data.periodDays || state.reportPeriodDays) + ' zapísaných dní',
+    ''
+  );
+
   el.reportSummary.hidden = false;
+
+  if (rowStats) {
+    renderStatsWeightChart(rowStats.weightModel);
+    renderStatsStepsChart(rowStats.rows, state.goal);
+    renderStatsRecovery(rowStats);
+    renderStatsRecentDays(rowStats.rows);
+  } else {
+    hideStatsCards();
+  }
 
   el.reportNote.textContent = '';
   const noteParts = [];
@@ -6150,6 +6661,14 @@ el.reportCloseBtn.addEventListener('click', () => closeReportModal(false));
 el.reportModalBackdrop.addEventListener('click', e => {
   if (e.target === el.reportModalBackdrop) closeReportModal(false);
 });
+if (el.reportPeriod7Btn) {
+  el.reportPeriod7Btn.addEventListener('click', () => {
+    if (state.reportPeriodDays === 7) return;
+    vibrate(6);
+    state.reportPeriodDays = 7;
+    renderReportView();
+  });
+}
 el.reportPeriod14Btn.addEventListener('click', () => {
   if (state.reportPeriodDays === 14) return;
   vibrate(6);
@@ -6157,6 +6676,7 @@ el.reportPeriod14Btn.addEventListener('click', () => {
   state.reportData = null;
   el.reportMeta.textContent = 'Vybrané obdobie 14 dní — klikni Načítať report.';
   renderReportView();
+  if (navigator.onLine) loadReport();
 });
 el.reportPeriod30Btn.addEventListener('click', () => {
   if (state.reportPeriodDays === 30) return;
@@ -6165,6 +6685,7 @@ el.reportPeriod30Btn.addEventListener('click', () => {
   state.reportData = null;
   el.reportMeta.textContent = 'Vybrané obdobie 30 dní — klikni Načítať report.';
   renderReportView();
+  if (navigator.onLine) loadReport();
 });
 el.reportLoadBtn.addEventListener('click', () => {
   vibrate(8);

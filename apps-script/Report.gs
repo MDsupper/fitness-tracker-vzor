@@ -2232,6 +2232,22 @@ function generateReportData(options) {
     }
   }
 
+  var dailyRows = rows.map(function (r) {
+    return {
+      dateKey: r.key || '',
+      weight: (typeof r.weight === 'number' && isFinite(r.weight)) ? r.weight : null,
+      steps: (typeof r.steps === 'number' && isFinite(r.steps)) ? r.steps : 0,
+      kcal: (typeof r.kcal === 'number' && isFinite(r.kcal)) ? r.kcal : null,
+      training: Boolean(r.training),
+      workoutLabel: (typeof r.workoutLabel === 'string' && r.workoutLabel.trim()) ? r.workoutLabel.trim() : null,
+      activity: (typeof r.activity === 'string' && r.activity.trim()) ? r.activity.trim() : null,
+      sleepDurationMin: (typeof r.sleepDurationMin === 'number' && isFinite(r.sleepDurationMin)) ? r.sleepDurationMin : null,
+      restingHr: (typeof r.restingHr === 'number' && isFinite(r.restingHr)) ? r.restingHr : null,
+      navelCm: (typeof r.navelCm === 'number' && isFinite(r.navelCm)) ? r.navelCm : null,
+      note: (typeof r.note === 'string' && r.note.trim()) ? r.note.trim() : null
+    };
+  });
+
   return {
     periodDays: periodDays,
     fromDate: fromDate,
@@ -2239,6 +2255,7 @@ function generateReportData(options) {
     generatedAt: generatedAt,
     filename: filename,
     summary: summary,
+    dailyRows: dailyRows,
     html: html,
     driveFileUrl: driveFileUrl,
     emailSent: emailSent
