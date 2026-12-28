@@ -101,7 +101,7 @@ test('sw.js cache version, training.js precache, localStorage keys, and hygiene 
   const appJs = read('app.js');
   const trainingJs = read('training.js');
 
-  assert.ok(swJs.includes("CACHE_NAME = 'kroky-shell-v15'"), 'sw.js must use kroky-shell-v15');
+  assert.ok(swJs.includes("CACHE_NAME = 'kroky-shell-v16'"), 'sw.js must use kroky-shell-v16');
   assert.ok(swJs.includes("'./training.js'"), 'sw.js must precache ./training.js');
   assert.ok(/cache\s*:\s*'reload'/.test(swJs), "sw.js must use { cache: 'reload' }");
 
@@ -2004,6 +2004,7 @@ test('Training planned layer: reload persistence, template-switch survival, flus
     'function formatLoad(n) { if (n === null || n === undefined || !isFinite(n)) return ""; return Number(n) % 1 === 0 ? String(Math.round(n)) : Number(n).toFixed(1).replace(".", ","); }',
     sliceBetween('function normalizeExerciseName(', 'function getWarmupSpec('),
     sliceBetween('function isExerciseComplete(', 'function renderPlannedBox('),
+    sliceBetween('function sanitizeEquipmentSettingsMap(', 'function buildExercisesFromProgram('),
     sliceBetween('function applyProgramImportToStore(', 'function selectWorkoutLabel('),
     sliceBetween('function computeSummary(', 'function updateSummaryDom(')
   ].join('\n'), ctx);
@@ -2253,4 +2254,147 @@ test('Kroky screen: Stitch-aligned 7d steps bars and compact 7d weight moving-av
   assert.equal(emptySeries.maxKg, null);
   assert.equal(emptySeries.deltaKg, null);
   assert.equal(emptySeries.loggedDays, 0);
+});
+
+test('Training equipmentSettings: backward-compatible loadStore, cross-workout carryover, Sets history fallback, and refresh survival', async () => {
+  const vm = await import('node:vm');
+  const trainingJs = stripJsComments(read('training.js'));
+
+  const sliceBetween = (startStr, endStr) => {
+    const a = trainingJs.indexOf(startStr);
+    const b = trainingJs.indexOf(endStr);
+    assert.ok(a !== -1 && b > a, `Expected slice ${startStr} .. ${endStr}`);
+    return trainingJs.slice(a, b);
+  };
+
+  // Structural guards: fetchTraining, applyProgramImportToStore, and handleTrainingSavedEvent must never overwrite equipmentSettings
+  for (const [name, s, e] of [
+    ['applyProgramImportToStore', 'function applyProgramImportToStore(', 'function selectWorkoutLabel('],
+    ['handleTrainingSavedEvent', 'function handleTrainingSavedEvent(', 'function onTabActivated('],
+    ['fetchTraining', 'async function fetchTraining(', 'function handleSaveTraining(']
+  ]) {
+    const body = sliceBetween(s, e);
+    assert.equal(/\.equipmentSettings\b/.test(body), false, `${name} must NEVER overwrite store.equipmentSettings`);
+  }
+
+  // Write-through check in settingInput handler
+  assert.ok(
+    /setEquipmentSettingOverride\(\s*store,\s*ex\.exerciseName,\s*val\s*\)/.test(trainingJs),
+    'settingInput handler must write through to store.equipmentSettings via setEquipmentSettingOverride'
+  );
+
+  const memStorage = new Map();
+  const ctx = {
+    STORAGE_TRAINING_KEY: 'steps_pwa_training_v1',
+    DEFAULT_WORKOUT_LABELS: ['Full Body A', 'Full Body B', 'Full Body C'],
+    SET_TYPES: ['working', 'warmup', 'backoff', 'drop'],
+    RPE_OPTIONS: ['', '6', '6.5', '7', '7.5', '8', '8.5', '9', '9.5', '10'],
+    WEIGHT_STEPS: [2.5, 1, 5, 0.5],
+    store: null,
+    localStorage: {
+      getItem: (k) => (memStorage.has(k) ? memStorage.get(k) : null),
+      setItem: (k, v) => { memStorage.set(k, String(v)); },
+      removeItem: (k) => { memStorage.delete(k); }
+    },
+    Date,
+    Math,
+    Object,
+    Array,
+    String,
+    Number,
+    Boolean,
+    RegExp,
+    JSON,
+    parseInt,
+    isFinite
+  };
+  vm.createContext(ctx);
+  vm.runInContext([
+    sliceBetween('function defaultPrefs(', 'function getPrefs('),
+    sliceBetween('function defaultStore(', 'function parseDecimal('),
+    'function parseDecimal(raw) { if (raw === null || raw === undefined) return null; const s = String(raw).trim().replace(",", "."); if (!s) return null; const n = Number(s); return isFinite(n) ? n : null; }',
+    'function parseIntValue(raw) { if (raw === null || raw === undefined) return null; const s = String(raw).trim(); if (!/^-?\\d+$/.test(s)) return null; const n = parseInt(s, 10); return isFinite(n) ? n : null; }',
+    'function genUid() { return "u_" + Math.random().toString(36).slice(2, 7); }',
+    sliceBetween('function normalizeExerciseName(', 'function extractWorkingSetsFromSession('),
+    sliceBetween('function sanitizePlannedSets(', 'function plannedEntryHasContent('),
+    sliceBetween('function sanitizeEquipmentSettingsMap(', 'function buildExercisesFromProgram('),
+    sliceBetween('function applyProgramImportToStore(', 'function selectWorkoutLabel(')
+  ].join('\n'), ctx);
+
+  // 1. Backward compatibility: legacy store without equipmentSettings -> {}
+  memStorage.set('steps_pwa_training_v1', JSON.stringify({
+    version: 1,
+    program: {},
+    lastByWorkout: {},
+    recentSessions: [],
+    drafts: {}
+  }));
+  ctx.store = ctx.loadStore();
+  assert.deepEqual(Object.keys(ctx.store.equipmentSettings), []);
+
+  // 2. Sanitization: trims, normalizes keys, caps at 60 chars, drops empty values
+  memStorage.set('steps_pwa_training_v1', JSON.stringify({
+    version: 1,
+    equipmentSettings: {
+      '  Leg Press – šikmý  ': '  Sedadlo 4, ' + 'x'.repeat(80),
+      'Bench Press': '   '
+    }
+  }));
+  const sanitized = ctx.loadStore();
+  assert.equal(sanitized.equipmentSettings['leg press - šikmý'].length, 60);
+  assert.equal('bench press' in sanitized.equipmentSettings, false);
+
+  // 3. Priority order: Program < latest server Sets < local equipmentSettings override
+  const s = ctx.defaultStore();
+  s.lastByWorkout = {
+    'Full Body A': {
+      dateKey: '2026-12-20',
+      exercises: [
+        {
+          exerciseName: 'Leg Press - šikmý',
+          equipmentSetting: 'Opierka 2',
+          sets: [{ setType: 'working', loadKg: 140, reps: 10, equipmentSetting: 'Opierka 2' }]
+        }
+      ]
+    }
+  };
+  s.recentSessions = [
+    {
+      dateKey: '2026-12-24',
+      workoutLabel: 'Full Body B',
+      exercises: [
+        {
+          exerciseName: '  leg press – šikmý ',
+          equipmentSetting: 'Opierka 3, doraz 1',
+          sets: []
+        }
+      ]
+    }
+  ];
+  // No local override -> picks latest server Sets value (2026-12-24 beats 2026-12-20 and Program)
+  assert.equal(ctx.resolveEquipmentSetting(s, 'LEG PRESS — šikmý', 'Program default'), 'Opierka 3, doraz 1');
+  // No history & no override -> falls back to Program
+  assert.equal(ctx.resolveEquipmentSetting(s, 'Chest Press', 'Sedadlo 5'), 'Sedadlo 5');
+
+  // 4. Write-through carryover from Full Body A to Full Body B & survival across Program import + reload
+  assert.equal(ctx.setEquipmentSettingOverride(s, 'Leg Press – šikmý', 'Sedadlo 4, úzky postoj'), true);
+  assert.equal(ctx.resolveEquipmentSetting(s, 'leg press - šikmý', 'Program default'), 'Sedadlo 4, úzky postoj');
+
+  ctx.store = s;
+  ctx.saveStore();
+  const reloaded = ctx.loadStore();
+  ctx.applyProgramImportToStore(reloaded, {
+    ok: true,
+    split: 'Full Body',
+    workoutLabels: ['Full Body A', 'Full Body B'],
+    program: {
+      'Full Body B': [{ exerciseName: 'Leg Press - šikmý', equipmentSetting: 'Starý program' }]
+    }
+  });
+  assert.equal(ctx.resolveEquipmentSetting(reloaded, 'Leg Press - šikmý', 'Starý program'), 'Sedadlo 4, úzky postoj');
+
+  // 5. Clearing deletes local override key and reverts to latest server Sets fallback
+  assert.equal(ctx.setEquipmentSettingOverride(reloaded, 'Leg Press - šikmý', '   '), true);
+  assert.equal('leg press - šikmý' in reloaded.equipmentSettings, false);
+  assert.equal(ctx.resolveEquipmentSetting(reloaded, 'Leg Press - šikmý', 'Starý program'), 'Opierka 3, doraz 1');
 });

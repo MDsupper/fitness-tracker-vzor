@@ -288,6 +288,7 @@
       recentSessions: [],
       drafts: {},
       planned: {},
+      equipmentSettings: {},
       prefs: defaultPrefs()
     };
   }
@@ -328,6 +329,7 @@
         recentSessions: Array.isArray(parsed.recentSessions) ? parsed.recentSessions : [],
         drafts: parsed.drafts && typeof parsed.drafts === 'object' ? parsed.drafts : {},
         planned: sanitizePlannedMap(parsed.planned),
+        equipmentSettings: sanitizeEquipmentSettingsMap(parsed.equipmentSettings),
         prefs: sanitizePrefs(parsed.prefs)
       };
     } catch (_) {
@@ -1452,6 +1454,125 @@
       : 'Vymazať plán aktuálnej jednotky';
   }
 
+  // -------------------------------------------------------------------------
+  // Perzistentné nastavenie stroja/zariadenia (keyed by normalizeExerciseName)
+  // -------------------------------------------------------------------------
+  function sanitizeEquipmentSettingsMap(raw) {
+    const out = {};
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
+    Object.keys(raw).forEach(rawKey => {
+      const normKey = normalizeExerciseName(rawKey);
+      const val = typeof raw[rawKey] === 'string' ? raw[rawKey].trim().slice(0, 60) : '';
+      if (normKey && val) {
+        out[normKey] = val;
+      }
+    });
+    return out;
+  }
+
+  function setEquipmentSettingOverride(targetStore, exerciseName, rawValue) {
+    if (!targetStore || typeof targetStore !== 'object') return false;
+    const normKey = normalizeExerciseName(exerciseName);
+    if (!normKey) return false;
+    if (!targetStore.equipmentSettings || typeof targetStore.equipmentSettings !== 'object') {
+      targetStore.equipmentSettings = {};
+    }
+    const clean = typeof rawValue === 'string' ? rawValue.trim().slice(0, 60) : '';
+    if (!clean) {
+      if (Object.prototype.hasOwnProperty.call(targetStore.equipmentSettings, normKey)) {
+        delete targetStore.equipmentSettings[normKey];
+        return true;
+      }
+      return false;
+    }
+    targetStore.equipmentSettings[normKey] = clean;
+    return true;
+  }
+
+  function getLatestEquipmentSettingFromHistory(targetStore, normName) {
+    if (!targetStore || !normName) return '';
+    const candidates = [];
+
+    function inspectSetsList(setsList, fallbackDate) {
+      if (!Array.isArray(setsList)) return;
+      for (let i = 0; i < setsList.length; i++) {
+        const s = setsList[i];
+        if (!s || typeof s !== 'object') continue;
+        const sName = s.exerciseName !== undefined ? s.exerciseName : s.exercise_name;
+        if (typeof sName === 'string' && sName.trim() && normalizeExerciseName(sName) !== normName) continue;
+        const rawSet = s.equipmentSetting !== undefined ? s.equipmentSetting : s.equipment_setting;
+        const clean = typeof rawSet === 'string' ? rawSet.trim().slice(0, 60) : '';
+        if (clean) {
+          candidates.push({
+            date: String(s.dateKey || s.date || fallbackDate || ''),
+            value: clean
+          });
+        }
+      }
+    }
+
+    function inspectSessionEntry(entry) {
+      if (!entry) return;
+      if (Array.isArray(entry)) {
+        inspectSetsList(entry, '');
+        return;
+      }
+      if (typeof entry !== 'object') return;
+      const entryDate = String(entry.dateKey || entry.date || '');
+      if (Array.isArray(entry.exercises)) {
+        entry.exercises.forEach(item => {
+          if (!item || typeof item !== 'object') return;
+          const itemName = item.exerciseName !== undefined ? item.exerciseName : item.exercise_name;
+          if (normalizeExerciseName(itemName) !== normName) return;
+          const rawItemSet = item.equipmentSetting !== undefined ? item.equipmentSetting : item.equipment_setting;
+          const cleanItem = typeof rawItemSet === 'string' ? rawItemSet.trim().slice(0, 60) : '';
+          if (cleanItem) {
+            candidates.push({ date: entryDate, value: cleanItem });
+          }
+          inspectSetsList(item.sets, entryDate);
+        });
+      } else if (entry.exercises && typeof entry.exercises === 'object') {
+        Object.keys(entry.exercises).forEach(k => {
+          if (normalizeExerciseName(k) === normName) {
+            inspectSetsList(entry.exercises[k], entryDate);
+          }
+        });
+      }
+      if (Array.isArray(entry.sets)) {
+        inspectSetsList(entry.sets, entryDate);
+      }
+    }
+
+    if (targetStore.lastByWorkout && typeof targetStore.lastByWorkout === 'object') {
+      Object.keys(targetStore.lastByWorkout).forEach(k => inspectSessionEntry(targetStore.lastByWorkout[k]));
+    }
+    if (Array.isArray(targetStore.recentSessions)) {
+      targetStore.recentSessions.forEach(ses => inspectSessionEntry(ses));
+    }
+    if (Array.isArray(targetStore.sets)) {
+      inspectSetsList(targetStore.sets, '');
+    }
+
+    if (candidates.length === 0) return '';
+    candidates.sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
+    return candidates[0].value;
+  }
+
+  function resolveEquipmentSetting(targetStore, exerciseName, programSetting) {
+    const normName = normalizeExerciseName(exerciseName);
+    if (normName && targetStore && targetStore.equipmentSettings && typeof targetStore.equipmentSettings === 'object') {
+      const localVal = targetStore.equipmentSettings[normName];
+      if (typeof localVal === 'string' && localVal.trim()) {
+        return localVal.trim().slice(0, 60);
+      }
+    }
+    if (normName) {
+      const histVal = getLatestEquipmentSettingFromHistory(targetStore, normName);
+      if (histVal) return histVal;
+    }
+    return typeof programSetting === 'string' ? programSetting.trim().slice(0, 60) : '';
+  }
+
   function buildExercisesFromProgram(workoutLabel) {
     const list = store.program && Array.isArray(store.program[workoutLabel])
       ? store.program[workoutLabel].slice()
@@ -1484,7 +1605,7 @@
         exerciseName: ex.exerciseName || ('Cvik ' + (idx + 1)),
         muscleGroup: ex.muscleGroup || '',
         equipment: ex.equipment || '',
-        equipmentSetting: ex.equipmentSetting || '',
+        equipmentSetting: resolveEquipmentSetting(store, ex.exerciseName || '', ex.equipmentSetting || ''),
         warmupRule: ex.warmupRule || '',
         estWeight: '',
         estWeightTouched: false,
@@ -2729,6 +2850,12 @@
         nameInput.setAttribute('aria-label', 'Názov cviku');
         nameInput.addEventListener('input', () => {
           ex.exerciseName = nameInput.value;
+          if (!String(ex.equipmentSetting || '').trim() && ex.exerciseName.trim()) {
+            const resolvedSetting = resolveEquipmentSetting(store, ex.exerciseName, '');
+            if (resolvedSetting) {
+              ex.equipmentSetting = resolvedSetting;
+            }
+          }
           draft.updatedAt = Date.now();
           scheduleSaveStore();
         });
@@ -2889,6 +3016,7 @@
         settingInput.addEventListener('input', () => {
           const val = settingInput.value.slice(0, 60);
           ex.equipmentSetting = val;
+          setEquipmentSettingOverride(store, ex.exerciseName, val);
           settingToggleText.textContent = '⚙ Nastavenie: ' + (val.trim() ? val.trim() : 'nezadané');
           settingSavedDot.hidden = !val.trim();
           draft.updatedAt = Date.now();
@@ -3855,11 +3983,17 @@
             updatedAt: Date.now()
           };
         } else {
-          // Doplň odhad pracovnej váhy pre existujúce drafty bez ručnej zmeny
+          // Doplň odhad pracovnej váhy a nastavenie zariadenia pre existujúce drafty bez ručnej zmeny
           (curDraft.exercises || []).forEach(ex => {
             if (!ex.estWeightTouched && !String(ex.estWeight || '').trim()) {
               const hist = computeExerciseHistory(curDraft.workoutLabel, ex.exerciseName);
               ensureExerciseEstWeight(ex, hist);
+            }
+            if (!String(ex.equipmentSetting || '').trim()) {
+              const resolvedSetting = resolveEquipmentSetting(store, ex.exerciseName, '');
+              if (resolvedSetting) {
+                ex.equipmentSetting = resolvedSetting;
+              }
             }
           });
         }
