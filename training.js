@@ -712,10 +712,17 @@
     const formatted = formatLoad(round1(Number(lastSet.loadKg)));
     const working = sets.filter(s => s && s.setType === 'working');
     if (working.length === 0) return 0;
-    const empties = working.filter(s => !String(s.loadKg || '').trim());
+    const empties = working.filter(s => !String(s.loadKg || '').trim() || isUncommittedPlannedSet(s));
     const targets = empties.length > 0 ? empties : working;
-    targets.forEach(s => { s.loadKg = formatted; });
+    targets.forEach(s => {
+      s.loadKg = formatted;
+      s.isPlannedPrefill = false;
+    });
     return targets.length;
+  }
+
+  function isUncommittedPlannedSet(s) {
+    return Boolean(s && s.isPlannedPrefill && !s.done);
   }
 
   function buildTrainingSaveSets(draft) {
@@ -730,6 +737,7 @@
       const setNoByType = {};
       (ex.sets || []).forEach(s => {
         if (validationError) return;
+        if (isUncommittedPlannedSet(s)) return;
         const loadStr = String(s.loadKg || '').trim();
         const repsStr = String(s.reps || '').trim();
         const noteStr = String(s.note || '').trim();
@@ -810,7 +818,7 @@
   }
 
   function isSetBeatingPr(s, hist) {
-    if (!s || s.setType !== 'working' || !hist || hist.prWeight === null || hist.prWeight <= 0) return false;
+    if (!s || isUncommittedPlannedSet(s) || s.setType !== 'working' || !hist || hist.prWeight === null || hist.prWeight <= 0) return false;
     const load = parseDecimal(s.loadKg);
     const reps = parseIntValue(s.reps);
     if (load === null || load <= 0 || reps === null || reps <= 0) return false;
@@ -888,7 +896,7 @@
     const needed = Math.max(1, parseIntValue(ex.targetSets) || 1);
     let filled = 0;
     ex.sets.forEach(s => {
-      if (!s || s.setType !== 'working') return;
+      if (!s || s.setType !== 'working' || isUncommittedPlannedSet(s)) return;
       const load = parseDecimal(s.loadKg);
       const reps = parseIntValue(s.reps);
       if (s.done || (load !== null && reps !== null && reps > 0)) {
@@ -909,7 +917,7 @@
       targetUnits += needed;
       let filled = 0;
       (ex.sets || []).forEach(s => {
-        if (!s || s.setType !== 'working') return;
+        if (!s || s.setType !== 'working' || isUncommittedPlannedSet(s)) return;
         const load = parseDecimal(s.loadKg);
         const reps = parseIntValue(s.reps);
         if (s.done || (load !== null && reps !== null && reps > 0)) {
@@ -1095,27 +1103,54 @@
     return parts.join(' · ');
   }
 
-  function applyPlannedToDraftSets(draftSets, plannedEntry) {
+  function applyPlannedToDraftSets(draftSets, plannedEntry, options) {
     if (!Array.isArray(draftSets) || !plannedEntry || !Array.isArray(plannedEntry.sets)) return 0;
     const plannedSets = plannedEntry.sets.filter(s => s && (String(s.loadKg || '').trim() || String(s.reps || '').trim() || String(s.rpe || '').trim()));
     if (plannedSets.length === 0) return 0;
     const draftWorking = draftSets.filter(s => s && s.setType === 'working');
     const targets = draftWorking.length > 0 ? draftWorking : draftSets;
+    const onlyUncommitted = Boolean(options && options.onlyUncommitted);
+    const singleTemplate = plannedSets.length === 1;
     let updated = 0;
-    for (let i = 0; i < targets.length && i < plannedSets.length; i++) {
-      const src = plannedSets[i];
+
+    for (let i = 0; i < targets.length; i++) {
+      const src = singleTemplate ? plannedSets[0] : plannedSets[i];
+      if (!src) break;
       const dst = targets[i];
       if (!dst) continue;
+      if (dst.done) continue;
+      const hasManualData = !dst.isPlannedPrefill && (String(dst.loadKg || '').trim() || String(dst.reps || '').trim());
+      if (onlyUncommitted && hasManualData) continue;
+
       if (String(src.loadKg || '').trim()) dst.loadKg = String(src.loadKg).trim();
+      else if (dst.isPlannedPrefill) dst.loadKg = '';
+
       if (String(src.reps || '').trim()) dst.reps = String(src.reps).trim();
+      else if (dst.isPlannedPrefill) dst.reps = '';
+
       if (String(src.rpe || '').trim()) {
         dst.rpe = String(src.rpe).trim();
         dst.rpeTouched = true;
       }
       dst.done = false;
+      dst.isPlannedPrefill = true;
       updated += 1;
     }
     return updated;
+  }
+
+  function clearPlannedPrefillFromSets(draftSets) {
+    if (!Array.isArray(draftSets)) return 0;
+    let cleared = 0;
+    draftSets.forEach(s => {
+      if (isUncommittedPlannedSet(s)) {
+        s.loadKg = '';
+        s.reps = '';
+        s.isPlannedPrefill = false;
+        cleared += 1;
+      }
+    });
+    return cleared;
   }
 
   function applyPlannedToExercise(ex, draft, plannedEntry) {
@@ -1221,11 +1256,39 @@
         scheduleSaveStore();
       }
       const cur = getPlannedExercise(store, draft.workoutLabel, ex.exerciseName);
+      if (cur && cur.sets && cur.sets.some(s => s.loadKg || s.reps || s.rpe)) {
+        applyPlannedToDraftSets(ex.sets, cur, { onlyUncommitted: true });
+      } else {
+        clearPlannedPrefillFromSets(ex.sets);
+      }
       const hasSets = Boolean(cur && cur.sets && cur.sets.some(s => s.loadKg || s.reps || s.rpe));
       applyBtn.disabled = !hasSets;
       clearBtn.disabled = !cur;
       if (typeof onPlannedChanged === 'function') {
         onPlannedChanged(cur);
+      }
+      if (ui && ui.exercises) {
+        const cardInputs = ui.exercises.querySelectorAll('[data-ex-uid="' + ex.uid + '"] .set-input');
+        if (cardInputs.length > 0 && immediate) {
+          renderExercises(draft);
+        } else {
+          // Live-sync untouched working set values without stealing focus from the planned editor input
+          const cardEl = ui.exercises.querySelector('[data-ex-uid="' + ex.uid + '"]');
+          if (cardEl) {
+            (ex.sets || []).forEach((st, stIdx) => {
+              const kgEl = cardEl.querySelector('[data-set-load-idx="' + stIdx + '"]');
+              const repsEl = cardEl.querySelector('[data-set-reps-idx="' + stIdx + '"]');
+              if (kgEl && document.activeElement !== kgEl) {
+                kgEl.value = st.loadKg !== undefined && st.loadKg !== null ? String(st.loadKg) : '';
+                kgEl.classList.toggle('is-planned-prefill', isUncommittedPlannedSet(st) && Boolean(st.loadKg));
+              }
+              if (repsEl && document.activeElement !== repsEl) {
+                repsEl.value = st.reps !== undefined && st.reps !== null ? String(st.reps) : '';
+                repsEl.classList.toggle('is-planned-prefill', isUncommittedPlannedSet(st) && Boolean(st.reps));
+              }
+            });
+          }
+        }
       }
     }
 
@@ -1348,12 +1411,15 @@
     clearBtn.disabled = !saved;
     clearBtn.addEventListener('click', () => {
       clearPlannedExercise(store, draft.workoutLabel, ex.exerciseName);
+      clearPlannedPrefillFromSets(ex.sets);
+      draft.updatedAt = Date.now();
       saveStore();
       vibrateIfAllowed(6);
       const app = getApp();
       if (app) app.showToast('Plán pre cvik vymazaný.');
       renderExercises(draft);
       renderManagePlannedSummary();
+      updateSummaryDom();
     });
 
     actions.appendChild(addSetBtn);
@@ -1436,6 +1502,10 @@
       };
       const hist = computeExerciseHistory(workoutLabel, exObj.exerciseName);
       ensureExerciseEstWeight(exObj, hist);
+      const plannedForEx = getPlannedExercise(store, workoutLabel, exObj.exerciseName);
+      if (plannedForEx) {
+        applyPlannedToDraftSets(exObj.sets, plannedForEx, { onlyUncommitted: true });
+      }
       return exObj;
     });
   }
@@ -1502,6 +1572,7 @@
       if (ex.isCustom && ex.exerciseName && ex.exerciseName.trim()) return true;
       for (let j = 0; j < (ex.sets || []).length; j++) {
         const s = ex.sets[j];
+        if (isUncommittedPlannedSet(s)) continue;
         if (String(s.loadKg || '').trim() || String(s.reps || '').trim() || String(s.note || '').trim() || s.done) {
           return true;
         }
@@ -2013,6 +2084,7 @@
       draft.exercises.forEach(ex => {
         (ex.sets || []).forEach(s => {
           totalSetsCount += 1;
+          if (isUncommittedPlannedSet(s)) return;
           if (s.done) doneSetsCount += 1;
           const load = parseDecimal(s.loadKg);
           const reps = parseIntValue(s.reps);
@@ -2401,13 +2473,29 @@
     const formatted = formatLoad(round1(est));
     const working = (ex.sets || []).filter(s => s.setType === 'working');
     if (working.length === 0) return;
-    const empties = working.filter(s => !String(s.loadKg || '').trim());
+    const formattedSingle = formatLoad(round1(est));
+    const existingPlan = getPlannedExercise(store, draft.workoutLabel, ex.exerciseName);
+    setPlannedExercise(store, draft.workoutLabel, ex.exerciseName, {
+      targetDate: existingPlan ? existingPlan.targetDate : null,
+      note: existingPlan ? existingPlan.note : '',
+      sets: [{
+        setType: 'working',
+        loadKg: formattedSingle,
+        reps: existingPlan && existingPlan.sets && existingPlan.sets[0] ? existingPlan.sets[0].reps : '',
+        rpe: existingPlan && existingPlan.sets && existingPlan.sets[0] ? existingPlan.sets[0].rpe : ''
+      }]
+    });
+    const empties = working.filter(s => !String(s.loadKg || '').trim() || isUncommittedPlannedSet(s));
     const targets = empties.length > 0 ? empties : working;
-    targets.forEach(s => { s.loadKg = formatted; });
+    targets.forEach(s => {
+      s.loadKg = formatted;
+      s.done = false;
+      s.isPlannedPrefill = true;
+    });
     draft.updatedAt = Date.now();
     saveStore();
     vibrateIfAllowed(8);
-    if (app) app.showToast('Odhad ' + formatted + ' kg doplnený do ' + targets.length + ' prac. sérií.');
+    if (app) app.showToast('Odhad ' + formatted + ' kg predvyplnený do ' + targets.length + ' prac. sérií (neoznačené ako hotové).');
     renderExercises(draft);
     updateSummaryDom();
   }
@@ -2421,9 +2509,12 @@
     }
     const working = (ex.sets || []).filter(s => s.setType === 'working');
     if (working.length === 0) return;
-    const empties = working.filter(s => !String(s.reps || '').trim());
+    const empties = working.filter(s => !String(s.reps || '').trim() || isUncommittedPlannedSet(s));
     const targets = empties.length > 0 ? empties : working;
-    targets.forEach(s => { s.reps = String(targetUpper); });
+    targets.forEach(s => {
+      s.reps = String(targetUpper);
+      s.isPlannedPrefill = false;
+    });
     draft.updatedAt = Date.now();
     saveStore();
     vibrateIfAllowed(8);
@@ -2520,6 +2611,16 @@
       ex.estWeight = formatLoad(clamped);
       ex.estWeightTouched = true;
       estInput.value = ex.estWeight;
+      const existingPlan = getPlannedExercise(store, draft.workoutLabel, ex.exerciseName);
+      if (!existingPlan || !Array.isArray(existingPlan.sets) || existingPlan.sets.length <= 1) {
+        setPlannedExercise(store, draft.workoutLabel, ex.exerciseName, {
+          targetDate: existingPlan ? existingPlan.targetDate : null,
+          note: existingPlan ? existingPlan.note : '',
+          sets: [{ setType: 'working', loadKg: ex.estWeight, reps: existingPlan && existingPlan.sets[0] ? existingPlan.sets[0].reps : '', rpe: existingPlan && existingPlan.sets[0] ? existingPlan.sets[0].rpe : '' }]
+        });
+        const curPlan = getPlannedExercise(store, draft.workoutLabel, ex.exerciseName);
+        if (curPlan) applyPlannedToDraftSets(ex.sets, curPlan, { onlyUncommitted: true });
+      }
       draft.updatedAt = Date.now();
       scheduleSaveStore();
       updateWarmupChipLabels();
@@ -2609,6 +2710,7 @@
       const card = document.createElement('section');
       card.className = 'exercise-card';
       card.setAttribute('data-ex-idx', String(exIdx));
+      card.setAttribute('data-ex-uid', ex.uid || '');
 
       // Header
       const head = document.createElement('div');
@@ -2881,6 +2983,9 @@
         doneBtn.setAttribute('aria-label', s.done ? 'Séria dokončená' : 'Označiť sériu ako dokončenú');
         doneBtn.addEventListener('click', () => {
           s.done = !s.done;
+          if (s.done) {
+            s.isPlannedPrefill = false;
+          }
           draft.updatedAt = Date.now();
           saveStore();
           vibrateIfAllowed(s.done ? 12 : 6);
@@ -2930,7 +3035,8 @@
         const loadInput = document.createElement('input');
         loadInput.type = 'text';
         loadInput.inputMode = 'decimal';
-        loadInput.className = 'set-input';
+        loadInput.className = 'set-input' + (isUncommittedPlannedSet(s) && String(s.loadKg || '').trim() ? ' is-planned-prefill' : '');
+        loadInput.setAttribute('data-set-load-idx', String(setIdx));
         loadInput.placeholder = (plannedHint && String(plannedHint.loadKg || '').trim())
           ? String(plannedHint.loadKg).trim()
           : (prevWorking && parseDecimal(prevWorking.loadKg) !== null ? formatLoad(parseDecimal(prevWorking.loadKg)) : 'kg');
@@ -2948,6 +3054,8 @@
           const seed = base !== null ? base : (prevWorking && parseDecimal(prevWorking.loadKg) !== null ? parseDecimal(prevWorking.loadKg) : 0);
           const next = Math.max(0, Math.min(500, round1(seed + delta)));
           s.loadKg = formatLoad(next);
+          s.isPlannedPrefill = false;
+          loadInput.classList.remove('is-planned-prefill');
           loadInput.value = s.loadKg;
           draft.updatedAt = Date.now();
           scheduleSaveStore();
@@ -2960,6 +3068,8 @@
         loadPlus.addEventListener('click', () => adjustLoad(getWeightStep()));
         loadInput.addEventListener('input', () => {
           s.loadKg = loadInput.value;
+          s.isPlannedPrefill = false;
+          loadInput.classList.remove('is-planned-prefill');
           draft.updatedAt = Date.now();
           scheduleSaveStore();
           refreshExercisePrUi();
@@ -2982,7 +3092,8 @@
         const repsInput = document.createElement('input');
         repsInput.type = 'text';
         repsInput.inputMode = 'numeric';
-        repsInput.className = 'set-input';
+        repsInput.className = 'set-input' + (isUncommittedPlannedSet(s) && String(s.reps || '').trim() ? ' is-planned-prefill' : '');
+        repsInput.setAttribute('data-set-reps-idx', String(setIdx));
         repsInput.placeholder = (plannedHint && String(plannedHint.reps || '').trim())
           ? String(plannedHint.reps).trim()
           : (prevWorking && parseIntValue(prevWorking.reps) !== null ? String(parseIntValue(prevWorking.reps)) : 'op.');
@@ -3000,6 +3111,8 @@
           const seed = base !== null ? base : (prevWorking && parseIntValue(prevWorking.reps) !== null ? parseIntValue(prevWorking.reps) : 0);
           const next = Math.max(0, Math.min(200, seed + delta));
           s.reps = String(next);
+          s.isPlannedPrefill = false;
+          repsInput.classList.remove('is-planned-prefill');
           repsInput.value = s.reps;
           draft.updatedAt = Date.now();
           scheduleSaveStore();
@@ -3012,6 +3125,8 @@
         repsPlus.addEventListener('click', () => adjustReps(1));
         repsInput.addEventListener('input', () => {
           s.reps = repsInput.value;
+          s.isPlannedPrefill = false;
+          repsInput.classList.remove('is-planned-prefill');
           draft.updatedAt = Date.now();
           scheduleSaveStore();
           refreshExercisePrUi();
@@ -3638,6 +3753,7 @@
       (ex.sets || []).forEach(s => {
         const setType = SET_TYPES.indexOf(s.setType) !== -1 ? s.setType : 'working';
         setNoByType[setType] = (setNoByType[setType] || 0) + 1;
+        const isUncommitted = isUncommittedPlannedSet(s);
         const row = [
           dateKey,
           draft.workoutLabel || '',
@@ -3648,8 +3764,8 @@
           ex.equipmentSetting || '',
           setType,
           setNoByType[setType],
-          s.loadKg !== undefined && s.loadKg !== null ? s.loadKg : '',
-          s.reps !== undefined && s.reps !== null ? s.reps : '',
+          !isUncommitted && s.loadKg !== undefined && s.loadKg !== null ? s.loadKg : '',
+          !isUncommitted && s.reps !== undefined && s.reps !== null ? s.reps : '',
           ex.targetReps || '',
           s.rir !== undefined && s.rir !== null ? s.rir : '',
           s.rpe !== undefined && s.rpe !== null ? s.rpe : '',
@@ -3829,9 +3945,25 @@
       store.recentSessions.sort((a, b) => String(b.dateKey || b.date || '').localeCompare(String(a.dateKey || a.date || '')));
     }
 
+    // Po úspešnom uložení tréningu do DB vymaž spotrebovaný predtréningový plán pre túto jednotku
+    if (workoutLabel) {
+      clearPlannedWorkout(store, workoutLabel);
+      const savedDraft = store.drafts && store.drafts[dateKey];
+      if (savedDraft && savedDraft.workoutLabel === workoutLabel && Array.isArray(savedDraft.exercises)) {
+        savedDraft.exercises.forEach(ex => clearPlannedPrefillFromSets(ex.sets));
+      }
+    }
+
     saveStore();
     setStatus('ok', 'Uložené: ' + workingSetsCount + ' prac. sérií · ' + formatVolume(workingVolumeKg), false);
-    if (ui) renderHistory();
+    if (ui) {
+      renderHistory();
+      renderManagePlannedSummary();
+      const activeDraft = getOrCreateDraft(getActiveDateKey());
+      if (activeDraft && activeDraft.workoutLabel === workoutLabel) {
+        renderExercises(activeDraft);
+      }
+    }
   }
 
   function onTabActivated() {
@@ -4064,12 +4196,15 @@
         if (!draft || !draft.workoutLabel) return;
         const removed = clearPlannedWorkout(store, draft.workoutLabel);
         if (removed) {
+          (draft.exercises || []).forEach(ex => clearPlannedPrefillFromSets(ex.sets));
+          draft.updatedAt = Date.now();
           saveStore();
           vibrateIfAllowed(6);
           const app = getApp();
           if (app) app.showToast('Plán pre ' + draft.workoutLabel + ' vymazaný.');
           renderManagePlannedSummary();
           renderExercises(draft);
+          updateSummaryDom();
         }
       });
     }

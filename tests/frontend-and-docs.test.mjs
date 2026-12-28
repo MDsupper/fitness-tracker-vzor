@@ -101,7 +101,7 @@ test('sw.js cache version, training.js precache, localStorage keys, and hygiene 
   const appJs = read('app.js');
   const trainingJs = read('training.js');
 
-  assert.ok(swJs.includes("CACHE_NAME = 'kroky-shell-v14'"), 'sw.js must use kroky-shell-v14');
+  assert.ok(swJs.includes("CACHE_NAME = 'kroky-shell-v15'"), 'sw.js must use kroky-shell-v15');
   assert.ok(swJs.includes("'./training.js'"), 'sw.js must precache ./training.js');
   assert.ok(/cache\s*:\s*'reload'/.test(swJs), "sw.js must use { cache: 'reload' }");
 
@@ -1931,8 +1931,7 @@ test('Training planned layer: reload persistence, template-switch survival, flus
     ['computeSummary', 'function computeSummary(', 'function updateSummaryDom('],
     ['exportGymCsv', 'function exportGymCsv(', 'async function fetchTraining('],
     ['fetchTraining', 'async function fetchTraining(', 'function handleSaveTraining('],
-    ['applyProgramImportToStore', 'function applyProgramImportToStore(', 'function selectWorkoutLabel('],
-    ['handleTrainingSavedEvent', 'function handleTrainingSavedEvent(', 'function onTabActivated(']
+    ['applyProgramImportToStore', 'function applyProgramImportToStore(', 'function selectWorkoutLabel(']
   ];
   for (const [name, startMarker, endMarker] of functionBounds) {
     const sIdx = trainingJs.indexOf(startMarker);
@@ -1941,6 +1940,15 @@ test('Training planned layer: reload persistence, template-switch survival, flus
     const body = trainingJs.slice(sIdx, eIdx);
     assert.equal(/\.planned\b/.test(body), false, `${name} must NEVER read or overwrite .planned`);
   }
+  // handleTrainingSavedEvent must clear the consumed planned workout on DB save success
+  const savedEvBody = trainingJs.slice(
+    trainingJs.indexOf('function handleTrainingSavedEvent('),
+    trainingJs.indexOf('function onTabActivated(')
+  );
+  assert.ok(
+    savedEvBody.includes('clearPlannedWorkout(store, workoutLabel)'),
+    'handleTrainingSavedEvent must clear the submitted workout plan after DB save'
+  );
 
   // 3. Extract pure helpers + store persistence into a VM with mocked localStorage & timers
   const sliceBetween = (startStr, endStr) => {
@@ -2096,15 +2104,57 @@ test('Training planned layer: reload persistence, template-switch survival, flus
   assert.equal(ctx.isSetBeatingPr(emptyDraft.exercises[0].sets[0], hist), false);
   assert.equal(ctx.buildTrainingSaveSets(emptyDraft).ok, false, 'Empty draft with only planned data must not save to Sets');
 
-  // 8. Applying planned on demand fills draft sets with done: false
+  // 8. Applying planned on demand fills draft sets with isPlannedPrefill: true, done: false
   const appliedCount = ctx.applyPlannedToDraftSets(emptyDraft.exercises[0].sets, savedAfterReload);
   assert.equal(appliedCount, 3);
   assert.equal(emptyDraft.exercises[0].sets[0].loadKg, '120');
   assert.equal(emptyDraft.exercises[0].sets[0].reps, '8');
   assert.equal(emptyDraft.exercises[0].sets[0].rpe, '8');
   assert.equal(emptyDraft.exercises[0].sets[0].done, false);
+  assert.equal(emptyDraft.exercises[0].sets[0].isPlannedPrefill, true);
   assert.equal(emptyDraft.exercises[0].sets[1].done, false);
   assert.equal(emptyDraft.exercises[0].sets[2].done, false);
+
+  // Even WITH 120 kg × 8 prefilled on all working sets, uncommitted prefills remain strictly isolated
+  assert.equal(ctx.computeSummary(emptyDraft).workingSetsCount, 0);
+  assert.equal(ctx.computeSummary(emptyDraft).workingVolumeKg, 0);
+  assert.equal(ctx.computeProgressStats(emptyDraft).pct, 0);
+  assert.equal(ctx.isExerciseComplete(emptyDraft.exercises[0]), false);
+  assert.equal(ctx.isSetBeatingPr(emptyDraft.exercises[0].sets[0], hist), false);
+  assert.equal(ctx.exerciseHasNewPr(emptyDraft.exercises[0], hist), false);
+  assert.equal(ctx.buildTrainingSaveSets(emptyDraft).ok, false);
+
+  // 9. Single planned/estimate weight prefills ALL working sets (done: false)
+  const singlePlan = {
+    targetDate: '2026-12-29',
+    note: '',
+    sets: [{ setType: 'working', loadKg: '115', reps: '8', rpe: '8' }]
+  };
+  const freshDraftSets = [
+    { setType: 'warmup', loadKg: '', reps: '', rir: '', rpe: '', note: '', done: false },
+    { setType: 'working', loadKg: '', reps: '', rir: '', rpe: '', note: '', done: false },
+    { setType: 'working', loadKg: '', reps: '', rir: '', rpe: '', note: '', done: false },
+    { setType: 'working', loadKg: '', reps: '', rir: '', rpe: '', note: '', done: false }
+  ];
+  assert.equal(ctx.applyPlannedToDraftSets(freshDraftSets, singlePlan, { onlyUncommitted: true }), 3);
+  assert.equal(freshDraftSets[0].loadKg, '', 'warmup set must NOT be prefilled');
+  for (let i = 1; i <= 3; i++) {
+    assert.equal(freshDraftSets[i].loadKg, '115');
+    assert.equal(freshDraftSets[i].reps, '8');
+    assert.equal(freshDraftSets[i].done, false);
+    assert.equal(freshDraftSets[i].isPlannedPrefill, true);
+  }
+  // Promoting one set to lifted (done: true, isPlannedPrefill: false) includes ONLY that set
+  freshDraftSets[1].done = true;
+  freshDraftSets[1].isPlannedPrefill = false;
+  const promotedDraft = {
+    exercises: [{ exerciseName: 'Drep - s činkou', targetSets: 3, targetReps: '8', sets: freshDraftSets }]
+  };
+  const promotedSave = ctx.buildTrainingSaveSets(promotedDraft);
+  assert.equal(promotedSave.ok, true);
+  assert.equal(promotedSave.workingSetsCount, 1);
+  assert.equal(promotedSave.workingVolumeKg, 920);
+  assert.equal(ctx.computeSummary(promotedDraft).workingSetsCount, 1);
 
   // Clear only Full Body A without deleting Full Body B
   ctx.setPlannedExercise(reloaded, 'Full Body B', 'RDL', {

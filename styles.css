@@ -5404,6 +5404,12 @@ body.is-training-mode.rest-timer-open .toast {
   cursor: not-allowed;
 }
 
+.set-input.is-planned-prefill {
+  color: #0F4C81;
+  border-color: rgba(15, 76, 129, 0.35);
+  background: #F5F7FA;
+}
+
 @media (max-width: 374px) {
   .planned-set-row {
     grid-template-columns: 24px minmax(0, 1fr) minmax(0, 1fr) 54px 44px;
