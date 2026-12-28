@@ -101,7 +101,7 @@ test('sw.js cache version, training.js precache, localStorage keys, and hygiene 
   const appJs = read('app.js');
   const trainingJs = read('training.js');
 
-  assert.ok(swJs.includes("CACHE_NAME = 'kroky-shell-v13'"), 'sw.js must use kroky-shell-v13');
+  assert.ok(swJs.includes("CACHE_NAME = 'kroky-shell-v14'"), 'sw.js must use kroky-shell-v14');
   assert.ok(swJs.includes("'./training.js'"), 'sw.js must precache ./training.js');
   assert.ok(/cache\s*:\s*'reload'/.test(swJs), "sw.js must use { cache: 'reload' }");
 
@@ -2142,7 +2142,11 @@ test('Kroky screen: Stitch-aligned 7d steps bars and compact 7d weight moving-av
 
   // 2. Stitch bar density & card CSS checks (no forbidden properties)
   assert.ok(/\.bar-fill\s*\{[\s\S]*?max-width:\s*34px/.test(css), '.bar-fill must use wider Stitch bar max-width');
+  assert.ok(/\.recent-bars-band\s*\{[\s\S]*?height:\s*78px/.test(css), '.recent-bars-band must use compact height for single-viewport fit');
   assert.ok(/\.weight-trend-card\s*\{[\s\S]*?border-radius:\s*16px/.test(css), '.weight-trend-card must use 16px border radius');
+  assert.ok(/\.weight-spark-svg\s*\{[\s\S]*?height:\s*44px/.test(css), '.weight-spark-svg must stay compact');
+  assert.ok(/\.step-btn\.primary\s*\{[\s\S]*?min-height:\s*4[4-9]px/.test(css), '.step-btn.primary must preserve >= 44px touch target');
+  assert.ok(/\.step-btn\.secondary\s*\{[\s\S]*?min-height:\s*4[4-9]px/.test(css), '.step-btn.secondary must preserve >= 44px touch target');
   assert.ok(/\.weight-trend-hero\s*\{[\s\S]*?tabular-nums/.test(css), '.weight-trend-hero must use tabular-nums');
 
   // 3. Strictly CSP-safe SVG DOM construction in renderWeightTrendCard

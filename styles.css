@@ -88,7 +88,7 @@ input:focus-visible {
   overflow-y: auto;
   overflow-x: hidden;
   -webkit-overflow-scrolling: touch;
-  padding: max(12px, env(safe-area-inset-top)) var(--space-outer) 12px;
+  padding: max(8px, env(safe-area-inset-top)) var(--space-outer) 8px;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -113,7 +113,7 @@ body.setup-open .app-scroll {
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: var(--space-card-gap);
+  gap: 8px;
 }
 
 .tab-panel {
@@ -122,7 +122,7 @@ body.setup-open .app-scroll {
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: var(--space-card-gap);
+  gap: 8px;
 }
 
 .panel-day {
@@ -144,8 +144,8 @@ body.setup-open .app-scroll {
   justify-content: space-between;
   gap: 8px;
   min-width: 0;
-  min-height: 48px;
-  padding: 2px 0 4px;
+  min-height: 44px;
+  padding: 0;
 }
 
 .topbar-heading {
@@ -814,11 +814,11 @@ body.setup-open .app-scroll {
 }
 
 .hero-card {
-  padding: var(--space-card-pad);
+  padding: 12px 14px;
 }
 
 .card-recent {
-  padding: var(--space-card-pad);
+  padding: 10px 14px;
 }
 
 .card-strip {
@@ -1037,27 +1037,27 @@ body.setup-open .app-scroll {
 
 /* Karta krokov */
 .date-label {
-  font-size: 13px;
+  font-size: 12.5px;
   color: var(--ink-muted);
   font-weight: 500;
-  margin-bottom: 4px;
-  min-height: 17px;
+  margin-bottom: 2px;
+  min-height: 16px;
 }
 
 .count-wrap {
   display: flex;
   align-items: baseline;
   gap: 8px;
-  margin-bottom: 12px;
+  margin-bottom: 8px;
   flex-wrap: wrap;
 }
 
 .count-btn {
-  min-height: 50px;
+  min-height: 44px;
   display: inline-flex;
   align-items: baseline;
   gap: 7px;
-  padding: 2px 6px 2px 0;
+  padding: 0 6px 0 0;
   border: none;
   border-radius: 10px;
   background: transparent;
@@ -1076,7 +1076,7 @@ body.setup-open .app-scroll {
 }
 
 .count {
-  font-size: 50px;
+  font-size: 42px;
   line-height: 1.02;
   font-weight: 700;
   letter-spacing: -0.04em;
@@ -1097,7 +1097,7 @@ body.setup-open .app-scroll {
 
 .track {
   width: 100%;
-  height: 10px;
+  height: 8px;
   border-radius: 999px;
   background: var(--surface-subtle);
   overflow: hidden;
@@ -1116,12 +1116,12 @@ body.setup-open .app-scroll {
 }
 
 .progress-meta {
-  margin-top: 8px;
+  margin-top: 6px;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  font-size: 13px;
+  font-size: 12.5px;
   color: var(--ink-muted);
   font-variant-numeric: tabular-nums;
 }
@@ -1142,14 +1142,14 @@ body.setup-open .app-scroll {
   margin-top: auto;
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding-top: var(--space-footer-gap);
+  gap: 6px;
+  padding-top: 4px;
 }
 
 .grid-4 {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 7px;
+  gap: 6px;
   width: 100%;
 }
 
@@ -1169,9 +1169,9 @@ body.setup-open .app-scroll {
 }
 
 .step-btn.primary {
-  min-height: 56px;
-  padding: 14px 4px;
-  font-size: 15.5px;
+  min-height: 46px;
+  padding: 10px 4px;
+  font-size: 14.5px;
   background: var(--accent);
   color: var(--on-accent);
   border-color: var(--accent);
@@ -1183,9 +1183,9 @@ body.setup-open .app-scroll {
 }
 
 .step-btn.secondary {
-  min-height: 48px;
-  padding: 10px 4px;
-  font-size: 14px;
+  min-height: 44px;
+  padding: 8px 4px;
+  font-size: 13.5px;
   background: var(--surface);
   color: var(--ink);
 }
@@ -1211,7 +1211,7 @@ body.setup-open .app-scroll {
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
-  margin-bottom: 9px;
+  margin-bottom: 6px;
 }
 
 .section-title {
@@ -1289,7 +1289,7 @@ body.setup-open .app-scroll {
 .recent-chart {
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 3px;
   width: 100%;
   min-width: 0;
 }
@@ -1321,7 +1321,7 @@ body.setup-open .app-scroll {
   display: grid;
   grid-template-columns: repeat(7, minmax(0, 1fr));
   gap: 4px;
-  height: 100px;
+  height: 78px;
   padding: 0;
 }
 
@@ -1330,7 +1330,7 @@ body.setup-open .app-scroll {
   position: absolute;
   left: 0;
   right: 0;
-  bottom: 72px;
+  bottom: 58px;
   height: 0;
   border-top: 1.5px dashed rgba(21, 128, 61, 0.55);
   pointer-events: none;
@@ -1371,7 +1371,7 @@ body.setup-open .app-scroll {
   transform: translateX(-50%);
   width: calc(100% - 4px);
   max-width: 34px;
-  height: 68px;
+  height: 54px;
   border-radius: 8px 8px 6px 6px;
   background: var(--surface-subtle);
   z-index: 2;
@@ -1407,13 +1407,13 @@ body.setup-open .app-scroll {
 }
 
 .bar-day-btn {
-  min-height: 26px;
-  padding: 2px 0;
+  min-height: 20px;
+  padding: 1px 0;
   border: none;
   background: transparent;
   border-radius: 6px;
   font-size: 11px;
-  line-height: 1.2;
+  line-height: 1.15;
   font-weight: 600;
   color: var(--ink-muted);
   text-align: center;
@@ -1434,8 +1434,8 @@ body.setup-open .app-scroll {
 .weight-trend-card {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding: 16px;
+  gap: 5px;
+  padding: 10px 14px;
   border-radius: 16px;
   background: var(--surface);
   border: 1px solid var(--border);
@@ -1444,7 +1444,7 @@ body.setup-open .app-scroll {
 
 .weight-trend-head {
   display: flex;
-  align-items: flex-start;
+  align-items: baseline;
   justify-content: space-between;
   gap: 8px;
   min-width: 0;
@@ -1452,32 +1452,35 @@ body.setup-open .app-scroll {
 
 .weight-trend-title-group {
   display: flex;
-  flex-direction: column;
-  gap: 2px;
+  align-items: baseline;
+  gap: 8px;
   min-width: 0;
+  flex-wrap: nowrap;
 }
 
 .weight-trend-hero {
-  font-size: 22px;
+  font-size: 18px;
   line-height: 1.15;
   font-weight: 700;
   color: var(--ink);
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 .weight-trend-meta {
-  font-size: 12px;
-  line-height: 1.25;
+  font-size: 11.5px;
+  line-height: 1.2;
   font-weight: 600;
   color: var(--ink-muted);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .weight-spark-wrap {
   width: 100%;
   min-width: 0;
-  min-height: 44px;
+  min-height: 36px;
   display: flex;
   align-items: center;
 }
@@ -1485,32 +1488,33 @@ body.setup-open .app-scroll {
 .weight-spark-svg {
   display: block;
   width: 100%;
-  height: 56px;
+  height: 44px;
   overflow: visible;
 }
 
 .weight-spark-empty {
   width: 100%;
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--ink-muted);
   background: var(--bg);
   border-radius: 12px;
-  padding: 10px 12px;
+  padding: 7px 10px;
   text-align: center;
 }
 
 .weight-trend-chips {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 8px;
+  gap: 6px;
   min-width: 0;
 }
 
 .weight-trend-chip {
   display: flex;
-  flex-direction: column;
-  gap: 2px;
-  padding: 7px 8px;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px;
+  padding: 5px 8px;
   border-radius: 12px;
   background: var(--bg);
   min-width: 0;
@@ -1518,15 +1522,16 @@ body.setup-open .app-scroll {
 
 .weight-trend-chip-label {
   font-size: 11px;
-  line-height: 1.2;
+  line-height: 1.15;
   font-weight: 700;
-  letter-spacing: 0.05em;
+  letter-spacing: 0.04em;
   color: var(--ink-muted);
+  flex-shrink: 0;
 }
 
 .weight-trend-chip-val {
-  font-size: 12.5px;
-  line-height: 1.25;
+  font-size: 12px;
+  line-height: 1.2;
   font-weight: 700;
   color: var(--ink);
   font-variant-numeric: tabular-nums;

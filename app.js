@@ -2550,10 +2550,10 @@ function renderWeightTrendCard() {
   const validCoords = [];
   const totalSlots = Math.max(1, series.points.length);
   const W = 280;
-  const H = 56;
+  const H = 48;
   const padX = 12;
-  const padTop = 8;
-  const padBottom = 10;
+  const padTop = 7;
+  const padBottom = 8;
   const plotW = W - padX * 2;
   const plotH = H - padTop - padBottom;
 
@@ -2650,12 +2650,12 @@ function renderRecentChart() {
   const maxSteps = Math.max(0, ...items.map(d => d.steps || 0));
   const hasBonus = maxSteps > goalVal;
 
-  // Pás má 100px: spodný okraj stĺpcov je 4px.
-  // Ak žiadny deň neprekročí 10k, zóna 0..10k využije 88px (linka na bottom: 92px).
-  // Ak je aspoň jeden deň nad 10k, zóna 0..10k je 68px (linka na bottom: 72px) a nad ňou je 24px pre presah nad cieľ.
+  // Pás má 78px: spodný okraj stĺpcov je 4px.
+  // Ak žiadny deň neprekročí cieľ, zóna 0..cieľ využije 68px (linka na bottom: 72px).
+  // Ak je aspoň jeden deň nad cieľom, zóna 0..cieľ je 54px (linka na bottom: 58px) a nad ňou je 18px pre presah.
   const BASE_BOTTOM = 4;
-  const GOAL_TRACK_H = hasBonus ? 68 : 88;
-  const BONUS_MAX_H = hasBonus ? 24 : 0;
+  const GOAL_TRACK_H = hasBonus ? 54 : 68;
+  const BONUS_MAX_H = hasBonus ? 18 : 0;
   const BONUS_SCALE_MAX = Math.max(Math.round(goalVal * 0.25), maxSteps - goalVal, 1);
 
   const valsRow = document.createElement('div');
