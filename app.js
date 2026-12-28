@@ -270,6 +270,13 @@ const el = {
   progressPct: document.getElementById('progressPct'),
   recentGrid: document.getElementById('recentGrid'),
   chartGoalLabel: document.getElementById('chartGoalLabel'),
+  weightTrendCard: document.getElementById('weightTrendCard'),
+  weightAvgValue: document.getElementById('weightAvgValue'),
+  weightAvgMeta: document.getElementById('weightAvgMeta'),
+  weightSparkWrap: document.getElementById('weightSparkWrap'),
+  weightMinVal: document.getElementById('weightMinVal'),
+  weightMaxVal: document.getElementById('weightMaxVal'),
+  weightDeltaVal: document.getElementById('weightDeltaVal'),
   stepButtons: Array.from(document.querySelectorAll('.step-btn')),
 
   panelDay: document.getElementById('panelDay'),
@@ -2465,6 +2472,170 @@ function renderStepsPanel(day) {
   el.stepCountBtn.disabled = !controlsReady;
 
   renderRecentChart();
+  renderWeightTrendCard();
+}
+
+function computeStepsTabWeightSeries(dateKeys, getDayFn, windowDays) {
+  const win = Math.max(1, Math.round(Number(windowDays) || 7));
+  const keys = Array.isArray(dateKeys) ? dateKeys.slice(-win) : [];
+  const points = [];
+
+  for (let i = 0; i < keys.length; i++) {
+    const key = keys[i];
+    const day = typeof getDayFn === 'function' ? getDayFn(key) : null;
+    const rawNum = day && day.weight !== null && day.weight !== undefined && day.weight !== ''
+      ? Number(day.weight)
+      : null;
+    const validWeight = (rawNum !== null && isFinite(rawNum) && rawNum > 0)
+      ? Math.round(rawNum * 10) / 10
+      : null;
+
+    // 7-dňový kĺzavý priemer odvodený striktne zo surových vstupov hmotnosti (nikdy z odvodených stĺpcov)
+    let sum = 0;
+    let count = 0;
+    for (let offset = -(win - 1); offset <= 0; offset++) {
+      const wkKey = shiftDateKey(key, offset);
+      const wkDay = typeof getDayFn === 'function' ? getDayFn(wkKey) : null;
+      const wNum = wkDay && wkDay.weight !== null && wkDay.weight !== undefined && wkDay.weight !== ''
+        ? Number(wkDay.weight)
+        : null;
+      if (wNum !== null && isFinite(wNum) && wNum > 0) {
+        sum += wNum;
+        count += 1;
+      }
+    }
+    const ma7 = count > 0 ? Math.round((sum / count) * 10) / 10 : null;
+    points.push({
+      key: key,
+      dayShort: day && day.dayShort ? day.dayShort : '',
+      rawWeight: validWeight,
+      movingAvg: ma7
+    });
+  }
+
+  const rawVals = points.map(p => p.rawWeight).filter(v => v !== null);
+  const maVals = points.map(p => p.movingAvg).filter(v => v !== null);
+  const latestAvgKg = maVals.length > 0 ? maVals[maVals.length - 1] : null;
+  const minKg = rawVals.length > 0 ? Math.min.apply(null, rawVals) : null;
+  const maxKg = rawVals.length > 0 ? Math.max.apply(null, rawVals) : null;
+  const deltaKg = rawVals.length >= 2
+    ? Math.round((rawVals[rawVals.length - 1] - rawVals[0]) * 10) / 10
+    : null;
+
+  return {
+    points: points,
+    latestAvgKg: latestAvgKg,
+    minKg: minKg,
+    maxKg: maxKg,
+    deltaKg: deltaKg,
+    loggedDays: rawVals.length,
+    hasData: maVals.length > 0
+  };
+}
+
+function renderWeightTrendCard() {
+  if (!el.weightTrendCard || !el.weightSparkWrap) return;
+  if (!isModuleEnabled('weight')) return;
+
+  const series = computeStepsTabWeightSeries(state.recentKeys, getEffectiveDay, 7);
+  el.weightAvgValue.textContent = series.latestAvgKg !== null ? formatWeight(series.latestAvgKg) + ' kg' : '— kg';
+  el.weightAvgMeta.textContent = series.loggedDays > 0
+    ? series.loggedDays + '/7 dní'
+    : 'Bez záznamov';
+  el.weightMinVal.textContent = series.minKg !== null ? formatWeight(series.minKg) + ' kg' : '—';
+  el.weightMaxVal.textContent = series.maxKg !== null ? formatWeight(series.maxKg) + ' kg' : '—';
+  el.weightDeltaVal.textContent = series.deltaKg !== null ? formatSignedDecimal(series.deltaKg, 'kg') : '—';
+
+  el.weightSparkWrap.textContent = '';
+  const validCoords = [];
+  const totalSlots = Math.max(1, series.points.length);
+  const W = 280;
+  const H = 56;
+  const padX = 12;
+  const padTop = 8;
+  const padBottom = 10;
+  const plotW = W - padX * 2;
+  const plotH = H - padTop - padBottom;
+
+  const maVals = series.points.map(p => p.movingAvg).filter(v => v !== null);
+  if (maVals.length === 0) {
+    const emptyEl = document.createElement('div');
+    emptyEl.className = 'weight-spark-empty';
+    emptyEl.textContent = 'Zatiaľ bez váženia za posledných 7 dní.';
+    el.weightSparkWrap.appendChild(emptyEl);
+    return;
+  }
+
+  const minMa = Math.min.apply(null, maVals);
+  const maxMa = Math.max.apply(null, maVals);
+  const span = Math.max(0.2, maxMa - minMa);
+
+  series.points.forEach((p, idx) => {
+    if (p.movingAvg === null) return;
+    const x = totalSlots > 1
+      ? Math.round((padX + (idx / (totalSlots - 1)) * plotW) * 10) / 10
+      : Math.round((W / 2) * 10) / 10;
+    const normY = (p.movingAvg - minMa) / span;
+    const y = Math.round((padTop + (1 - normY) * plotH) * 10) / 10;
+    validCoords.push({ x: x, y: y, ma: p.movingAvg, raw: p.rawWeight });
+  });
+
+  const svgNS = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(svgNS, 'svg');
+  svg.setAttribute('viewBox', '0 0 ' + W + ' ' + H);
+  svg.setAttribute('width', '100%');
+  svg.setAttribute('height', String(H));
+  svg.setAttribute('class', 'weight-spark-svg');
+  svg.setAttribute('role', 'img');
+  svg.setAttribute('aria-label', '7-dňový kĺzavý priemer hmotnosti: ' + formatWeight(series.latestAvgKg) + ' kg');
+
+  const baseLine = document.createElementNS(svgNS, 'line');
+  baseLine.setAttribute('x1', String(padX));
+  baseLine.setAttribute('x2', String(W - padX));
+  baseLine.setAttribute('y1', String(H - padBottom));
+  baseLine.setAttribute('y2', String(H - padBottom));
+  baseLine.setAttribute('stroke', '#E5E7EB');
+  baseLine.setAttribute('stroke-width', '1');
+  svg.appendChild(baseLine);
+
+  if (validCoords.length >= 2) {
+    const areaPts = [
+      validCoords[0].x + ',' + (H - padBottom)
+    ].concat(
+      validCoords.map(c => c.x + ',' + c.y),
+      [validCoords[validCoords.length - 1].x + ',' + (H - padBottom)]
+    ).join(' ');
+    const area = document.createElementNS(svgNS, 'polygon');
+    area.setAttribute('points', areaPts);
+    area.setAttribute('fill', '#0F4C81');
+    area.setAttribute('fill-opacity', '0.12');
+    svg.appendChild(area);
+
+    const line = document.createElementNS(svgNS, 'polyline');
+    line.setAttribute('points', validCoords.map(c => c.x + ',' + c.y).join(' '));
+    line.setAttribute('fill', 'none');
+    line.setAttribute('stroke', '#0F4C81');
+    line.setAttribute('stroke-width', '2.25');
+    line.setAttribute('stroke-linecap', 'round');
+    line.setAttribute('stroke-linejoin', 'round');
+    svg.appendChild(line);
+  }
+
+  validCoords.forEach((c, idx) => {
+    const isLast = idx === validCoords.length - 1;
+    const dot = document.createElementNS(svgNS, 'circle');
+    dot.setAttribute('cx', String(c.x));
+    dot.setAttribute('cy', String(c.y));
+    dot.setAttribute('r', isLast ? '4.2' : '2.6');
+    dot.setAttribute('fill', '#0F4C81');
+    if (isLast) {
+      dot.setAttribute('stroke', '#FFFFFF');
+      dot.setAttribute('stroke-width', '2');
+    }
+    svg.appendChild(dot);
+  });
+
+  el.weightSparkWrap.appendChild(svg);
 }
 
 function renderRecentChart() {

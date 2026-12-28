@@ -192,6 +192,32 @@
                 <div class="recent-chart" id="recentGrid"></div>
               </section>
 
+              <!-- 4b. Kompaktná karta 7-dňového kĺzavého priemeru hmotnosti (iba 7 dní, bez prepínačov) -->
+              <section class="card weight-trend-card" id="weightTrendCard" data-module="weight" aria-label="7-dňový kĺzavý priemer hmotnosti">
+                <div class="weight-trend-head">
+                  <div class="weight-trend-title-group">
+                    <h2 class="section-title no-margin">7d priemer váhy</h2>
+                    <div class="weight-trend-hero" id="weightAvgValue">— kg</div>
+                  </div>
+                  <span class="weight-trend-meta" id="weightAvgMeta">Bez záznamov</span>
+                </div>
+                <div class="weight-spark-wrap" id="weightSparkWrap"></div>
+                <div class="weight-trend-chips" aria-label="Súhrn hmotnosti za 7 dní">
+                  <div class="weight-trend-chip">
+                    <span class="weight-trend-chip-label">MIN</span>
+                    <span class="weight-trend-chip-val" id="weightMinVal">—</span>
+                  </div>
+                  <div class="weight-trend-chip">
+                    <span class="weight-trend-chip-label">MAX</span>
+                    <span class="weight-trend-chip-val" id="weightMaxVal">—</span>
+                  </div>
+                  <div class="weight-trend-chip">
+                    <span class="weight-trend-chip-label">DELTA</span>
+                    <span class="weight-trend-chip-val" id="weightDeltaVal">—</span>
+                  </div>
+                </div>
+              </section>
+
               <!-- 5. Ovládacie tlačidlá v zóne palca (bez prekrývania grafu alebo navigácie) -->
               <div class="steps-controls" aria-label="Pridať alebo odpočítať kroky">
                 <div class="grid-4">

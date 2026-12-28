@@ -101,7 +101,7 @@ test('sw.js cache version, training.js precache, localStorage keys, and hygiene 
   const appJs = read('app.js');
   const trainingJs = read('training.js');
 
-  assert.ok(swJs.includes("CACHE_NAME = 'kroky-shell-v12'"), 'sw.js must use kroky-shell-v12');
+  assert.ok(swJs.includes("CACHE_NAME = 'kroky-shell-v13'"), 'sw.js must use kroky-shell-v13');
   assert.ok(swJs.includes("'./training.js'"), 'sw.js must precache ./training.js');
   assert.ok(/cache\s*:\s*'reload'/.test(swJs), "sw.js must use { cache: 'reload' }");
 
@@ -2117,4 +2117,86 @@ test('Training planned layer: reload persistence, template-switch survival, flus
   assert.ok(ctx.getPlannedExercise(reloaded, 'Full Body B', 'RDL'), 'Full Body B plan must remain intact');
   assert.equal(ctx.clearPlannedWorkout(reloaded, 'Full Body B'), true);
   assert.equal(Object.keys(reloaded.planned).length, 0);
+});
+
+test('Kroky screen: Stitch-aligned 7d steps bars and compact 7d weight moving-average card (strictly raw weights, no 7d/14d/30d toggles)', async () => {
+  const vm = await import('node:vm');
+  const html = read('index.html');
+  const appJs = stripJsComments(read('app.js'));
+  const css = read('styles.css').replace(/\/\*[\s\S]*?\*\//g, '');
+
+  // 1. Markup placement inside #panelSteps: #weightTrendCard strictly BELOW #recentGrid, NO 7d/14d/30d toggles
+  const stepsStart = html.indexOf('id="panelSteps"');
+  const dayStart = html.indexOf('id="panelDay"');
+  assert.ok(stepsStart !== -1 && dayStart > stepsStart);
+  const stepsHtml = html.slice(stepsStart, dayStart);
+  const recentIdx = stepsHtml.indexOf('id="recentGrid"');
+  const weightIdx = stepsHtml.indexOf('id="weightTrendCard"');
+  const controlsIdx = stepsHtml.indexOf('class="steps-controls"');
+  assert.ok(recentIdx !== -1 && weightIdx > recentIdx && controlsIdx > weightIdx, '#weightTrendCard must sit below #recentGrid and above .steps-controls');
+  assert.ok(stepsHtml.includes('data-module="weight"'), '#weightTrendCard must respect weight module visibility');
+  for (const id of ['weightAvgValue', 'weightAvgMeta', 'weightSparkWrap', 'weightMinVal', 'weightMaxVal', 'weightDeltaVal']) {
+    assert.ok(stepsHtml.includes(`id="${id}"`), `Missing #${id} inside #panelSteps`);
+  }
+  assert.ok(!/data-tf=|14d|30d/i.test(stepsHtml), '#panelSteps must NOT include 7d/14d/30d toggles');
+
+  // 2. Stitch bar density & card CSS checks (no forbidden properties)
+  assert.ok(/\.bar-fill\s*\{[\s\S]*?max-width:\s*34px/.test(css), '.bar-fill must use wider Stitch bar max-width');
+  assert.ok(/\.weight-trend-card\s*\{[\s\S]*?border-radius:\s*16px/.test(css), '.weight-trend-card must use 16px border radius');
+  assert.ok(/\.weight-trend-hero\s*\{[\s\S]*?tabular-nums/.test(css), '.weight-trend-hero must use tabular-nums');
+
+  // 3. Strictly CSP-safe SVG DOM construction in renderWeightTrendCard
+  const renderFnStart = appJs.indexOf('function renderWeightTrendCard(');
+  const renderFnEnd = appJs.indexOf('function renderRecentChart(');
+  assert.ok(renderFnStart !== -1 && renderFnEnd > renderFnStart);
+  const renderFnBody = appJs.slice(renderFnStart, renderFnEnd);
+  assert.ok(renderFnBody.includes('createElementNS'), 'renderWeightTrendCard must build SVG via createElementNS');
+  assert.ok(!renderFnBody.includes('innerHTML'), 'renderWeightTrendCard must not use innerHTML');
+
+  // 4. Behavioral VM test of computeStepsTabWeightSeries (derives from raw day.weight only, ignores null gaps & derived fields)
+  const fnStart = appJs.indexOf('function computeStepsTabWeightSeries(');
+  const fnEnd = appJs.indexOf('function renderWeightTrendCard(');
+  assert.ok(fnStart !== -1 && fnEnd > fnStart);
+  const ctx = {
+    Math,
+    Number,
+    Array,
+    isFinite,
+    shiftDateKey: (iso, delta) => {
+      const [y, m, d] = iso.split('-').map(Number);
+      const dt = new Date(Date.UTC(y, m - 1, d + delta, 12, 0, 0));
+      return dt.toISOString().slice(0, 10);
+    }
+  };
+  vm.createContext(ctx);
+  vm.runInContext(appJs.slice(fnStart, fnEnd), ctx);
+
+  const daysMap = {
+    '2026-12-22': { key: '2026-12-22', dayShort: 'Ut', weight: 83.0, movingAvg7: 999 },
+    '2026-12-23': { key: '2026-12-23', dayShort: 'St', weight: null, movingAvg7: 999 },
+    '2026-12-24': { key: '2026-12-24', dayShort: 'Št', weight: 82.6, movingAvg7: 999 },
+    '2026-12-25': { key: '2026-12-25', dayShort: 'Pi', weight: 82.2, movingAvg7: 999 },
+    '2026-12-26': { key: '2026-12-26', dayShort: 'So', weight: null, movingAvg7: 999 },
+    '2026-12-27': { key: '2026-12-27', dayShort: 'Ne', weight: 82.0, movingAvg7: 999 },
+    '2026-12-28': { key: '2026-12-28', dayShort: 'Po', weight: 81.7, movingAvg7: 999 }
+  };
+  const keys = Object.keys(daysMap);
+  const series = ctx.computeStepsTabWeightSeries(keys, (k) => daysMap[k] || null, 7);
+  assert.equal(series.loggedDays, 5);
+  assert.equal(series.minKg, 81.7);
+  assert.equal(series.maxKg, 83.0);
+  assert.equal(series.deltaKg, -1.3);
+  // (83.0 + 82.6 + 82.2 + 82.0 + 81.7) / 5 = 82.3 (must ignore fake movingAvg7: 999)
+  assert.equal(series.latestAvgKg, 82.3);
+  assert.equal(series.points[1].rawWeight, null);
+  assert.equal(series.points[1].movingAvg, 83.0);
+
+  // Empty 7d window -> clean nulls (never 0)
+  const emptySeries = ctx.computeStepsTabWeightSeries(keys, () => ({ weight: null }), 7);
+  assert.equal(emptySeries.hasData, false);
+  assert.equal(emptySeries.latestAvgKg, null);
+  assert.equal(emptySeries.minKg, null);
+  assert.equal(emptySeries.maxKg, null);
+  assert.equal(emptySeries.deltaKg, null);
+  assert.equal(emptySeries.loggedDays, 0);
 });
