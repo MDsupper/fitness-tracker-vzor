@@ -99,11 +99,18 @@
   }
 
   function vibrateIfAllowed(pattern) {
-    if (!getPrefs().vibrateOn) return;
+    if (!getPrefs().vibrateOn) return false;
     const app = getApp();
     if (app && typeof app.vibrate === 'function') {
       app.vibrate(pattern);
+      return true;
     }
+    try {
+      if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+        return Boolean(navigator.vibrate(pattern));
+      }
+    } catch (_) {}
+    return false;
   }
 
   function getActivityProfile() {
@@ -3573,29 +3580,99 @@
     }
   }
 
+  const TIMER_AUDIO_SPEC = {
+    warningFreqHz: 1960,
+    finishFreqHz: 2200,
+    finishHighFreqHz: 2580,
+    testFreqHz: 2093,
+    testHighFreqHz: 2580,
+    primaryWave: 'triangle',
+    harmonicWave: 'sawtooth',
+    primaryMix: 0.62,
+    harmonicMix: 0.38,
+    filterFreqHz: 4200,
+    filterQ: 0.7,
+    attackSec: 0.006,
+    releaseFloor: 0.0001
+  };
+
   function getEffectiveGain() {
     const vol = Math.max(0, Math.min(100, Number(getPrefs().timerVolume) || 0));
-    return Math.pow(vol / 100, 1.75) * 0.95;
+    return Math.pow(vol / 100, 1.35) * 0.92;
   }
 
-  function playTone(freqHz, durationSec, startOffsetSec) {
+  function playTone(freqHz, durationSec, startOffsetSec, opts) {
     const ctx = ensureAudioContext();
     if (!ctx) return false;
-    const gainLevel = getEffectiveGain();
+    const baseGain = getEffectiveGain();
+    const scale = opts && isFinite(opts.gainScale) ? Math.max(0.1, Math.min(1, opts.gainScale)) : 1;
+    const gainLevel = baseGain * scale;
     if (gainLevel <= 0.001) return false;
+
+    const safeDuration = Math.max(0.04, Number(durationSec) || 0.12);
+    const attack = Math.min(TIMER_AUDIO_SPEC.attackSec, safeDuration * 0.18);
+    const sustainEnd = Math.max(attack + 0.01, safeDuration * 0.62);
+
     try {
       const now = ctx.currentTime + (startOffsetSec || 0);
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(freqHz, now);
-      gain.gain.setValueAtTime(0.0001, now);
-      gain.gain.exponentialRampToValueAtTime(gainLevel, now + 0.015);
-      gain.gain.exponentialRampToValueAtTime(0.0001, now + durationSec);
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start(now);
-      osc.stop(now + durationSec + 0.02);
+      const envGain = ctx.createGain();
+      envGain.gain.setValueAtTime(TIMER_AUDIO_SPEC.releaseFloor, now);
+      envGain.gain.linearRampToValueAtTime(gainLevel, now + attack);
+      envGain.gain.exponentialRampToValueAtTime(
+        Math.max(TIMER_AUDIO_SPEC.releaseFloor, gainLevel * 0.78),
+        now + sustainEnd
+      );
+      envGain.gain.exponentialRampToValueAtTime(TIMER_AUDIO_SPEC.releaseFloor, now + safeDuration);
+
+      let bus = envGain;
+      if (typeof ctx.createBiquadFilter === 'function') {
+        const filter = ctx.createBiquadFilter();
+        filter.type = 'lowpass';
+        filter.frequency.setValueAtTime(TIMER_AUDIO_SPEC.filterFreqHz, now);
+        filter.Q.setValueAtTime(TIMER_AUDIO_SPEC.filterQ, now);
+        filter.connect(envGain);
+        bus = filter;
+      }
+      envGain.connect(ctx.destination);
+
+      const primaryOsc = ctx.createOscillator();
+      const primaryMix = ctx.createGain();
+      primaryOsc.type = TIMER_AUDIO_SPEC.primaryWave;
+      primaryOsc.frequency.setValueAtTime(freqHz, now);
+      primaryMix.gain.setValueAtTime(TIMER_AUDIO_SPEC.primaryMix, now);
+      primaryOsc.connect(primaryMix);
+      primaryMix.connect(bus);
+
+      const harmonicOsc = ctx.createOscillator();
+      const harmonicMix = ctx.createGain();
+      harmonicOsc.type = TIMER_AUDIO_SPEC.harmonicWave;
+      harmonicOsc.frequency.setValueAtTime(freqHz, now);
+      harmonicMix.gain.setValueAtTime(TIMER_AUDIO_SPEC.harmonicMix, now);
+      harmonicOsc.connect(harmonicMix);
+      harmonicMix.connect(bus);
+
+      let accentOsc = null;
+      if (opts && isFinite(opts.accentHz) && opts.accentHz > 0) {
+        accentOsc = ctx.createOscillator();
+        const accentMix = ctx.createGain();
+        accentOsc.type = TIMER_AUDIO_SPEC.primaryWave;
+        accentOsc.frequency.setValueAtTime(opts.accentHz, now);
+        primaryMix.gain.setValueAtTime(0.46, now);
+        harmonicMix.gain.setValueAtTime(0.26, now);
+        accentMix.gain.setValueAtTime(0.28, now);
+        accentOsc.connect(accentMix);
+        accentMix.connect(bus);
+      }
+
+      const stopAt = now + safeDuration + 0.02;
+      primaryOsc.start(now);
+      primaryOsc.stop(stopAt);
+      harmonicOsc.start(now);
+      harmonicOsc.stop(stopAt);
+      if (accentOsc) {
+        accentOsc.start(now);
+        accentOsc.stop(stopAt);
+      }
       return true;
     } catch (_) {
       return false;
@@ -3603,15 +3680,25 @@
   }
 
   function playWarningBeep() {
-    if (!getPrefs().soundOn) return;
-    playTone(784, 0.16, 0);
+    if (!getPrefs().soundOn) {
+      vibrateIfAllowed([30, 40, 30]);
+      return;
+    }
+    const ok = playTone(TIMER_AUDIO_SPEC.warningFreqHz, 0.09, 0);
+    playTone(TIMER_AUDIO_SPEC.warningFreqHz, 0.09, 0.14);
+    if (!ok) {
+      vibrateIfAllowed([30, 40, 30]);
+    } else {
+      vibrateIfAllowed(35);
+    }
   }
 
   function playFinishBeep() {
     if (!getPrefs().soundOn) return;
-    playTone(880, 0.16, 0);
-    playTone(880, 0.16, 0.22);
-    playTone(1046.5, 0.28, 0.44);
+    playTone(TIMER_AUDIO_SPEC.finishFreqHz, 0.11, 0);
+    playTone(TIMER_AUDIO_SPEC.finishFreqHz, 0.11, 0.16);
+    playTone(TIMER_AUDIO_SPEC.finishFreqHz, 0.11, 0.32);
+    playTone(TIMER_AUDIO_SPEC.finishHighFreqHz, 0.24, 0.49, { accentHz: TIMER_AUDIO_SPEC.finishFreqHz });
   }
 
   function playTestTone() {
@@ -3620,10 +3707,11 @@
       if (app) app.showToast('Hlasitosť je na 0 %.');
       return;
     }
-    const ok = playTone(880, 0.16, 0);
-    playTone(1046.5, 0.2, 0.2);
-    if (!ok && app) {
-      app.showToast('Prehliadač nepodporuje zvukový signál.');
+    const ok = playTone(TIMER_AUDIO_SPEC.testFreqHz, 0.12, 0);
+    playTone(TIMER_AUDIO_SPEC.testHighFreqHz, 0.2, 0.16, { accentHz: TIMER_AUDIO_SPEC.testFreqHz });
+    if (!ok) {
+      vibrateIfAllowed([40, 50, 40]);
+      if (app) app.showToast('Prehliadač nepodporuje zvukový signál.');
     }
   }
 

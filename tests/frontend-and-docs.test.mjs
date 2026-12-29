@@ -101,7 +101,7 @@ test('sw.js cache version, training.js precache, localStorage keys, and hygiene 
   const appJs = read('app.js');
   const trainingJs = read('training.js');
 
-  assert.ok(swJs.includes("CACHE_NAME = 'kroky-shell-v17'"), 'sw.js must use kroky-shell-v17');
+  assert.ok(swJs.includes("CACHE_NAME = 'kroky-shell-v18'"), 'sw.js must use kroky-shell-v18');
   assert.ok(swJs.includes("'./training.js'"), 'sw.js must precache ./training.js');
   assert.ok(/cache\s*:\s*'reload'/.test(swJs), "sw.js must use { cache: 'reload' }");
 
@@ -2491,4 +2491,146 @@ test('Stats view (#reportModalBackdrop): 7d/14d/30d toggle, CSP-safe SVG charts,
   assert.equal(emptyStats.avgSleepMin, null);
   assert.equal(emptyStats.avgRestingHr, null);
   assert.equal(emptyStats.latestNavelCm, null);
+});
+
+test('Rest timer gym-audible Web Audio synthesis: 1.8-2.6 kHz harmonic/dual-tone, anti-clipping gain mix, mute/volume respect, and vibration fallback', async () => {
+  const vm = await import('node:vm');
+  const trainingJs = stripJsComments(read('training.js'));
+
+  const sliceBetween = (startMarker, endMarker) => {
+    const a = trainingJs.indexOf(startMarker);
+    const b = trainingJs.indexOf(endMarker);
+    assert.ok(a !== -1 && b > a, `Could not slice between "${startMarker}" and "${endMarker}"`);
+    return trainingJs.slice(a, b);
+  };
+
+  assert.ok(trainingJs.includes('TIMER_AUDIO_SPEC'), 'training.js must define TIMER_AUDIO_SPEC');
+  assert.ok(trainingJs.includes("primaryWave: 'triangle'"), 'training.js must use triangle primary waveform');
+  assert.ok(trainingJs.includes("harmonicWave: 'sawtooth'"), 'training.js must use sawtooth harmonic waveform');
+  assert.ok(trainingJs.includes('createBiquadFilter'), 'training.js should gently filter harmonic fizz via BiquadFilter');
+
+  const oscEvents = [];
+  const gainEvents = [];
+  const vibCalls = [];
+  const toasts = [];
+  let prefs = { soundOn: true, vibrateOn: true, timerVolume: 85 };
+  let audioSupported = true;
+  let resumeCalled = 0;
+
+  const makeAudioParam = (kind, bag) => ({
+    setValueAtTime: (v, t) => bag.push({ kind, op: 'set', v, t }),
+    linearRampToValueAtTime: (v, t) => bag.push({ kind, op: 'lin', v, t }),
+    exponentialRampToValueAtTime: (v, t) => bag.push({ kind, op: 'exp', v, t })
+  });
+
+  function FakeAudioContext() {
+    this.currentTime = 1.0;
+    this.state = 'suspended';
+    this.destination = { id: 'dest' };
+    this.resume = () => { resumeCalled += 1; this.state = 'running'; return Promise.resolve(); };
+    this.createGain = () => ({
+      gain: makeAudioParam('gain', gainEvents),
+      connect: () => {}
+    });
+    this.createBiquadFilter = () => ({
+      type: '',
+      frequency: makeAudioParam('filterFreq', gainEvents),
+      Q: makeAudioParam('filterQ', gainEvents),
+      connect: () => {}
+    });
+    this.createOscillator = () => {
+      const rec = { type: '', freq: null, started: null, stopped: null };
+      oscEvents.push(rec);
+      return {
+        set type(v) { rec.type = v; },
+        get type() { return rec.type; },
+        frequency: { setValueAtTime: (v) => { rec.freq = v; } },
+        connect: () => {},
+        start: (t) => { rec.started = t; },
+        stop: (t) => { rec.stopped = t; }
+      };
+    };
+  }
+
+  const ctx = {
+    Math,
+    Number,
+    Boolean,
+    Promise,
+    isFinite,
+    audioCtx: null,
+    window: {
+      get AudioContext() { return audioSupported ? FakeAudioContext : undefined; },
+      webkitAudioContext: undefined
+    },
+    navigator: {
+      vibrate: (p) => { vibCalls.push(Array.isArray(p) ? Array.from(p) : p); return true; }
+    },
+    getPrefs: () => prefs,
+    getApp: () => ({
+      vibrate: (p) => vibCalls.push(Array.isArray(p) ? Array.from(p) : p),
+      showToast: (msg) => toasts.push(msg)
+    })
+  };
+  vm.createContext(ctx);
+  vm.runInContext([
+    sliceBetween('function vibrateIfAllowed(', 'function getActivityProfile('),
+    sliceBetween('function ensureAudioContext(', 'function shouldHoldWakeLock('),
+    'this.__spec = TIMER_AUDIO_SPEC;'
+  ].join('\n'), ctx);
+
+  const spec = ctx.__spec;
+  for (const key of ['warningFreqHz', 'finishFreqHz', 'finishHighFreqHz', 'testFreqHz', 'testHighFreqHz']) {
+    assert.ok(spec[key] >= 1800 && spec[key] <= 2600, `${key} (${spec[key]} Hz) must be in 1.8–2.6 kHz range`);
+  }
+  assert.ok(spec.primaryMix + spec.harmonicMix <= 1.0, 'Waveform mix sum must stay <= 1.0 to avoid clipping');
+
+  // 1. Warning beep: resumes AudioContext, fires double-tick harmonic burst at 1960 Hz + subtle vibration
+  ctx.playWarningBeep();
+  assert.equal(resumeCalled, 1);
+  assert.equal(oscEvents.length, 4, 'Warning double-tick should create 2 oscillators per tick');
+  assert.ok(oscEvents.every((o) => o.freq === spec.warningFreqHz));
+  assert.ok(oscEvents.some((o) => o.type === 'triangle') && oscEvents.some((o) => o.type === 'sawtooth'));
+  assert.deepEqual(vibCalls, [35]);
+
+  // 2. Finish beep: 4-burst pattern ending in dual-tone chord (2200 + 2580 Hz)
+  oscEvents.length = 0;
+  ctx.playFinishBeep();
+  assert.equal(oscEvents.length, 9, 'Finish beep: 3x2 + final dual-tone accent 3 oscillators');
+  assert.ok(oscEvents.some((o) => o.freq === spec.finishFreqHz));
+  assert.ok(oscEvents.some((o) => o.freq === spec.finishHighFreqHz));
+
+  // 3. Muted sound: plays zero oscillators and falls back to subtle non-intrusive vibration on warning
+  oscEvents.length = 0;
+  vibCalls.length = 0;
+  prefs = { soundOn: false, vibrateOn: true, timerVolume: 85 };
+  ctx.playWarningBeep();
+  ctx.playFinishBeep();
+  assert.equal(oscEvents.length, 0, 'Muted timer must NOT synthesize oscillators');
+  assert.deepEqual(vibCalls, [[30, 40, 30]]);
+
+  // 4. Test tone at 0% volume respects volume control and shows toast
+  prefs = { soundOn: true, vibrateOn: true, timerVolume: 0 };
+  ctx.playTestTone();
+  assert.equal(oscEvents.length, 0);
+  assert.ok(toasts.some((t) => t.includes('0 %')));
+
+  // 5. Unsupported AudioContext falls back gracefully to vibration
+  audioSupported = false;
+  ctx.audioCtx = null;
+  vibCalls.length = 0;
+  prefs = { soundOn: true, vibrateOn: true, timerVolume: 85 };
+  ctx.playWarningBeep();
+  assert.deepEqual(vibCalls, [[30, 40, 30]]);
+
+  // 6. Anti-clipping envelope bounds check at 100% volume
+  audioSupported = true;
+  ctx.audioCtx = null;
+  gainEvents.length = 0;
+  prefs = { soundOn: true, vibrateOn: true, timerVolume: 100 };
+  ctx.playFinishBeep();
+  const envPeaks = gainEvents.filter((e) => e.kind === 'gain' && e.op === 'lin').map((e) => e.v);
+  assert.ok(envPeaks.length >= 4 && envPeaks.every((v) => v > 0.8 && v < 1.0), 'Peak envelope gain must be loud yet strictly < 1.0');
+  const releases = gainEvents.filter((e) => e.kind === 'gain' && e.op === 'exp').map((e) => e.v);
+  assert.ok(releases.every((v) => v >= 0.0001), 'Exponential ramps must stay strictly positive');
 });
