@@ -1,13 +1,14 @@
 /**
- * Kroky & Deň v10.0.0 — Header-based Google Apps Script API (Variant C)
+ * Kroky & Deň v10.1.0 — Header-based Google Apps Script API (Variant C)
  *
  * Deployment notes:
  * - Set `STEPS_API_TOKEN` (min. 32 chars) ONLY in Project Settings -> Script Properties.
+ * - Set `SETS_SPREADSHEET_ID` in Project Settings -> Script Properties for external Sets workbook.
  * - Never store tokens, /exec URLs, or Spreadsheet IDs in sheet cells or source code.
  * - All requests use POST with `Content-Type: text/plain;charset=utf-8` and JSON body.
  */
 
-var API_VERSION = '10.0.0';
+var API_VERSION = '10.1.0';
 var DATA_SHEET_NAME = 'Data';
 var CONFIG_SHEET_NAME = 'Config';
 var SETS_SHEET_NAME = 'Sets';
@@ -16,6 +17,7 @@ var BODY_MEASURES_SHEET_NAME = 'Body_Measures';
 var SETTINGS_HISTORY_SHEET_NAME = 'Settings_History';
 var COACH_SUMMARY_SHEET_NAME = 'Coach_Summary';
 var TOKEN_PROPERTY_KEY = 'STEPS_API_TOKEN';
+var SETS_SPREADSHEET_ID_PROP_KEY = 'SETS_SPREADSHEET_ID';
 var MIN_TOKEN_LENGTH = 32;
 var MAX_PAYLOAD_BYTES = 65536;
 var LOCK_TIMEOUT_MS = 10000;
@@ -507,14 +509,9 @@ var _NORMALIZED_SETS_ALIAS_LOOKUP = _buildAliasLookupFromMap(SETS_HEADER_ALIASES
 var _NORMALIZED_PROGRAM_ALIAS_LOOKUP = _buildAliasLookupFromMap(PROGRAM_HEADER_ALIASES);
 
 // ---------------------------------------------------------------------------
-// Pure helpers (safe to evaluate in Node.js vm without Apps Script globals)
+// Pure helpers
 // ---------------------------------------------------------------------------
 
-/**
- * Normalize a header cell or alias for diacritic/case/separator-insensitive matching.
- * @param {*} raw
- * @return {string}
- */
 function normalizeHeaderKey(raw) {
   if (raw === null || raw === undefined) return '';
   var s = String(raw).trim().toLowerCase();
@@ -556,38 +553,18 @@ function _resolveHeaderMapWithLookup(headerRow, lookup) {
   };
 }
 
-/**
- * Discover canonical column indices from row 1 of the Data sheet.
- * @param {Array<*>} headerRow
- * @return {{ map: Object<string, number>, unknownHeaders: Array<{ index: number, header: string }>, headers: Array<string> }}
- */
 function resolveHeaderMap(headerRow) {
   return _resolveHeaderMapWithLookup(headerRow, _NORMALIZED_ALIAS_LOOKUP);
 }
 
-/**
- * Discover canonical column indices from row 1 of the Sets sheet (never aliases weight_kg -> load_kg).
- * @param {Array<*>} headerRow
- * @return {{ map: Object<string, number>, unknownHeaders: Array<{ index: number, header: string }>, headers: Array<string> }}
- */
 function resolveSetsHeaderMap(headerRow) {
   return _resolveHeaderMapWithLookup(headerRow, _NORMALIZED_SETS_ALIAS_LOOKUP);
 }
 
-/**
- * Discover canonical column indices from row 1 of the Program sheet.
- * @param {Array<*>} headerRow
- * @return {{ map: Object<string, number>, unknownHeaders: Array<{ index: number, header: string }>, headers: Array<string> }}
- */
 function resolveProgramHeaderMap(headerRow) {
   return _resolveHeaderMapWithLookup(headerRow, _NORMALIZED_PROGRAM_ALIAS_LOOKUP);
 }
 
-/**
- * Compute UTF-8 byte length of a JS string without relying on Node Buffer.
- * @param {string} str
- * @return {number}
- */
 function utf8ByteLength(str) {
   var s = String(str === null || str === undefined ? '' : str);
   var bytes = 0;
@@ -612,12 +589,6 @@ function utf8ByteLength(str) {
   return bytes;
 }
 
-/**
- * Constant-time string comparison to reduce timing side-channel leakage on tokens.
- * @param {*} a
- * @param {*} b
- * @return {boolean}
- */
 function constantTimeEqual(a, b) {
   if (typeof a !== 'string' || typeof b !== 'string') return false;
   var lenA = a.length;
@@ -632,12 +603,6 @@ function constantTimeEqual(a, b) {
   return diff === 0;
 }
 
-/**
- * Sanitize user-provided text before storing it in Google Sheets to prevent formula injection.
- * @param {*} value
- * @param {number=} maxLen
- * @return {string}
- */
 function sanitizeTextForSheet(value, maxLen) {
   if (value === null || value === undefined) return '';
   var limit = typeof maxLen === 'number' && maxLen > 0 ? Math.floor(maxLen) : 60;
@@ -654,11 +619,6 @@ function sanitizeTextForSheet(value, maxLen) {
   return cleaned;
 }
 
-/**
- * Convert integer minutes (0..1439) to "H:MM".
- * @param {*} mins
- * @return {string|null}
- */
 function minutesToSleep(mins) {
   if (typeof mins !== 'number' || !isFinite(mins)) return null;
   var rounded = Math.round(mins);
@@ -668,13 +628,6 @@ function minutesToSleep(mins) {
   return h + ':' + (m < 10 ? '0' + m : String(m));
 }
 
-/**
- * Parse sleep duration from integer minutes, "H:MM", Google Sheets Date (1899-12-30 epoch),
- * or fractional day numbers (0 < n < 1).
- * @param {*} raw
- * @param {string=} timezone
- * @return {{ minutes: number|null, text: string|null }}
- */
 function parseSleepDuration(raw, timezone) {
   if (raw === null || raw === undefined || raw === '') {
     return { minutes: null, text: null };
@@ -739,11 +692,6 @@ function parseSleepDuration(raw, timezone) {
   return { minutes: null, text: null };
 }
 
-/**
- * Parse a numeric cell value supporting comma decimal separators and NBSP.
- * @param {*} raw
- * @return {number|null}
- */
 function parseFlexibleNumber(raw) {
   if (raw === null || raw === undefined || raw === '') return null;
   if (typeof raw === 'number') return isFinite(raw) ? raw : null;
@@ -754,13 +702,6 @@ function parseFlexibleNumber(raw) {
   return isFinite(n) ? n : null;
 }
 
-/**
- * Parse integer within [min, max], returning null if empty or invalid.
- * @param {*} raw
- * @param {number} min
- * @param {number} max
- * @return {number|null}
- */
 function parseBoundedInt(raw, min, max) {
   var n = parseFlexibleNumber(raw);
   if (n === null) return null;
@@ -770,13 +711,6 @@ function parseBoundedInt(raw, min, max) {
   return rounded;
 }
 
-/**
- * Parse float within [min, max], rounded to 1 decimal place.
- * @param {*} raw
- * @param {number} min
- * @param {number} max
- * @return {number|null}
- */
 function parseBoundedFloat1(raw, min, max) {
   var n = parseFlexibleNumber(raw);
   if (n === null) return null;
@@ -785,11 +719,6 @@ function parseBoundedFloat1(raw, min, max) {
   return rounded;
 }
 
-/**
- * Normalize sheet/JSON boolean values safely.
- * @param {*} raw
- * @return {boolean}
- */
 function parseBooleanValue(raw) {
   if (raw === true || raw === 1) return true;
   if (raw === false || raw === 0 || raw === null || raw === undefined || raw === '') return false;
@@ -800,11 +729,6 @@ function parseBooleanValue(raw) {
   return false;
 }
 
-/**
- * Strict boolean check for API input validation.
- * @param {*} raw
- * @return {{ ok: boolean, value: boolean }}
- */
 function parseStrictBoolean(raw) {
   if (typeof raw === 'boolean') return { ok: true, value: raw };
   if (raw === 1 || raw === 0) return { ok: true, value: raw === 1 };
@@ -878,12 +802,6 @@ function _parseLunchFlagsList(raw) {
   return ordered;
 }
 
-/**
- * Pure conservative estimator for restaurant lunch calories (low, high, conservativeKcal at 75th percentile).
- * @param {Array<string>|string} lunchFlags
- * @param {boolean=} hasMenuNote
- * @return {{ low: number, high: number, conservativeKcal: number, confidence: string, flags: Array<string>, hasMenuNote: boolean, isRoughEstimate: boolean }}
- */
 function estimateRestaurantLunchRange(lunchFlags, hasMenuNote) {
   var flags = _parseLunchFlagsList(lunchFlags);
   var low = RESTAURANT_LUNCH_BASE.low;
@@ -907,15 +825,6 @@ function estimateRestaurantLunchRange(lunchFlags, hasMenuNote) {
   };
 }
 
-/**
- * Resolve effective client settings for a given dateKey using Settings_History.
- * For each key, selects the latest row with effective_from <= dateKey; otherwise falls back to cfg.
- * Changing goals today MUST NOT retroactively rewrite historical weeks.
- * @param {string} dateKey
- * @param {Object} cfg
- * @param {Array<Object>=} historyRows
- * @return {Object}
- */
 function resolveSettingsForDate(dateKey, cfg, historyRows) {
   var base = cfg && typeof cfg === 'object' ? Object.assign({}, cfg) : {};
   var targetDate = parseDateKey(dateKey, base.timezone);
@@ -1007,11 +916,6 @@ function resolveSettingsForDate(dateKey, cfg, historyRows) {
   return base;
 }
 
-/**
- * Normalize activity_type to one of ALLOWED_ACTIVITIES or null.
- * @param {*} raw
- * @return {string|null}
- */
 function normalizeActivity(raw) {
   if (raw === null || raw === undefined || raw === '') return null;
   var s = normalizeHeaderKey(raw);
@@ -1026,11 +930,6 @@ function normalizeActivity(raw) {
   return null;
 }
 
-/**
- * Validate and normalize enabled_modules from CSV string or array.
- * @param {*} raw
- * @return {Array<string>}
- */
 function validateEnabledModules(raw) {
   if (raw === null || raw === undefined) return DEFAULT_ENABLED_MODULES.slice();
   var list = [];
@@ -1062,11 +961,6 @@ function validateEnabledModules(raw) {
   return result.length > 0 ? result : DEFAULT_ENABLED_MODULES.slice();
 }
 
-/**
- * Check if string is a valid YYYY-MM-DD calendar date.
- * @param {*} key
- * @return {boolean}
- */
 function isValidDateKey(key) {
   if (typeof key !== 'string') return false;
   var m = key.match(/^(\d{4})-(\d{2})-(\d{2})$/);
@@ -1079,12 +973,6 @@ function isValidDateKey(key) {
   return dt.getUTCFullYear() === y && dt.getUTCMonth() === mo - 1 && dt.getUTCDate() === d;
 }
 
-/**
- * Parse a Sheet date cell or string into YYYY-MM-DD.
- * @param {*} raw
- * @param {string=} timezone
- * @return {string|null}
- */
 function parseDateKey(raw, timezone) {
   if (raw === null || raw === undefined || raw === '') return null;
   var tz = timezone || DEFAULT_TIMEZONE;
@@ -1126,12 +1014,6 @@ function parseDateKey(raw, timezone) {
   return null;
 }
 
-/**
- * Shift a YYYY-MM-DD key by offsetDays using UTC noon to avoid DST edge cases.
- * @param {string} dateKey
- * @param {number} offsetDays
- * @return {string}
- */
 function shiftDateKey(dateKey, offsetDays) {
   var p = dateKey.split('-').map(Number);
   var dt = new Date(Date.UTC(p[0], p[1] - 1, p[2] + offsetDays, 12, 0, 0));
@@ -1141,11 +1023,6 @@ function shiftDateKey(dateKey, offsetDays) {
   return y + '-' + (m < 10 ? '0' + m : m) + '-' + (d < 10 ? '0' + d : d);
 }
 
-/**
- * Return ISO weekday (1 = Monday .. 7 = Sunday).
- * @param {string} dateKey
- * @return {number}
- */
 function getIsoWeekday(dateKey) {
   var p = dateKey.split('-').map(Number);
   var dt = new Date(Date.UTC(p[0], p[1] - 1, p[2], 12, 0, 0));
@@ -1244,15 +1121,6 @@ function _sanitizeDisplayString(raw, maxLen, fallback) {
   return s || fallback;
 }
 
-/**
- * Build canonical DayObject returned by API actions.
- * @param {string} dateKey
- * @param {string} todayKey
- * @param {Object=} fields
- * @param {number|null=} rowNumber
- * @param {boolean=} exists
- * @return {Object}
- */
 function buildDayObject(dateKey, todayKey, fields, rowNumber, exists) {
   var p = dateKey.split('-').map(Number);
   var f = fields || {};
@@ -1305,12 +1173,6 @@ function buildDayObject(dateKey, todayKey, fields, rowNumber, exists) {
   };
 }
 
-/**
- * Split an array of strings into JSON array chunks each strictly under maxBytes UTF-8 bytes.
- * @param {Array<string>} items
- * @param {number=} maxBytes
- * @return {Array<string>}
- */
 function chunkArrayByJsonBytes(items, maxBytes) {
   var limit = typeof maxBytes === 'number' && maxBytes > 64 ? maxBytes : OP_ID_CHUNK_MAX_BYTES;
   var arr = Array.isArray(items) ? items : [];
@@ -1338,13 +1200,6 @@ function chunkArrayByJsonBytes(items, maxBytes) {
   return chunks;
 }
 
-/**
- * Normalize and validate a partial `setDay` patch accepting camelCase or snake_case keys.
- * Only fields explicitly present in `input` are included in `patch`.
- * @param {*} input
- * @param {number=} maxSteps
- * @return {{ ok: boolean, code?: string, error?: string, patch?: Object }}
- */
 function validateDayPatch(input, maxSteps) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) {
     return { ok: false, code: 'INVALID_DAY', error: 'Neplatný objekt dňa.' };
@@ -1790,14 +1645,6 @@ function parseSexStrict(raw) {
   return { valid: true, value: mapped };
 }
 
-/**
- * Validate and normalize a client-editable `setConfig` patch.
- * Strictly allowlists client profile fields; technical/security fields (token,
- * STEPS_API_TOKEN, schema_version, cycle_start, timezone, etc.) are NEVER written.
- * @param {*} rawInput
- * @param {Object=} currentCfg
- * @return {{ ok: boolean, code?: string, error?: string, configUpdates?: Object, moduleOrder?: Array<string>|null, ignoredKeys?: Array<string> }}
- */
 function validateConfigPatch(rawInput, currentCfg) {
   if (!rawInput || typeof rawInput !== 'object' || Array.isArray(rawInput)) {
     return { ok: false, code: 'INVALID_CONFIG', error: 'Neplatný objekt konfigurácie.' };
@@ -1895,256 +1742,157 @@ function validateConfigPatch(rawInput, currentCfg) {
 
     var val = rawInput[rawKey];
     if (canonical === 'client_label') {
-      if (val === null || val === undefined || val === '') {
-        configUpdates.client_label = '';
-      } else {
-        configUpdates.client_label = sanitizeTextForSheet(val, 60);
-      }
+      configUpdates.client_label = (val === null || val === undefined || val === '') ? '' : sanitizeTextForSheet(val, 60);
     } else if (canonical === 'goal_type') {
-      if (val === null || val === undefined || val === '') {
-        continue;
-      }
+      if (val === null || val === undefined || val === '') continue;
       var gt = _normalizeEnum(val, ALLOWED_GOAL_TYPES, null);
-      if (!gt) {
-        return { ok: false, code: 'INVALID_CONFIG', error: 'Neplatný typ cieľa (redukcia, rekompozicia, objem, udrzanie).' };
-      }
+      if (!gt) return { ok: false, code: 'INVALID_CONFIG', error: 'Neplatný typ cieľa (redukcia, rekompozicia, objem, udrzanie).' };
       configUpdates.goal_type = gt;
     } else if (canonical === 'start_weight_kg') {
-      if (val === null || val === undefined || val === '') {
-        configUpdates.start_weight_kg = '';
-      } else {
+      if (val === null || val === undefined || val === '') configUpdates.start_weight_kg = '';
+      else {
         var sw = parseBoundedFloat1(val, 30.0, 250.0);
-        if (sw === null) {
-          return { ok: false, code: 'INVALID_CONFIG', error: 'Počiatočná hmotnosť musí byť 30,0–250,0 kg.' };
-        }
+        if (sw === null) return { ok: false, code: 'INVALID_CONFIG', error: 'Počiatočná hmotnosť musí byť 30,0–250,0 kg.' };
         configUpdates.start_weight_kg = sw;
       }
     } else if (canonical === 'target_weight_kg') {
-      if (val === null || val === undefined || val === '') {
-        configUpdates.target_weight_kg = '';
-      } else {
+      if (val === null || val === undefined || val === '') configUpdates.target_weight_kg = '';
+      else {
         var tw = parseBoundedFloat1(val, 30.0, 250.0);
-        if (tw === null) {
-          return { ok: false, code: 'INVALID_CONFIG', error: 'Cieľová hmotnosť musí byť 30,0–250,0 kg.' };
-        }
+        if (tw === null) return { ok: false, code: 'INVALID_CONFIG', error: 'Cieľová hmotnosť musí byť 30,0–250,0 kg.' };
         configUpdates.target_weight_kg = tw;
       }
     } else if (canonical === 'height_cm') {
-      if (val === null || val === undefined || val === '') {
-        configUpdates.height_cm = '';
-      } else {
+      if (val === null || val === undefined || val === '') configUpdates.height_cm = '';
+      else {
         var hc = parseBoundedInt(val, 100, 250);
-        if (hc === null) {
-          return { ok: false, code: 'INVALID_CONFIG', error: 'Výška musí byť celé číslo 100–250 cm.' };
-        }
+        if (hc === null) return { ok: false, code: 'INVALID_CONFIG', error: 'Výška musí byť celé číslo 100–250 cm.' };
         configUpdates.height_cm = hc;
       }
     } else if (canonical === 'birth_year') {
-      if (val === null || val === undefined || val === '') {
-        configUpdates.birth_year = '';
-      } else {
+      if (val === null || val === undefined || val === '') configUpdates.birth_year = '';
+      else {
         var by = parseBoundedInt(val, 1920, 2020);
-        if (by === null) {
-          return { ok: false, code: 'INVALID_CONFIG', error: 'Rok narodenia musí byť celé číslo 1920–2020.' };
-        }
+        if (by === null) return { ok: false, code: 'INVALID_CONFIG', error: 'Rok narodenia musí byť celé číslo 1920–2020.' };
         configUpdates.birth_year = by;
       }
     } else if (canonical === 'sex') {
       var parsedSex = parseSexStrict(val);
-      if (!parsedSex.valid) {
-        return { ok: false, code: 'INVALID_CONFIG', error: 'Neplatné pohlavie (male, female, other alebo prázdne).' };
-      }
+      if (!parsedSex.valid) return { ok: false, code: 'INVALID_CONFIG', error: 'Neplatné pohlavie (male, female, other alebo prázdne).' };
       configUpdates.sex = parsedSex.value;
     } else if (canonical === 'goal_steps') {
-      if (val === null || val === undefined || val === '') {
-        continue;
-      }
+      if (val === null || val === undefined || val === '') continue;
       var gs = parseBoundedInt(val, 100, stepCap);
-      if (gs === null) {
-        return { ok: false, code: 'INVALID_CONFIG', error: 'Cieľ krokov musí byť celé číslo 100–' + stepCap + '.' };
-      }
+      if (gs === null) return { ok: false, code: 'INVALID_CONFIG', error: 'Cieľ krokov musí byť celé číslo 100–' + stepCap + '.' };
       configUpdates.goal_steps = gs;
     } else if (canonical === 'max_steps') {
-      if (val === null || val === undefined || val === '') {
-        continue;
-      }
+      if (val === null || val === undefined || val === '') continue;
       var msCap = parseBoundedInt(val, 1000, 500000);
-      if (msCap === null) {
-        return { ok: false, code: 'INVALID_CONFIG', error: 'Maximum krokov musí byť celé číslo 1000–500000.' };
-      }
+      if (msCap === null) return { ok: false, code: 'INVALID_CONFIG', error: 'Maximum krokov musí byť celé číslo 1000–500000.' };
       configUpdates.max_steps = msCap;
     } else if (canonical === 'goal_kcal') {
-      if (val === null || val === undefined || val === '') {
-        continue;
-      }
+      if (val === null || val === undefined || val === '') continue;
       var gk = parseBoundedInt(val, 500, 12000);
-      if (gk === null) {
-        return { ok: false, code: 'INVALID_CONFIG', error: 'Cieľ kalórií musí byť celé číslo 500–12000 kcal.' };
-      }
+      if (gk === null) return { ok: false, code: 'INVALID_CONFIG', error: 'Cieľ kalórií musí byť celé číslo 500–12000 kcal.' };
       configUpdates.goal_kcal = gk;
     } else if (canonical === 'maintenance_kcal') {
-      if (val === null || val === undefined || val === '') {
-        configUpdates.maintenance_kcal = '';
-      } else {
+      if (val === null || val === undefined || val === '') configUpdates.maintenance_kcal = '';
+      else {
         var mk = parseBoundedInt(val, 500, 12000);
-        if (mk === null) {
-          return { ok: false, code: 'INVALID_CONFIG', error: 'Udržiavacie kalórie musia byť celé číslo 500–12000 kcal.' };
-        }
+        if (mk === null) return { ok: false, code: 'INVALID_CONFIG', error: 'Udržiavacie kalórie musia byť celé číslo 500–12000 kcal.' };
         configUpdates.maintenance_kcal = mk;
       }
     } else if (canonical === 'goal_protein_g') {
-      if (val === null || val === undefined || val === '') {
-        continue;
-      }
+      if (val === null || val === undefined || val === '') continue;
       var gp = parseBoundedInt(val, 20, 500);
-      if (gp === null) {
-        return { ok: false, code: 'INVALID_CONFIG', error: 'Cieľ bielkovín musí byť celé číslo 20–500 g.' };
-      }
+      if (gp === null) return { ok: false, code: 'INVALID_CONFIG', error: 'Cieľ bielkovín musí byť celé číslo 20–500 g.' };
       configUpdates.goal_protein_g = gp;
     } else if (canonical === 'protein_min_g') {
-      if (val === null || val === undefined || val === '') {
-        configUpdates.protein_min_g = '';
-      } else {
+      if (val === null || val === undefined || val === '') configUpdates.protein_min_g = '';
+      else {
         var pmin = parseBoundedInt(val, 20, 500);
-        if (pmin === null) {
-          return { ok: false, code: 'INVALID_CONFIG', error: 'Minimum bielkovín musí byť 20–500 g.' };
-        }
+        if (pmin === null) return { ok: false, code: 'INVALID_CONFIG', error: 'Minimum bielkovín musí byť 20–500 g.' };
         configUpdates.protein_min_g = pmin;
       }
     } else if (canonical === 'protein_max_g') {
-      if (val === null || val === undefined || val === '') {
-        configUpdates.protein_max_g = '';
-      } else {
+      if (val === null || val === undefined || val === '') configUpdates.protein_max_g = '';
+      else {
         var pmax = parseBoundedInt(val, 20, 500);
-        if (pmax === null) {
-          return { ok: false, code: 'INVALID_CONFIG', error: 'Maximum bielkovín musí byť 20–500 g.' };
-        }
+        if (pmax === null) return { ok: false, code: 'INVALID_CONFIG', error: 'Maximum bielkovín musí byť 20–500 g.' };
         configUpdates.protein_max_g = pmax;
       }
     } else if (canonical === 'enabled_modules') {
       var list = Array.isArray(val) ? val : (typeof val === 'string' ? val.split(',') : null);
-      if (!list) {
-        return { ok: false, code: 'INVALID_CONFIG', error: 'Neplatný zoznam sledovaných modulov.' };
-      }
+      if (!list) return { ok: false, code: 'INVALID_CONFIG', error: 'Neplatný zoznam sledovaných modulov.' };
       var cleanMods = [];
       for (var m = 0; m < list.length; m++) {
         var mid = normalizeHeaderKey(list[m]);
-        if (mid && ALLOWED_MODULES.indexOf(mid) !== -1 && cleanMods.indexOf(mid) === -1) {
-          cleanMods.push(mid);
-        }
+        if (mid && ALLOWED_MODULES.indexOf(mid) !== -1 && cleanMods.indexOf(mid) === -1) cleanMods.push(mid);
       }
-      if (cleanMods.length === 0) {
-        return { ok: false, code: 'INVALID_CONFIG', error: 'Aspoň jeden modul musí ostať zapnutý.' };
-      }
+      if (cleanMods.length === 0) return { ok: false, code: 'INVALID_CONFIG', error: 'Aspoň jeden modul musí ostať zapnutý.' };
       configUpdates.enabled_modules = cleanMods.join(',');
     } else if (canonical === 'moduleOrder') {
       var orderList = Array.isArray(val) ? val : (typeof val === 'string' ? val.split(',') : null);
-      if (!orderList) {
-        return { ok: false, code: 'INVALID_CONFIG', error: 'Neplatné poradie modulov.' };
-      }
+      if (!orderList) return { ok: false, code: 'INVALID_CONFIG', error: 'Neplatné poradie modulov.' };
       var cleanOrder = [];
       for (var o = 0; o < orderList.length; o++) {
         var oid = normalizeHeaderKey(orderList[o]);
-        if (oid && ALLOWED_MODULES.indexOf(oid) !== -1 && cleanOrder.indexOf(oid) === -1) {
-          cleanOrder.push(oid);
-        }
+        if (oid && ALLOWED_MODULES.indexOf(oid) !== -1 && cleanOrder.indexOf(oid) === -1) cleanOrder.push(oid);
       }
       for (var ao = 0; ao < ALLOWED_MODULES.length; ao++) {
-        if (cleanOrder.indexOf(ALLOWED_MODULES[ao]) === -1) {
-          cleanOrder.push(ALLOWED_MODULES[ao]);
-        }
+        if (cleanOrder.indexOf(ALLOWED_MODULES[ao]) === -1) cleanOrder.push(ALLOWED_MODULES[ao]);
       }
       moduleOrder = cleanOrder;
     } else if (canonical === 'meal_structure') {
-      if (val === null || val === undefined || val === '') {
-        continue;
-      }
+      if (val === null || val === undefined || val === '') continue;
       var ms = _normalizeEnum(val, ALLOWED_MEAL_STRUCTURES, null);
-      if (!ms) {
-        return { ok: false, code: 'INVALID_CONFIG', error: 'Neplatný režim jedla (batch_exact, hybrid_anchors, family_flexible).' };
-      }
+      if (!ms) return { ok: false, code: 'INVALID_CONFIG', error: 'Neplatný režim jedla (batch_exact, hybrid_anchors, family_flexible).' };
       configUpdates.meal_structure = ms;
     } else if (canonical === 'diet_mode') {
-      if (val === null || val === undefined || val === '') {
-        continue;
-      }
+      if (val === null || val === undefined || val === '') continue;
       var dm = _normalizeEnum(val, ALLOWED_DIET_MODES, null);
-      if (!dm) {
-        return { ok: false, code: 'INVALID_CONFIG', error: 'Neplatný stravovací režim (flat, carb_cycling, 5_2_maintenance).' };
-      }
+      if (!dm) return { ok: false, code: 'INVALID_CONFIG', error: 'Neplatný stravovací režim (flat, carb_cycling, 5_2_maintenance).' };
       configUpdates.diet_mode = dm;
     } else if (canonical === 'activity_profile') {
-      if (val === null || val === undefined || val === '') {
-        continue;
-      }
+      if (val === null || val === undefined || val === '') continue;
       var ap = _normalizeEnum(val, ALLOWED_ACTIVITY_PROFILES, null);
-      if (!ap) {
-        return { ok: false, code: 'INVALID_CONFIG', error: 'Neplatný profil pohybu (gym, home_light, steps_only, other_sport).' };
-      }
+      if (!ap) return { ok: false, code: 'INVALID_CONFIG', error: 'Neplatný profil pohybu (gym, home_light, steps_only, other_sport).' };
       configUpdates.activity_profile = ap;
     } else if (canonical === 'restaurant_lunch_mode') {
-      if (val === null || val === undefined || val === '') {
-        continue;
-      }
+      if (val === null || val === undefined || val === '') continue;
       var rlm = _normalizeEnum(val, ALLOWED_RESTAURANT_LUNCH_MODES, null);
-      if (!rlm) {
-        return { ok: false, code: 'INVALID_CONFIG', error: 'Neplatný režim reštauračných obedov (none, occasional, regular).' };
-      }
+      if (!rlm) return { ok: false, code: 'INVALID_CONFIG', error: 'Neplatný režim reštauračných obedov (none, occasional, regular).' };
       configUpdates.restaurant_lunch_mode = rlm;
     } else if (canonical === 'restaurant_lunch_per_week') {
-      if (val === null || val === undefined || val === '') {
-        configUpdates.restaurant_lunch_per_week = '';
-      } else {
+      if (val === null || val === undefined || val === '') configUpdates.restaurant_lunch_per_week = '';
+      else {
         var rlpw = parseBoundedInt(val, 0, 14);
-        if (rlpw === null) {
-          return { ok: false, code: 'INVALID_CONFIG', error: 'Počet reštauračných obedov za týždeň musí byť 0–14.' };
-        }
+        if (rlpw === null) return { ok: false, code: 'INVALID_CONFIG', error: 'Počet reštauračných obedov za týždeň musí byť 0–14.' };
         configUpdates.restaurant_lunch_per_week = rlpw;
       }
     } else if (canonical === 'adherence_min_days_14') {
-      if (val === null || val === undefined || val === '') {
-        continue;
-      }
+      if (val === null || val === undefined || val === '') continue;
       var amd = parseBoundedInt(val, 1, 14);
-      if (amd === null) {
-        return { ok: false, code: 'INVALID_CONFIG', error: 'Minimálny počet dní v režime za 14 dní musí byť 1–14.' };
-      }
+      if (amd === null) return { ok: false, code: 'INVALID_CONFIG', error: 'Minimálny počet dní v režime za 14 dní musí byť 1–14.' };
       configUpdates.adherence_min_days_14 = amd;
     } else if (canonical === 'whey_available') {
-      if (val === null || val === undefined || val === '') {
-        continue;
-      }
-      if (typeof val === 'boolean') {
-        configUpdates.whey_available = val;
-      } else {
+      if (val === null || val === undefined || val === '') continue;
+      if (typeof val === 'boolean') configUpdates.whey_available = val;
+      else {
         var wStr = String(val).trim().toLowerCase();
-        if (wStr === 'true' || wStr === '1' || wStr === 'ano' || wStr === 'áno' || wStr === 'yes') {
-          configUpdates.whey_available = true;
-        } else if (wStr === 'false' || wStr === '0' || wStr === 'nie' || wStr === 'no') {
-          configUpdates.whey_available = false;
-        } else {
-          return { ok: false, code: 'INVALID_CONFIG', error: 'Neplatná hodnota pre proteínový doplnok (true/false).' };
-        }
+        if (wStr === 'true' || wStr === '1' || wStr === 'ano' || wStr === 'áno' || wStr === 'yes') configUpdates.whey_available = true;
+        else if (wStr === 'false' || wStr === '0' || wStr === 'nie' || wStr === 'no') configUpdates.whey_available = false;
+        else return { ok: false, code: 'INVALID_CONFIG', error: 'Neplatná hodnota pre proteínový doplnok (true/false).' };
       }
     } else if (canonical === 'planned_workouts_per_week') {
-      if (val === null || val === undefined || val === '') {
-        continue;
-      }
+      if (val === null || val === undefined || val === '') continue;
       var pw = parseBoundedInt(val, 0, 14);
-      if (pw === null) {
-        return { ok: false, code: 'INVALID_CONFIG', error: 'Plánované tréningy musia byť celé číslo 0–14.' };
-      }
+      if (pw === null) return { ok: false, code: 'INVALID_CONFIG', error: 'Plánované tréningy musia byť celé číslo 0–14.' };
       configUpdates.planned_workouts_per_week = pw;
     } else if (canonical === 'training_split') {
-      if (val === null || val === undefined || val === '') {
-        configUpdates.training_split = '';
-      } else {
-        configUpdates.training_split = sanitizeTextForSheet(val, 60);
-      }
+      configUpdates.training_split = (val === null || val === undefined || val === '') ? '' : sanitizeTextForSheet(val, 60);
     } else if (canonical === 'workout_labels') {
-      if (val === null || val === undefined || val === '') {
-        continue;
-      }
+      if (val === null || val === undefined || val === '') continue;
       var rawLabels = Array.isArray(val) ? val : String(val).split(',');
       var cleanLabels = [];
       for (var wl = 0; wl < rawLabels.length; wl++) {
@@ -2154,22 +1902,15 @@ function validateConfigPatch(rawInput, currentCfg) {
           if (cleanLabels.length >= 12) break;
         }
       }
-      if (cleanLabels.length > 0) {
-        configUpdates.workout_labels = cleanLabels.join(',');
-      }
+      if (cleanLabels.length > 0) configUpdates.workout_labels = cleanLabels.join(',');
     } else if (canonical === 'coach_tone') {
-      if (val === null || val === undefined || val === '') {
-        continue;
-      }
+      if (val === null || val === undefined || val === '') continue;
       var ct = _normalizeEnum(val, ALLOWED_COACH_TONES, null);
-      if (!ct) {
-        return { ok: false, code: 'INVALID_CONFIG', error: 'Neplatný tón kouča (kombinovany, podporny, analyticky, ultra_prisny).' };
-      }
+      if (!ct) return { ok: false, code: 'INVALID_CONFIG', error: 'Neplatný tón kouča (kombinovany, podporny, analyticky, ultra_prisny).' };
       configUpdates.coach_tone = ct;
     } else if (canonical === 'report_folder_id') {
-      if (val === null || val === undefined || val === '') {
-        configUpdates.report_folder_id = '';
-      } else {
+      if (val === null || val === undefined || val === '') configUpdates.report_folder_id = '';
+      else {
         var fid = String(val).trim();
         if (!/^[a-zA-Z0-9_][a-zA-Z0-9_-]{9,127}$/.test(fid)) {
           return { ok: false, code: 'INVALID_CONFIG', error: 'Neplatné ID priečinka Google Drive (10–128 znakov A-Z, 0-9, _, -).' };
@@ -2177,9 +1918,8 @@ function validateConfigPatch(rawInput, currentCfg) {
         configUpdates.report_folder_id = fid;
       }
     } else if (canonical === 'report_email') {
-      if (val === null || val === undefined || val === '') {
-        configUpdates.report_email = '';
-      } else {
+      if (val === null || val === undefined || val === '') configUpdates.report_email = '';
+      else {
         var eml = String(val).trim();
         if (eml.length > 120 || !/^[^\s@=+\-]+[^\s@]*@[^\s@]+\.[^\s@]+$/.test(eml)) {
           return { ok: false, code: 'INVALID_CONFIG', error: 'Neplatná e-mailová adresa pre reporty.' };
@@ -2202,11 +1942,6 @@ function validateConfigPatch(rawInput, currentCfg) {
   };
 }
 
-/**
- * Validate a requested report period strictly (14 or 30 days).
- * @param {*} raw
- * @return {{ ok: boolean, days?: number, code?: string, error?: string }}
- */
 function validateReportDays(raw) {
   if (raw === 14 || raw === 30) {
     return { ok: true, days: raw };
@@ -2218,13 +1953,6 @@ function validateReportDays(raw) {
   };
 }
 
-/**
- * Parse one Data sheet row using a resolved header map into normalized field values.
- * @param {Array<*>} rowValues
- * @param {Object<string, number>} colMap
- * @param {string=} timezone
- * @return {{ dateKey: string|null, fields: Object }}
- */
 function parseSheetRow(rowValues, colMap, timezone) {
   function cell(canonical) {
     var idx = colMap[canonical];
@@ -2241,29 +1969,15 @@ function parseSheetRow(rowValues, colMap, timezone) {
     : parseBooleanValue(trainingRaw);
 
   var wlRaw = cell('workout_label');
-  var workoutLabel = wlRaw === '' || wlRaw === null || wlRaw === undefined
-    ? null
-    : sanitizeTextForSheet(wlRaw, 60) || null;
-
+  var workoutLabel = wlRaw === '' || wlRaw === null || wlRaw === undefined ? null : sanitizeTextForSheet(wlRaw, 60) || null;
   var mcRaw = cell('meal_codes');
-  var mealCodes = mcRaw === '' || mcRaw === null || mcRaw === undefined
-    ? null
-    : sanitizeTextForSheet(mcRaw, 120) || null;
-
+  var mealCodes = mcRaw === '' || mcRaw === null || mcRaw === undefined ? null : sanitizeTextForSheet(mcRaw, 120) || null;
   var ntRaw = cell('note');
-  var note = ntRaw === '' || ntRaw === null || ntRaw === undefined
-    ? null
-    : sanitizeTextForSheet(ntRaw, DAY_NOTE_MAX_LEN) || null;
-
+  var note = ntRaw === '' || ntRaw === null || ntRaw === undefined ? null : sanitizeTextForSheet(ntRaw, DAY_NOTE_MAX_LEN) || null;
   var lmnRaw = cell('lunch_menu_note');
-  var lunchMenuNote = lmnRaw === '' || lmnRaw === null || lmnRaw === undefined
-    ? null
-    : sanitizeTextForSheet(lmnRaw, 120) || null;
-
+  var lunchMenuNote = lmnRaw === '' || lmnRaw === null || lmnRaw === undefined ? null : sanitizeTextForSheet(lmnRaw, 120) || null;
   var apnRaw = cell('activity_pain_note');
-  var activityPainNote = apnRaw === '' || apnRaw === null || apnRaw === undefined
-    ? null
-    : sanitizeTextForSheet(apnRaw, 200) || null;
+  var activityPainNote = apnRaw === '' || apnRaw === null || apnRaw === undefined ? null : sanitizeTextForSheet(apnRaw, 200) || null;
 
   var stepsVal = parseBoundedInt(cell('steps'), 0, 500000);
   var fields = {
@@ -2303,16 +2017,6 @@ function parseSheetRow(rowValues, colMap, timezone) {
   return { dateKey: dateKey, fields: fields };
 }
 
-/**
- * Parse raw rows from the Sets sheet (without header row) into normalized set objects.
- * Safe to run in Node.js vm without Apps Script globals. Never aliases weight_kg to load_kg.
- * @param {Array<Array<*>>} rows
- * @param {Object} headerMap - either canonical->colIndex map or resolveSetsHeaderMap() result
- * @param {string=} fromKey
- * @param {string=} toKey
- * @param {string=} timezone
- * @return {Array<Object>}
- */
 function parseSetsRows(rows, headerMap, fromKey, toKey, timezone) {
   var list = Array.isArray(rows) ? rows : [];
   var colMap = headerMap && headerMap.map ? headerMap.map : (headerMap || {});
@@ -2320,9 +2024,7 @@ function parseSetsRows(rows, headerMap, fromKey, toKey, timezone) {
   var validTo = typeof toKey === 'string' && isValidDateKey(toKey) ? toKey : null;
   var result = [];
 
-  if (colMap.date === undefined) {
-    return result;
-  }
+  if (colMap.date === undefined) return result;
 
   for (var i = 0; i < list.length; i++) {
     var row = list[i];
@@ -2342,8 +2044,7 @@ function parseSetsRows(rows, headerMap, fromKey, toKey, timezone) {
     var exerciseName = sanitizeTextForSheet(cell('exercise_name'), 80);
     if (!exerciseName) continue;
 
-    var setTypeRaw = cell('set_type');
-    var setType = normalizeSetType(setTypeRaw) || 'working';
+    var setType = normalizeSetType(cell('set_type')) || 'working';
     var loadKg = parseBoundedFloat1(cell('load_kg'), 0, 500);
     var reps = parseBoundedInt(cell('reps'), 0, 200);
     var exerciseOrder = parseBoundedInt(cell('exercise_order'), 1, 99);
@@ -2382,14 +2083,6 @@ function parseSetsRows(rows, headerMap, fromKey, toKey, timezone) {
   return result;
 }
 
-/**
- * Parse raw rows from the Program sheet (without header row) grouped by workoutLabel
- * and sorted by exerciseOrder.
- * @param {Array<Array<*>>} rows
- * @param {Object} headerMap
- * @param {string=} timezone
- * @return {{ byWorkout: Object<string, Array<Object>>, labels: Array<string> }}
- */
 function parseProgramRows(rows, headerMap, timezone) {
   var list = Array.isArray(rows) ? rows : [];
   var colMap = headerMap && headerMap.map ? headerMap.map : (headerMap || {});
@@ -2450,12 +2143,6 @@ function parseProgramRows(rows, headerMap, timezone) {
   return { byWorkout: byWorkout, labels: labels };
 }
 
-/**
- * Group normalized set entries into sessions sorted newest-first.
- * Working volume counts strictly setType === 'working'.
- * @param {Array<Object>} sets
- * @return {Array<Object>}
- */
 function groupSetsIntoSessions(sets) {
   var list = Array.isArray(sets) ? sets : [];
   var sessionMap = {};
@@ -2553,13 +2240,6 @@ function groupSetsIntoSessions(sets) {
   return sessions;
 }
 
-/**
- * Validate and normalize a saveTraining session payload (accepts camelCase and snake_case).
- * Never aliases weight_kg to load_kg.
- * @param {*} session
- * @param {string} dateKey
- * @return {{ ok: boolean, code?: string, error?: string, session?: Object }}
- */
 function validateTrainingSession(session, dateKey) {
   if (!session || typeof session !== 'object' || Array.isArray(session)) {
     return { ok: false, code: 'INVALID_TRAINING', error: 'Neplatný objekt tréningového sedenia.' };
@@ -2577,9 +2257,7 @@ function validateTrainingSession(session, dateKey) {
     return { ok: false, code: 'INVALID_TRAINING', error: 'Chýba názov tréningovej jednotky.' };
   }
 
-  var sidKey = hasOwn.call(session, 'sessionId')
-    ? 'sessionId'
-    : (hasOwn.call(session, 'session_id') ? 'session_id' : null);
+  var sidKey = hasOwn.call(session, 'sessionId') ? 'sessionId' : (hasOwn.call(session, 'session_id') ? 'session_id' : null);
   var sessionId = '';
   if (sidKey) {
     var sidRaw = session[sidKey];
@@ -2645,97 +2323,67 @@ function validateTrainingSession(session, dateKey) {
       return { ok: false, code: 'INVALID_TRAINING', error: 'Neplatný riadok série (#' + (i + 1) + ').' };
     }
 
-    var exNameRaw = hasOwn.call(st, 'exerciseName')
-      ? st.exerciseName
-      : (hasOwn.call(st, 'exercise_name') ? st.exercise_name : '');
+    var exNameRaw = hasOwn.call(st, 'exerciseName') ? st.exerciseName : (hasOwn.call(st, 'exercise_name') ? st.exercise_name : '');
     var exerciseName = sanitizeTextForSheet(exNameRaw, 80);
-    if (!exerciseName) {
-      return { ok: false, code: 'INVALID_TRAINING', error: 'Chýba názov cviku v sérii #' + (i + 1) + '.' };
-    }
+    if (!exerciseName) return { ok: false, code: 'INVALID_TRAINING', error: 'Chýba názov cviku v sérii #' + (i + 1) + '.' };
 
-    var exOrderKey = hasOwn.call(st, 'exerciseOrder')
-      ? 'exerciseOrder'
-      : (hasOwn.call(st, 'exercise_order') ? 'exercise_order' : null);
+    var exOrderKey = hasOwn.call(st, 'exerciseOrder') ? 'exerciseOrder' : (hasOwn.call(st, 'exercise_order') ? 'exercise_order' : null);
     var exerciseOrder = 1;
     if (exOrderKey && st[exOrderKey] !== null && st[exOrderKey] !== undefined && st[exOrderKey] !== '') {
       var parsedExOrder = parseBoundedInt(st[exOrderKey], 1, 99);
-      if (parsedExOrder === null) {
-        return { ok: false, code: 'INVALID_TRAINING', error: 'Poradie cviku musí byť celé číslo 1–99.' };
-      }
+      if (parsedExOrder === null) return { ok: false, code: 'INVALID_TRAINING', error: 'Poradie cviku musí byť celé číslo 1–99.' };
       exerciseOrder = parsedExOrder;
     }
 
-    var setTypeKey = hasOwn.call(st, 'setType')
-      ? 'setType'
-      : (hasOwn.call(st, 'set_type') ? 'set_type' : null);
+    var setTypeKey = hasOwn.call(st, 'setType') ? 'setType' : (hasOwn.call(st, 'set_type') ? 'set_type' : null);
     var setType = 'working';
     if (setTypeKey && st[setTypeKey] !== null && st[setTypeKey] !== undefined && st[setTypeKey] !== '') {
       var parsedType = normalizeSetType(st[setTypeKey]);
-      if (!parsedType) {
-        return { ok: false, code: 'INVALID_TRAINING', error: 'Neplatný typ série (povolené: working, warmup, backoff, drop).' };
-      }
+      if (!parsedType) return { ok: false, code: 'INVALID_TRAINING', error: 'Neplatný typ série (povolené: working, warmup, backoff, drop).' };
       setType = parsedType;
     }
 
     var counterKey = exerciseOrder + '|' + exerciseName + '|' + setType;
     setNoCounters[counterKey] = (setNoCounters[counterKey] || 0) + 1;
 
-    var setNoKey = hasOwn.call(st, 'setNo')
-      ? 'setNo'
-      : (hasOwn.call(st, 'set_no') ? 'set_no' : null);
+    var setNoKey = hasOwn.call(st, 'setNo') ? 'setNo' : (hasOwn.call(st, 'set_no') ? 'set_no' : null);
     var setNo = setNoCounters[counterKey];
     if (setNoKey && st[setNoKey] !== null && st[setNoKey] !== undefined && st[setNoKey] !== '') {
       var parsedSetNo = parseBoundedInt(st[setNoKey], 1, 99);
-      if (parsedSetNo === null) {
-        return { ok: false, code: 'INVALID_TRAINING', error: 'Číslo série musí byť celé číslo 1–99.' };
-      }
+      if (parsedSetNo === null) return { ok: false, code: 'INVALID_TRAINING', error: 'Číslo série musí byť celé číslo 1–99.' };
       setNo = parsedSetNo;
     }
 
-    var loadKey = hasOwn.call(st, 'loadKg')
-      ? 'loadKg'
-      : (hasOwn.call(st, 'load_kg') ? 'load_kg' : null);
+    var loadKey = hasOwn.call(st, 'loadKg') ? 'loadKg' : (hasOwn.call(st, 'load_kg') ? 'load_kg' : null);
     if (!loadKey || st[loadKey] === null || st[loadKey] === undefined || st[loadKey] === '') {
       return { ok: false, code: 'INVALID_TRAINING', error: 'Chýba záťaž (load_kg) v sérii #' + (i + 1) + '.' };
     }
     var loadKg = parseBoundedFloat1(st[loadKey], 0, 500);
-    if (loadKg === null) {
-      return { ok: false, code: 'INVALID_TRAINING', error: 'Záťaž musí byť v rozsahu 0–500 kg.' };
-    }
+    if (loadKg === null) return { ok: false, code: 'INVALID_TRAINING', error: 'Záťaž musí byť v rozsahu 0–500 kg.' };
 
     if (!hasOwn.call(st, 'reps') || st.reps === null || st.reps === undefined || st.reps === '') {
       return { ok: false, code: 'INVALID_TRAINING', error: 'Chýbajú opakovania (reps) v sérii #' + (i + 1) + '.' };
     }
     var reps = parseBoundedInt(st.reps, 0, 200);
-    if (reps === null) {
-      return { ok: false, code: 'INVALID_TRAINING', error: 'Počet opakovaní musí byť celé číslo 0–200.' };
-    }
+    if (reps === null) return { ok: false, code: 'INVALID_TRAINING', error: 'Počet opakovaní musí byť celé číslo 0–200.' };
 
     var rir = null;
     if (hasOwn.call(st, 'rir') && st.rir !== null && st.rir !== undefined && st.rir !== '') {
       rir = parseBoundedFloat1(st.rir, 0, 10);
-      if (rir === null) {
-        return { ok: false, code: 'INVALID_TRAINING', error: 'RIR musí byť v rozsahu 0–10.' };
-      }
+      if (rir === null) return { ok: false, code: 'INVALID_TRAINING', error: 'RIR musí byť v rozsahu 0–10.' };
     }
 
     var rpe = null;
     if (hasOwn.call(st, 'rpe') && st.rpe !== null && st.rpe !== undefined && st.rpe !== '') {
       rpe = parseBoundedFloat1(st.rpe, 1, 10);
-      if (rpe === null) {
-        return { ok: false, code: 'INVALID_TRAINING', error: 'RPE musí byť v rozsahu 1–10.' };
-      }
+      if (rpe === null) return { ok: false, code: 'INVALID_TRAINING', error: 'RPE musí byť v rozsahu 1–10.' };
     }
 
-    var restKey = hasOwn.call(st, 'restSec')
-      ? 'restSec'
-      : (hasOwn.call(st, 'rest_sec') ? 'rest_sec' : null);
+    var restKey = hasOwn.call(st, 'restSec') ? 'restSec' : (hasOwn.call(st, 'rest_sec') ? 'rest_sec' : null);
     var restSec = null;
     if (restKey && st[restKey] !== null && st[restKey] !== undefined && st[restKey] !== '') {
       restSec = parseBoundedInt(st[restKey], 0, 1200);
-      if (restSec === null) {
-        return { ok: false, code: 'INVALID_TRAINING', error: 'Pauza (rest_sec) musí byť celé číslo 0–1200 s.' };
-      }
+      if (restSec === null) return { ok: false, code: 'INVALID_TRAINING', error: 'Pauza (rest_sec) musí byť celé číslo 0–1200 s.' };
     }
 
     var mgRaw = hasOwn.call(st, 'muscleGroup') ? st.muscleGroup : (hasOwn.call(st, 'muscle_group') ? st.muscle_group : '');
@@ -2783,11 +2431,6 @@ function validateTrainingSession(session, dateKey) {
   };
 }
 
-/**
- * Validate opId format safely (alphanumeric/underscore/hyphen, max 64 chars).
- * @param {*} raw
- * @return {string|null}
- */
 function normalizeOpId(raw) {
   if (raw === null || raw === undefined || raw === '') return null;
   if (typeof raw !== 'string') return null;
@@ -2797,7 +2440,7 @@ function normalizeOpId(raw) {
 }
 
 // ---------------------------------------------------------------------------
-// Apps Script runtime helpers (SpreadsheetApp, PropertiesService, LockService)
+// Apps Script runtime helpers (SpreadsheetApp, DriveApp, PropertiesService, LockService)
 // ---------------------------------------------------------------------------
 
 function jsonResponse(obj) {
@@ -2820,6 +2463,178 @@ function getSpreadsheet() {
 
 function getScriptProps() {
   return PropertiesService.getScriptProperties();
+}
+
+function getSetsSpreadsheet(cfg) {
+  var props = getScriptProps();
+  var rawId = props.getProperty(SETS_SPREADSHEET_ID_PROP_KEY);
+  var setsId = typeof rawId === 'string' ? rawId.trim() : '';
+  if (setsId) {
+    if (!/^[a-zA-Z0-9_-]{10,128}$/.test(setsId)) {
+      throw new Error('Neplatné SETS_SPREADSHEET_ID v Script Properties.');
+    }
+    return SpreadsheetApp.openById(setsId);
+  }
+  return getSpreadsheet();
+}
+
+function _getDriveFolderSafe(folderId) {
+  if (!folderId || typeof DriveApp === 'undefined' || !DriveApp || typeof DriveApp.getFolderById !== 'function') {
+    return null;
+  }
+  try {
+    return DriveApp.getFolderById(folderId);
+  } catch (_) {
+    return null;
+  }
+}
+
+function clearSheetDataRows(sheet) {
+  if (!sheet) return 0;
+  var lastRow = sheet.getLastRow();
+  var lastCol = sheet.getLastColumn();
+  if (lastRow < 2 || lastCol < 1) return 0;
+  var count = lastRow - 1;
+  sheet.getRange(2, 1, count, lastCol).clearContent();
+  return count;
+}
+
+function backupSpreadsheets(cfg) {
+  var resolvedCfg = cfg || loadAppConfig();
+  var mainSs = getSpreadsheet();
+  var setsSs = getSetsSpreadsheet(resolvedCfg);
+  var ts = Utilities.formatDate(new Date(), resolvedCfg.timezone || DEFAULT_TIMEZONE, 'yyyy-MM-dd_HH-mm');
+  var folder = _getDriveFolderSafe(resolvedCfg.reportFolderId);
+
+  var mainFile = DriveApp.getFileById(mainSs.getId());
+  var mainCopyName = 'BACKUP_' + ts + '_' + mainSs.getName();
+  var mainCopy = folder ? mainFile.makeCopy(mainCopyName, folder) : mainFile.makeCopy(mainCopyName);
+
+  var setsCopy = null;
+  if (setsSs.getId() !== mainSs.getId()) {
+    var setsFile = DriveApp.getFileById(setsSs.getId());
+    var setsCopyName = 'BACKUP_' + ts + '_' + setsSs.getName();
+    setsCopy = folder ? setsFile.makeCopy(setsCopyName, folder) : setsFile.makeCopy(setsCopyName);
+  }
+
+  return {
+    timestamp: ts,
+    trackerBackupId: mainCopy.getId(),
+    trackerBackupUrl: mainCopy.getUrl(),
+    setsBackupId: setsCopy ? setsCopy.getId() : null,
+    setsBackupUrl: setsCopy ? setsCopy.getUrl() : null
+  };
+}
+
+function _clearOpIdHistory(props) {
+  var countRaw = props.getProperty(OP_ID_COUNT_KEY);
+  var count = countRaw ? parseInt(countRaw, 10) : 0;
+  if (!isFinite(count) || count < 0) count = 0;
+  for (var i = 0; i < Math.max(count, 12); i++) {
+    props.deleteProperty(OP_ID_CHUNK_PREFIX + i);
+  }
+  props.deleteProperty(OP_ID_COUNT_KEY);
+}
+
+function resetTrackerData(opts) {
+  var options = opts || {};
+  var cfg = loadAppConfig();
+  var lock = LockService.getScriptLock();
+  if (!lock.tryLock(LOCK_TIMEOUT_MS)) {
+    throw new Error('Server je zaneprázdnený, skúste znova.');
+  }
+
+  try {
+    var backup = options.createBackup ? backupSpreadsheets(cfg) : null;
+    var mainSs = getSpreadsheet();
+    var setsSs = getSetsSpreadsheet(cfg);
+
+    var cleared = {};
+    var mainSheets = [
+      DATA_SHEET_NAME,
+      BODY_MEASURES_SHEET_NAME,
+      SETTINGS_HISTORY_SHEET_NAME,
+      COACH_SUMMARY_SHEET_NAME
+    ];
+    for (var i = 0; i < mainSheets.length; i++) {
+      var name = mainSheets[i];
+      var sh = mainSs.getSheetByName(name);
+      cleared[name] = clearSheetDataRows(sh);
+    }
+
+    var setsSh = setsSs.getSheetByName(SETS_SHEET_NAME);
+    cleared[SETS_SHEET_NAME] = clearSheetDataRows(setsSh);
+
+    var props = getScriptProps();
+    if (options.clearOpIds !== false) {
+      _clearOpIdHistory(props);
+    }
+
+    SpreadsheetApp.flush();
+    return {
+      ok: true,
+      clearedRows: cleared,
+      backup: backup
+    };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function resetClientToBlankConfig(opts) {
+  var options = opts || {};
+  var lock = LockService.getScriptLock();
+  if (!lock.tryLock(LOCK_TIMEOUT_MS)) {
+    throw new Error('Server je zaneprázdnený, skúste znova.');
+  }
+
+  try {
+    var dataReset = resetTrackerData({
+      clearOpIds: true,
+      createBackup: options.createBackup !== false
+    });
+
+    var ss = getSpreadsheet();
+    var cfgSheet = ss.getSheetByName(CONFIG_SHEET_NAME);
+    if (!cfgSheet) {
+      cfgSheet = ss.insertSheet(CONFIG_SHEET_NAME);
+      cfgSheet.getRange(1, 1, 1, 3).setValues([['key', 'value', 'description']]);
+    }
+
+    var rowMap = {};
+    var lastRow = cfgSheet.getLastRow();
+    if (lastRow >= 2) {
+      var keys = cfgSheet.getRange(2, 1, lastRow - 1, 1).getValues();
+      for (var r = 0; r < keys.length; r++) {
+        var k = normalizeHeaderKey(keys[r][0]);
+        if (k) rowMap[k] = r + 2;
+      }
+    }
+
+    for (var i = 0; i < CONFIG_KEYS.length; i++) {
+      var key = CONFIG_KEYS[i];
+      var meta = CONFIG_TEMPLATE_ROWS[key] || { defaultValue: '', description: '' };
+      if (rowMap[key]) {
+        cfgSheet.getRange(rowMap[key], 2).setValue(meta.defaultValue);
+      } else {
+        var nextRow = cfgSheet.getLastRow() + 1;
+        cfgSheet.getRange(nextRow, 1, 1, 3).setValues([[key, meta.defaultValue, meta.description]]);
+      }
+    }
+
+    var props = getScriptProps();
+    props.deleteProperty(MODULE_ORDER_PROP_KEY);
+    props.deleteProperty(CONFIG_POPULATED_PROP_KEY);
+
+    SpreadsheetApp.flush();
+    return {
+      ok: true,
+      dataReset: dataReset,
+      configResetKeys: CONFIG_KEYS.length
+    };
+  } finally {
+    lock.releaseLock();
+  }
 }
 
 function ensureDataNoteHeader(sheet) {
@@ -2866,7 +2681,6 @@ function loadAppConfig() {
   var rawMap = {};
 
   if (sheet && sheet.getLastRow() > 0 && sheet.getLastColumn() > 0) {
-    // Strictly read columns A:B only; column C (descriptions) is never touched.
     var vals = sheet.getRange(1, 1, sheet.getLastRow(), Math.min(2, sheet.getLastColumn())).getValues();
     for (var i = 0; i < vals.length; i++) {
       var kRaw = vals[i][0];
@@ -2880,7 +2694,6 @@ function loadAppConfig() {
     }
   }
 
-  // ScriptProperties override Config sheet keys (excluding token which is never read from Sheet).
   var props = getScriptProps();
   for (var j = 0; j < CONFIG_KEYS.length; j++) {
     var cfgKey = CONFIG_KEYS[j];
@@ -2913,9 +2726,7 @@ function loadAppConfig() {
   var resolvedGoalSteps = goalSteps !== null ? Math.min(goalSteps, resolvedMaxSteps) : DEFAULT_GOAL_STEPS;
 
   var clientLabelRaw = rawMap.client_label ? sanitizeTextForSheet(rawMap.client_label, 60) : '';
-  if (clientLabelRaw.charAt(0) === "'") {
-    clientLabelRaw = clientLabelRaw.slice(1);
-  }
+  if (clientLabelRaw.charAt(0) === "'") clientLabelRaw = clientLabelRaw.slice(1);
 
   var coachTone = _normalizeEnum(rawMap.coach_tone, ALLOWED_COACH_TONES, DEFAULT_COACH_TONE);
   var goalType = _sanitizeDisplayString(rawMap.goal_type, 40, DEFAULT_GOAL_TYPE);
@@ -2930,14 +2741,10 @@ function loadAppConfig() {
   var workoutLabels = parseWorkoutLabels(rawMap.workout_labels);
 
   var reportFolderId = rawMap.report_folder_id ? String(rawMap.report_folder_id).trim() : '';
-  if (reportFolderId && !/^[a-zA-Z0-9_-]{10,128}$/.test(reportFolderId)) {
-    reportFolderId = '';
-  }
+  if (reportFolderId && !/^[a-zA-Z0-9_-]{10,128}$/.test(reportFolderId)) reportFolderId = '';
 
   var reportEmail = rawMap.report_email ? String(rawMap.report_email).trim() : '';
-  if (reportEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(reportEmail)) {
-    reportEmail = '';
-  }
+  if (reportEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(reportEmail)) reportEmail = '';
 
   var storedModuleOrder = null;
   var rawModuleOrder = props.getProperty(MODULE_ORDER_PROP_KEY);
@@ -2948,9 +2755,7 @@ function loadAppConfig() {
         var cleanOrder = [];
         for (var mo = 0; mo < parsedOrder.length; mo++) {
           var oid = normalizeHeaderKey(parsedOrder[mo]);
-          if (oid && ALLOWED_MODULES.indexOf(oid) !== -1 && cleanOrder.indexOf(oid) === -1) {
-            cleanOrder.push(oid);
-          }
+          if (oid && ALLOWED_MODULES.indexOf(oid) !== -1 && cleanOrder.indexOf(oid) === -1) cleanOrder.push(oid);
         }
         if (cleanOrder.length > 0) storedModuleOrder = cleanOrder;
       }
@@ -3036,16 +2841,13 @@ function loadOpIdHistory(props) {
       var parsed = JSON.parse(chunkRaw);
       if (Array.isArray(parsed)) {
         for (var j = 0; j < parsed.length; j++) {
-          if (typeof parsed[j] === 'string' && parsed[j]) {
-            all.push(parsed[j]);
-          }
+          if (typeof parsed[j] === 'string' && parsed[j]) all.push(parsed[j]);
         }
       }
     } catch (_) {}
     i++;
   }
 
-  // Deduplicate keeping newest occurrences at the tail.
   var seen = {};
   var dedupRev = [];
   for (var k = all.length - 1; k >= 0; k--) {
@@ -3069,9 +2871,7 @@ function saveOpIdHistory(props, opIds) {
   if (!isFinite(oldCount) || oldCount < 0) oldCount = 0;
 
   var updates = {};
-  for (var i = 0; i < chunks.length; i++) {
-    updates[OP_ID_CHUNK_PREFIX + i] = chunks[i];
-  }
+  for (var i = 0; i < chunks.length; i++) updates[OP_ID_CHUNK_PREFIX + i] = chunks[i];
   updates[OP_ID_COUNT_KEY] = String(chunks.length);
   props.setProperties(updates, false);
 
@@ -3084,14 +2884,7 @@ function readSheetContext(sheet, timezone) {
   var lastRow = sheet.getLastRow();
   var lastCol = sheet.getLastColumn();
   if (lastRow === 0 || lastCol === 0) {
-    return {
-      colMap: {},
-      headerLength: 0,
-      rowsByDate: {},
-      orderedRows: [],
-      lastRow: lastRow,
-      lastCol: lastCol
-    };
+    return { colMap: {}, headerLength: 0, rowsByDate: {}, orderedRows: [], lastRow: lastRow, lastCol: lastCol };
   }
 
   var headerRow = sheet.getRange(1, 1, 1, lastCol).getValues()[0];
@@ -3105,11 +2898,7 @@ function readSheetContext(sheet, timezone) {
     for (var i = 0; i < data.length; i++) {
       var parsed = parseSheetRow(data[i], colMap, timezone);
       if (!parsed.dateKey) continue;
-      var entry = {
-        dateKey: parsed.dateKey,
-        rowNumber: i + 2,
-        fields: parsed.fields
-      };
+      var entry = { dateKey: parsed.dateKey, rowNumber: i + 2, fields: parsed.fields };
       rowsByDate[parsed.dateKey] = entry;
       orderedRows.push(entry);
     }
@@ -3119,14 +2908,7 @@ function readSheetContext(sheet, timezone) {
     return a.dateKey < b.dateKey ? -1 : (a.dateKey > b.dateKey ? 1 : 0);
   });
 
-  return {
-    colMap: colMap,
-    headerLength: headerRow.length,
-    rowsByDate: rowsByDate,
-    orderedRows: orderedRows,
-    lastRow: lastRow,
-    lastCol: lastCol
-  };
+  return { colMap: colMap, headerLength: headerRow.length, rowsByDate: rowsByDate, orderedRows: orderedRows, lastRow: lastRow, lastCol: lastCol };
 }
 
 function computeDefaultsFromRows(orderedRows, todayKey) {
@@ -3167,9 +2949,7 @@ function computeDefaultsFromRows(orderedRows, todayKey) {
 }
 
 function ensureColumnForWrite(sheet, ctx, canonicalName) {
-  if (ctx.colMap[canonicalName] !== undefined) {
-    return ctx.colMap[canonicalName];
-  }
+  if (ctx.colMap[canonicalName] !== undefined) return ctx.colMap[canonicalName];
   var newColIndex = Math.max(ctx.lastCol, ctx.headerLength);
   sheet.getRange(1, newColIndex + 1).setValue(canonicalName);
   ctx.colMap[canonicalName] = newColIndex;
@@ -3239,7 +3019,7 @@ function writeRowFields(sheet, ctx, dateKey, rowNumber, fieldsToWrite) {
   var keys = Object.keys(fieldsToWrite);
   for (var i = 0; i < keys.length; i++) {
     var prop = keys[i];
-    if (prop === 'sleepDuration') continue; // Canonical column stores integer minutes.
+    if (prop === 'sleepDuration') continue;
     var canonical = fieldToCanonical[prop];
     if (!canonical) continue;
     var colIdx = ensureColumnForWrite(sheet, ctx, canonical);
@@ -3261,13 +3041,6 @@ function writeRowFields(sheet, ctx, dateKey, rowNumber, fieldsToWrite) {
   return targetRow;
 }
 
-/**
- * Shared reader used by Report.gs to fetch continuous daily rows for [today-(daysBack-1)..today].
- * @param {number} daysBack
- * @param {string=} todayKeyOverride
- * @param {Object=} configOverride
- * @return {Array<Object>}
- */
 function readRangeDayRows(daysBack, todayKeyOverride, configOverride) {
   var cfg = configOverride || loadAppConfig();
   var ss = getSpreadsheet();
@@ -3285,21 +3058,11 @@ function readRangeDayRows(daysBack, todayKeyOverride, configOverride) {
   return result;
 }
 
-/**
- * Shared reader used by Report.gs and handleGetTraining to load Sets rows within [fromKey..toKey].
- * Never creates or mutates the sheet if missing.
- * @param {string} fromKey
- * @param {string} toKey
- * @param {Object=} configOverride
- * @return {Array<Object>}
- */
 function readSetsInRange(fromKey, toKey, configOverride) {
   var cfg = configOverride || loadAppConfig();
-  var ss = getSpreadsheet();
+  var ss = getSetsSpreadsheet(cfg);
   var sheet = ss.getSheetByName(SETS_SHEET_NAME);
-  if (!sheet || sheet.getLastRow() < 2 || sheet.getLastColumn() === 0) {
-    return [];
-  }
+  if (!sheet || sheet.getLastRow() < 2 || sheet.getLastColumn() === 0) return [];
   var lastRow = sheet.getLastRow();
   var lastCol = sheet.getLastColumn();
   var headerRow = sheet.getRange(1, 1, 1, lastCol).getValues()[0];
@@ -3309,26 +3072,15 @@ function readSetsInRange(fromKey, toKey, configOverride) {
   return parseSetsRows(data, resolved.map, fromKey, toKey, cfg.timezone);
 }
 
-/**
- * Shared reader for Settings_History rows. Never creates or mutates the sheet if missing.
- * @param {Object=} configOverride
- * @return {Array<{ effectiveFrom: string, key: string, value: *, note: string }>}
- */
 function readSettingsHistory(configOverride) {
   var cfg = configOverride || loadAppConfig();
   var ss = getSpreadsheet();
   var sheet = ss.getSheetByName(SETTINGS_HISTORY_SHEET_NAME);
-  if (!sheet || sheet.getLastRow() < 2 || sheet.getLastColumn() === 0) {
-    return [];
-  }
+  if (!sheet || sheet.getLastRow() < 2 || sheet.getLastColumn() === 0) return [];
   var lastRow = sheet.getLastRow();
   var lastCol = sheet.getLastColumn();
   var headerRow = sheet.getRange(1, 1, 1, lastCol).getValues()[0];
-  var colEff = 0;
-  var colKey = 1;
-  var colVal = 2;
-  var colNote = 3;
-  var hasNamedHeader = false;
+  var colEff = 0, colKey = 1, colVal = 2, colNote = 3, hasNamedHeader = false;
   for (var h = 0; h < headerRow.length; h++) {
     var hn = normalizeHeaderKey(headerRow[h]);
     if (hn === 'effective_from' || hn === 'platne_od' || hn === 'date') { colEff = h; hasNamedHeader = true; }
@@ -3350,27 +3102,14 @@ function readSettingsHistory(configOverride) {
     var noteVal = colNote < row.length && row[colNote] !== null && row[colNote] !== undefined
       ? sanitizeTextForSheet(row[colNote], 200)
       : '';
-    out.push({
-      effectiveFrom: effDate,
-      key: kNorm,
-      value: colVal < row.length ? row[colVal] : '',
-      note: noteVal
-    });
+    out.push({ effectiveFrom: effDate, key: kNorm, value: colVal < row.length ? row[colVal] : '', note: noteVal });
   }
   return out;
 }
 
-/**
- * Recompute and persist Coach_Summary safely; never throws so day/training writes cannot fail.
- * @param {Object=} cfg
- * @param {number=} daysOverride
- * @return {Object|null}
- */
 function safeRefreshCoachSummary(cfg, daysOverride) {
   try {
-    if (typeof computeCoachSummary !== 'function' || typeof writeCoachSummarySheet !== 'function') {
-      return null;
-    }
+    if (typeof computeCoachSummary !== 'function' || typeof writeCoachSummarySheet !== 'function') return null;
     var resolvedCfg = cfg || loadAppConfig();
     var periodDays = (daysOverride === 14 || daysOverride === 30) ? daysOverride : 14;
     var todayKey = getTodayKeyForTz(resolvedCfg.timezone);
@@ -3388,10 +3127,7 @@ function safeRefreshCoachSummary(cfg, daysOverride) {
       periodDays: periodDays
     });
     var writeRes = writeCoachSummarySheet(summary);
-    return {
-      summary: summary,
-      rowsWritten: writeRes && typeof writeRes.rowsWritten === 'number' ? writeRes.rowsWritten : 0
-    };
+    return { summary: summary, rowsWritten: writeRes && typeof writeRes.rowsWritten === 'number' ? writeRes.rowsWritten : 0 };
   } catch (err) {
     console.error('safeRefreshCoachSummary failed:', err && err.message ? err.message : 'Error');
     return null;
@@ -3431,11 +3167,7 @@ function handleGet(cfg) {
     sex: cfg.sex,
     goal: cfg.goalSteps,
     maxSteps: cfg.maxSteps,
-    goals: {
-      steps: cfg.goalSteps,
-      kcal: cfg.goalKcal,
-      proteinG: cfg.goalProteinG
-    },
+    goals: { steps: cfg.goalSteps, kcal: cfg.goalKcal, proteinG: cfg.goalProteinG },
     enabledModules: cfg.enabledModules,
     moduleOrder: cfg.moduleOrder,
     configPopulated: cfg.configPopulated,
@@ -3514,21 +3246,18 @@ function handleSaveTraining(payload, cfg) {
   }
 
   var validated = validateTrainingSession(payload.session, dateKey);
-  if (!validated.ok) {
-    return errResponse(validated.code, validated.error);
-  }
+  if (!validated.ok) return errResponse(validated.code, validated.error);
   var cleanSession = validated.session;
 
   var opId = normalizeOpId(payload.opId);
   var lock = LockService.getScriptLock();
-  if (!lock.tryLock(LOCK_TIMEOUT_MS)) {
-    return errResponse('LOCK_TIMEOUT', 'Server je zaneprázdnený, skúste znova.');
-  }
+  if (!lock.tryLock(LOCK_TIMEOUT_MS)) return errResponse('LOCK_TIMEOUT', 'Server je zaneprázdnený, skúste znova.');
 
   try {
     var props = getScriptProps();
     var opHistory = loadOpIdHistory(props);
     var ss = getSpreadsheet();
+    var setsSs = getSetsSpreadsheet(cfg);
     var dataSheet = ensureDataSheet(ss);
     var dataCtx = readSheetContext(dataSheet, cfg.timezone);
     var existingDay = dataCtx.rowsByDate[dateKey] || null;
@@ -3546,22 +3275,14 @@ function handleSaveTraining(payload, cfg) {
       });
     }
 
-    var setsSheet = ensureNamedSheetWithHeaders(ss, SETS_SHEET_NAME, SETS_HEADERS);
-    var lastRow = setsSheet.getLastRow();
+    var setsSheet = ensureNamedSheetWithHeaders(setsSs, SETS_SHEET_NAME, SETS_HEADERS);
     var lastCol = Math.max(setsSheet.getLastColumn(), SETS_HEADERS.length);
     var headerRow = setsSheet.getRange(1, 1, 1, lastCol).getValues()[0];
     var resolved = resolveSetsHeaderMap(headerRow);
-    var setsCtx = {
-      colMap: resolved.map,
-      headerLength: headerRow.length,
-      lastCol: setsSheet.getLastColumn()
-    };
+    var setsCtx = { colMap: resolved.map, headerLength: headerRow.length, lastCol: setsSheet.getLastColumn() };
 
-    for (var h = 0; h < SETS_HEADERS.length; h++) {
-      ensureColumnForWrite(setsSheet, setsCtx, SETS_HEADERS[h]);
-    }
+    for (var h = 0; h < SETS_HEADERS.length; h++) ensureColumnForWrite(setsSheet, setsCtx, SETS_HEADERS[h]);
 
-    // Delete existing rows for the same session_id from bottom to top.
     var sidCol = setsCtx.colMap.session_id;
     var currentLastRow = setsSheet.getLastRow();
     if (currentLastRow >= 2 && sidCol !== undefined) {
@@ -3571,16 +3292,11 @@ function handleSaveTraining(payload, cfg) {
         var rawSid = sidVals[r][0];
         if (rawSid === null || rawSid === undefined || rawSid === '') continue;
         var normSid = sanitizeTextForSheet(rawSid, 80);
-        if (normSid === cleanSession.sessionId || String(rawSid).trim() === cleanSession.sessionId) {
-          rowsToDelete.push(r + 2);
-        }
+        if (normSid === cleanSession.sessionId || String(rawSid).trim() === cleanSession.sessionId) rowsToDelete.push(r + 2);
       }
-      for (var dr = rowsToDelete.length - 1; dr >= 0; dr--) {
-        setsSheet.deleteRow(rowsToDelete[dr]);
-      }
+      for (var dr = rowsToDelete.length - 1; dr >= 0; dr--) setsSheet.deleteRow(rowsToDelete[dr]);
     }
 
-    // Build rows aligned with actual sheet header order.
     var totalCols = Math.max(setsCtx.lastCol, setsCtx.headerLength);
     var rowsToWrite = [];
     for (var s = 0; s < cleanSession.sets.length; s++) {
@@ -3610,32 +3326,14 @@ function handleSaveTraining(payload, cfg) {
     }
 
     var startRow = setsSheet.getLastRow() + 1;
-    var textCols = [
-      'date',
-      'session_id',
-      'workout_label',
-      'exercise_name',
-      'muscle_group',
-      'equipment',
-      'equipment_setting',
-      'set_type',
-      'target_reps',
-      'note'
-    ];
+    var textCols = ['date', 'session_id', 'workout_label', 'exercise_name', 'muscle_group', 'equipment', 'equipment_setting', 'set_type', 'target_reps', 'note'];
     for (var tc = 0; tc < textCols.length; tc++) {
       var colIdx = setsCtx.colMap[textCols[tc]];
-      if (colIdx !== undefined) {
-        setsSheet.getRange(startRow, colIdx + 1, rowsToWrite.length, 1).setNumberFormat('@');
-      }
+      if (colIdx !== undefined) setsSheet.getRange(startRow, colIdx + 1, rowsToWrite.length, 1).setNumberFormat('@');
     }
     setsSheet.getRange(startRow, 1, rowsToWrite.length, totalCols).setValues(rowsToWrite);
 
-    // Automatically synchronize Data sheet for the workout date.
-    var syncPatch = {
-      training: true,
-      activity: 'Silový trening',
-      workoutLabel: cleanSession.workoutLabel
-    };
+    var syncPatch = { training: true, activity: 'Silový trening', workoutLabel: cleanSession.workoutLabel };
     var writtenRow = writeRowFields(dataSheet, dataCtx, dateKey, existingDay ? existingDay.rowNumber : null, syncPatch);
     var currentFields = existingDay
       ? Object.assign({}, existingDay.fields, syncPatch)
@@ -3668,49 +3366,29 @@ function handleSaveTraining(payload, cfg) {
 function handleSaveActivity(payload, cfg) {
   var todayKey = getTodayKeyForTz(cfg.timezone);
   var dateKey = typeof payload.dateKey === 'string' ? payload.dateKey.trim() : '';
-  if (!isDateInAllowedWindow(dateKey, todayKey)) {
-    return errResponse('DATE_NOT_ALLOWED', 'Dátum je mimo povoleného 7-dňového okna.');
-  }
+  if (!isDateInAllowedWindow(dateKey, todayKey)) return errResponse('DATE_NOT_ALLOWED', 'Dátum je mimo povoleného 7-dňového okna.');
 
   var actObj = payload && payload.activity;
-  if (!actObj || typeof actObj !== 'object' || Array.isArray(actObj)) {
-    return errResponse('INVALID_ACTIVITY', 'Chýba objekt aktivity.');
-  }
+  if (!actObj || typeof actObj !== 'object' || Array.isArray(actObj)) return errResponse('INVALID_ACTIVITY', 'Chýba objekt aktivity.');
 
   var hasOwn = Object.prototype.hasOwnProperty;
-  var actTypeRaw = hasOwn.call(actObj, 'activityType')
-    ? actObj.activityType
-    : (hasOwn.call(actObj, 'activity_type') ? actObj.activity_type : null);
+  var actTypeRaw = hasOwn.call(actObj, 'activityType') ? actObj.activityType : (hasOwn.call(actObj, 'activity_type') ? actObj.activity_type : null);
   var activityType = normalizeActivity(actTypeRaw);
-  if (!activityType || activityType === 'Silový trening') {
-    return errResponse('INVALID_ACTIVITY', 'Neplatný typ aktivity (pre silový tréning použi saveTraining).');
-  }
+  if (!activityType || activityType === 'Silový trening') return errResponse('INVALID_ACTIVITY', 'Neplatný typ aktivity (pre silový tréning použi saveTraining).');
 
-  var durRaw = hasOwn.call(actObj, 'durationMin')
-    ? actObj.durationMin
-    : (hasOwn.call(actObj, 'duration_min') ? actObj.duration_min : null);
+  var durRaw = hasOwn.call(actObj, 'durationMin') ? actObj.durationMin : (hasOwn.call(actObj, 'duration_min') ? actObj.duration_min : null);
   var durationMin = parseBoundedInt(durRaw, 1, 600);
-  if (durationMin === null) {
-    return errResponse('INVALID_ACTIVITY', 'Trvanie aktivity musí byť celé číslo 1–600 min.');
-  }
+  if (durationMin === null) return errResponse('INVALID_ACTIVITY', 'Trvanie aktivity musí byť celé číslo 1–600 min.');
 
   var effort = parseBoundedInt(actObj.effort, 1, 5);
-  if (effort === null) {
-    return errResponse('INVALID_ACTIVITY', 'Námaha musí byť celé číslo 1–5.');
-  }
+  if (effort === null) return errResponse('INVALID_ACTIVITY', 'Námaha musí byť celé číslo 1–5.');
 
-  var painRaw = hasOwn.call(actObj, 'painNote')
-    ? actObj.painNote
-    : (hasOwn.call(actObj, 'pain_note') ? actObj.pain_note : null);
-  var painNote = (painRaw === null || painRaw === undefined || painRaw === '')
-    ? null
-    : (sanitizeTextForSheet(painRaw, 200) || null);
+  var painRaw = hasOwn.call(actObj, 'painNote') ? actObj.painNote : (hasOwn.call(actObj, 'pain_note') ? actObj.pain_note : null);
+  var painNote = (painRaw === null || painRaw === undefined || painRaw === '') ? null : (sanitizeTextForSheet(painRaw, 200) || null);
 
   var opId = normalizeOpId(payload.opId);
   var lock = LockService.getScriptLock();
-  if (!lock.tryLock(LOCK_TIMEOUT_MS)) {
-    return errResponse('LOCK_TIMEOUT', 'Server je zaneprázdnený, skúste znova.');
-  }
+  if (!lock.tryLock(LOCK_TIMEOUT_MS)) return errResponse('LOCK_TIMEOUT', 'Server je zaneprázdnený, skúste znova.');
 
   try {
     var props = getScriptProps();
@@ -3727,13 +3405,7 @@ function handleSaveActivity(payload, cfg) {
       });
     }
 
-    var syncPatch = {
-      activity: activityType,
-      training: activityType !== 'Relax',
-      activityDurationMin: durationMin,
-      activityEffort: effort,
-      activityPainNote: painNote
-    };
+    var syncPatch = { activity: activityType, training: activityType !== 'Relax', activityDurationMin: durationMin, activityEffort: effort, activityPainNote: painNote };
     var currentFields = existing ? Object.assign({}, existing.fields, syncPatch) : buildDayObject(dateKey, todayKey, syncPatch, null, false);
     var writtenRow = writeRowFields(sheet, ctx, dateKey, existing ? existing.rowNumber : null, syncPatch);
     SpreadsheetApp.flush();
@@ -3744,11 +3416,7 @@ function handleSaveActivity(payload, cfg) {
     }
 
     safeRefreshCoachSummary(cfg, 14);
-
-    return okResponse({
-      day: buildDayObject(dateKey, todayKey, currentFields, writtenRow, true),
-      deduplicated: false
-    });
+    return okResponse({ day: buildDayObject(dateKey, todayKey, currentFields, writtenRow, true), deduplicated: false });
   } finally {
     lock.releaseLock();
   }
@@ -3759,9 +3427,7 @@ function handleRefreshCoachSummary(payload, cfg) {
   var periodDays = 14;
   if (rawDays !== undefined && rawDays !== null && rawDays !== '') {
     var check = validateReportDays(rawDays);
-    if (!check.ok) {
-      return errResponse(check.code, check.error);
-    }
+    if (!check.ok) return errResponse(check.code, check.error);
     periodDays = check.days;
   }
   if (typeof computeCoachSummary !== 'function' || typeof writeCoachSummarySheet !== 'function') {
@@ -3774,38 +3440,23 @@ function handleRefreshCoachSummary(payload, cfg) {
   var toDate = rows.length > 0 ? rows[rows.length - 1].key : todayKey;
   var sets = readSetsInRange(fromDate, toDate, cfg);
   var settingsHistory = readSettingsHistory(cfg);
-  var summary = computeCoachSummary({
-    rows: rows,
-    sets: sets,
-    cfg: cfg,
-    settingsHistory: settingsHistory,
-    todayKey: todayKey,
-    periodDays: periodDays
-  });
+  var summary = computeCoachSummary({ rows: rows, sets: sets, cfg: cfg, settingsHistory: settingsHistory, todayKey: todayKey, periodDays: periodDays });
   var writeRes = writeCoachSummarySheet(summary);
   var updatedAt = typeof Utilities !== 'undefined' && Utilities && typeof Utilities.formatDate === 'function'
     ? Utilities.formatDate(new Date(), cfg.timezone, 'yyyy-MM-dd HH:mm')
     : new Date().toISOString().slice(0, 16).replace('T', ' ');
 
-  return okResponse({
-    summary: summary,
-    rowsWritten: writeRes && typeof writeRes.rowsWritten === 'number' ? writeRes.rowsWritten : 0,
-    updatedAt: updatedAt
-  });
+  return okResponse({ summary: summary, rowsWritten: writeRes && typeof writeRes.rowsWritten === 'number' ? writeRes.rowsWritten : 0, updatedAt: updatedAt });
 }
 
 function handleWriteAction(action, payload, cfg) {
   var todayKey = getTodayKeyForTz(cfg.timezone);
   var dateKey = typeof payload.dateKey === 'string' ? payload.dateKey.trim() : '';
-  if (!isDateInAllowedWindow(dateKey, todayKey)) {
-    return errResponse('DATE_NOT_ALLOWED', 'Dátum je mimo povoleného 7-dňového okna.');
-  }
+  if (!isDateInAllowedWindow(dateKey, todayKey)) return errResponse('DATE_NOT_ALLOWED', 'Dátum je mimo povoleného 7-dňového okna.');
 
   var opId = normalizeOpId(payload.opId);
   var lock = LockService.getScriptLock();
-  if (!lock.tryLock(LOCK_TIMEOUT_MS)) {
-    return errResponse('LOCK_TIMEOUT', 'Server je zaneprázdnený, skúste znova.');
-  }
+  if (!lock.tryLock(LOCK_TIMEOUT_MS)) return errResponse('LOCK_TIMEOUT', 'Server je zaneprázdnený, skúste znova.');
 
   try {
     var props = getScriptProps();
@@ -3816,10 +3467,7 @@ function handleWriteAction(action, payload, cfg) {
     var existing = ctx.rowsByDate[dateKey] || null;
 
     if (opId && opHistory.indexOf(opId) !== -1) {
-      return okResponse({
-        day: buildDayObject(dateKey, todayKey, existing ? existing.fields : null, existing ? existing.rowNumber : null, Boolean(existing)),
-        deduplicated: true
-      });
+      return okResponse({ day: buildDayObject(dateKey, todayKey, existing ? existing.fields : null, existing ? existing.rowNumber : null, Boolean(existing)), deduplicated: true });
     }
 
     var currentFields = existing ? Object.assign({}, existing.fields) : buildDayObject(dateKey, todayKey, null, null, false);
@@ -3827,46 +3475,30 @@ function handleWriteAction(action, payload, cfg) {
 
     if (action === 'add') {
       var delta = parseBoundedInt(payload.delta, -cfg.maxSteps, cfg.maxSteps);
-      if (delta === null || delta === 0) {
-        return errResponse('INVALID_DELTA', 'Neplatný prírastok krokov.');
-      }
+      if (delta === null || delta === 0) return errResponse('INVALID_DELTA', 'Neplatný prírastok krokov.');
       var nextAddSteps = Math.max(0, Math.min(cfg.maxSteps, (currentFields.steps || 0) + delta));
       fieldsToWrite.steps = nextAddSteps;
       currentFields.steps = nextAddSteps;
     } else if (action === 'set') {
       var targetSteps = parseBoundedInt(payload.steps, 0, cfg.maxSteps);
-      if (targetSteps === null) {
-        return errResponse('INVALID_STEPS', 'Kroky musia byť celé číslo 0–' + cfg.maxSteps + '.');
-      }
+      if (targetSteps === null) return errResponse('INVALID_STEPS', 'Kroky musia byť celé číslo 0–' + cfg.maxSteps + '.');
       fieldsToWrite.steps = targetSteps;
       currentFields.steps = targetSteps;
     } else if (action === 'setDay') {
       var validated = validateDayPatch(payload.day, cfg.maxSteps);
-      if (!validated.ok) {
-        return errResponse(validated.code, validated.error);
-      }
+      if (!validated.ok) return errResponse(validated.code, validated.error);
       var existingKcal = existing ? existing.fields.kcal : null;
       fieldsToWrite = validated.patch;
       var pKeys = Object.keys(fieldsToWrite);
-      for (var i = 0; i < pKeys.length; i++) {
-        currentFields[pKeys[i]] = fieldsToWrite[pKeys[i]];
-      }
+      for (var i = 0; i < pKeys.length; i++) currentFields[pKeys[i]] = fieldsToWrite[pKeys[i]];
 
       var hasOwnPatch = Object.prototype.hasOwnProperty;
       if (currentFields.lunchSource === 'restaurant') {
         var est = estimateRestaurantLunchRange(currentFields.lunchFlags, Boolean(currentFields.lunchMenuNote));
-        if (!hasOwnPatch.call(fieldsToWrite, 'kcalLow')) {
-          fieldsToWrite.kcalLow = est.low;
-          currentFields.kcalLow = est.low;
-        }
-        if (!hasOwnPatch.call(fieldsToWrite, 'kcalHigh')) {
-          fieldsToWrite.kcalHigh = est.high;
-          currentFields.kcalHigh = est.high;
-        }
+        if (!hasOwnPatch.call(fieldsToWrite, 'kcalLow')) { fieldsToWrite.kcalLow = est.low; currentFields.kcalLow = est.low; }
+        if (!hasOwnPatch.call(fieldsToWrite, 'kcalHigh')) { fieldsToWrite.kcalHigh = est.high; currentFields.kcalHigh = est.high; }
         if (!hasOwnPatch.call(fieldsToWrite, 'kcalConfidence')) {
-          var autoConf = (currentFields.anchorBreakfast === 'anchor' && currentFields.anchorDinner === 'anchor')
-            ? 'mixed'
-            : 'low';
+          var autoConf = (currentFields.anchorBreakfast === 'anchor' && currentFields.anchorDinner === 'anchor') ? 'mixed' : 'low';
           fieldsToWrite.kcalConfidence = autoConf;
           currentFields.kcalConfidence = autoConf;
         }
@@ -3875,31 +3507,14 @@ function handleWriteAction(action, payload, cfg) {
           currentFields.kcal = est.conservativeKcal;
         }
       } else if (hasOwnPatch.call(fieldsToWrite, 'lunchSource') && fieldsToWrite.lunchSource !== 'restaurant') {
-        if (!hasOwnPatch.call(fieldsToWrite, 'kcalLow')) {
-          fieldsToWrite.kcalLow = null;
-          currentFields.kcalLow = null;
-        }
-        if (!hasOwnPatch.call(fieldsToWrite, 'kcalHigh')) {
-          fieldsToWrite.kcalHigh = null;
-          currentFields.kcalHigh = null;
-        }
-        if (!hasOwnPatch.call(fieldsToWrite, 'lunchFlags')) {
-          fieldsToWrite.lunchFlags = [];
-          currentFields.lunchFlags = [];
-        }
-        if (!hasOwnPatch.call(fieldsToWrite, 'lunchMenuNote')) {
-          fieldsToWrite.lunchMenuNote = null;
-          currentFields.lunchMenuNote = null;
-        }
+        if (!hasOwnPatch.call(fieldsToWrite, 'kcalLow')) { fieldsToWrite.kcalLow = null; currentFields.kcalLow = null; }
+        if (!hasOwnPatch.call(fieldsToWrite, 'kcalHigh')) { fieldsToWrite.kcalHigh = null; currentFields.kcalHigh = null; }
+        if (!hasOwnPatch.call(fieldsToWrite, 'lunchFlags')) { fieldsToWrite.lunchFlags = []; currentFields.lunchFlags = []; }
+        if (!hasOwnPatch.call(fieldsToWrite, 'lunchMenuNote')) { fieldsToWrite.lunchMenuNote = null; currentFields.lunchMenuNote = null; }
         if (!hasOwnPatch.call(fieldsToWrite, 'kcalConfidence')) {
           var nonRestConf = null;
-          if (fieldsToWrite.lunchSource === 'home_anchor') {
-            nonRestConf = (currentFields.anchorBreakfast === 'anchor' && currentFields.anchorDinner === 'anchor')
-              ? 'high'
-              : 'mixed';
-          } else if (fieldsToWrite.lunchSource === 'estimate') {
-            nonRestConf = 'low';
-          }
+          if (fieldsToWrite.lunchSource === 'home_anchor') nonRestConf = (currentFields.anchorBreakfast === 'anchor' && currentFields.anchorDinner === 'anchor') ? 'high' : 'mixed';
+          else if (fieldsToWrite.lunchSource === 'estimate') nonRestConf = 'low';
           fieldsToWrite.kcalConfidence = nonRestConf;
           currentFields.kcalConfidence = nonRestConf;
         }
@@ -3917,14 +3532,8 @@ function handleWriteAction(action, payload, cfg) {
       saveOpIdHistory(props, opHistory);
     }
 
-    if (action === 'setDay') {
-      safeRefreshCoachSummary(cfg, 14);
-    }
-
-    return okResponse({
-      day: buildDayObject(dateKey, todayKey, currentFields, writtenRow, true),
-      deduplicated: false
-    });
+    if (action === 'setDay') safeRefreshCoachSummary(cfg, 14);
+    return okResponse({ day: buildDayObject(dateKey, todayKey, currentFields, writtenRow, true), deduplicated: false });
   } finally {
     lock.releaseLock();
   }
@@ -3933,15 +3542,11 @@ function handleWriteAction(action, payload, cfg) {
 function handleSetConfig(payload, cfg) {
   var rawPatch = payload && (payload.config || payload.patch);
   var validated = validateConfigPatch(rawPatch, cfg);
-  if (!validated.ok) {
-    return errResponse(validated.code, validated.error);
-  }
+  if (!validated.ok) return errResponse(validated.code, validated.error);
 
   var opId = normalizeOpId(payload.opId);
   var lock = LockService.getScriptLock();
-  if (!lock.tryLock(LOCK_TIMEOUT_MS)) {
-    return errResponse('LOCK_TIMEOUT', 'Server je zaneprázdnený, skúste znova.');
-  }
+  if (!lock.tryLock(LOCK_TIMEOUT_MS)) return errResponse('LOCK_TIMEOUT', 'Server je zaneprázdnený, skúste znova.');
 
   try {
     var props = getScriptProps();
@@ -3960,11 +3565,7 @@ function handleSetConfig(payload, cfg) {
         sex: currentCfg.sex,
         goal: currentCfg.goalSteps,
         maxSteps: currentCfg.maxSteps,
-        goals: {
-          steps: currentCfg.goalSteps,
-          kcal: currentCfg.goalKcal,
-          proteinG: currentCfg.goalProteinG
-        },
+        goals: { steps: currentCfg.goalSteps, kcal: currentCfg.goalKcal, proteinG: currentCfg.goalProteinG },
         enabledModules: currentCfg.enabledModules,
         moduleOrder: currentCfg.moduleOrder,
         configPopulated: currentCfg.configPopulated,
@@ -3998,8 +3599,7 @@ function handleSetConfig(payload, cfg) {
       cfgSheet.getRange(1, 1, 1, 3).setValues([['key', 'value', 'description']]);
     }
 
-    var existingRows = {};
-    var existingVals = {};
+    var existingRows = {}, existingVals = {};
     var lastRow = cfgSheet.getLastRow();
     if (lastRow >= 2) {
       var kv = cfgSheet.getRange(2, 1, lastRow - 1, Math.min(2, Math.max(2, cfgSheet.getLastColumn()))).getValues();
@@ -4018,19 +3618,9 @@ function handleSetConfig(payload, cfg) {
     var historyRowsToAppend = [];
     var todayKey = getTodayKeyForTz(cfg.timezone);
     var textConfigKeys = {
-      client_label: true,
-      goal_type: true,
-      sex: true,
-      enabled_modules: true,
-      meal_structure: true,
-      diet_mode: true,
-      activity_profile: true,
-      restaurant_lunch_mode: true,
-      training_split: true,
-      workout_labels: true,
-      coach_tone: true,
-      report_folder_id: true,
-      report_email: true
+      client_label: true, goal_type: true, sex: true, enabled_modules: true, meal_structure: true,
+      diet_mode: true, activity_profile: true, restaurant_lunch_mode: true, training_split: true,
+      workout_labels: true, coach_tone: true, report_folder_id: true, report_email: true
     };
 
     for (var i = 0; i < updateKeys.length; i++) {
@@ -4091,11 +3681,7 @@ function handleSetConfig(payload, cfg) {
       sex: refreshedCfg.sex,
       goal: refreshedCfg.goalSteps,
       maxSteps: refreshedCfg.maxSteps,
-      goals: {
-        steps: refreshedCfg.goalSteps,
-        kcal: refreshedCfg.goalKcal,
-        proteinG: refreshedCfg.goalProteinG
-      },
+      goals: { steps: refreshedCfg.goalSteps, kcal: refreshedCfg.goalKcal, proteinG: refreshedCfg.goalProteinG },
       enabledModules: refreshedCfg.enabledModules,
       moduleOrder: refreshedCfg.moduleOrder,
       configPopulated: true,
@@ -4125,42 +3711,23 @@ function handleSetConfig(payload, cfg) {
 
 function handleReportAction(payload, cfg) {
   var check = validateReportDays(payload.days);
-  if (!check.ok) {
-    return errResponse(check.code, check.error);
-  }
-  if (typeof generateReportData !== 'function') {
-    return errResponse('INTERNAL_ERROR', 'Modul Report.gs nie je nahraný.');
-  }
-  var report = generateReportData({
-    days: check.days,
-    saveToDrive: payload.saveToDrive === true,
-    sendEmail: payload.sendEmail === true,
-    config: cfg
-  });
+  if (!check.ok) return errResponse(check.code, check.error);
+  if (typeof generateReportData !== 'function') return errResponse('INTERNAL_ERROR', 'Modul Report.gs nie je nahraný.');
+  var report = generateReportData({ days: check.days, saveToDrive: payload.saveToDrive === true, sendEmail: payload.sendEmail === true, config: cfg });
   return okResponse(report);
 }
 
 function _generateHexToken48() {
   var hex = '';
   if (typeof Utilities !== 'undefined' && Utilities && typeof Utilities.getUuid === 'function') {
-    while (hex.length < 48) {
-      hex += String(Utilities.getUuid()).replace(/[^a-fA-F0-9]/g, '').toLowerCase();
-    }
+    while (hex.length < 48) hex += String(Utilities.getUuid()).replace(/[^a-fA-F0-9]/g, '').toLowerCase();
     return hex.slice(0, 48);
   }
   var chars = '0123456789abcdef';
-  for (var i = 0; i < 48; i++) {
-    hex += chars.charAt(Math.floor(Math.random() * 16));
-  }
+  for (var i = 0; i < 48; i++) hex += chars.charAt(Math.floor(Math.random() * 16));
   return hex;
 }
 
-/**
- * Idempotent template setup for all 7 canonical sheets (`01_Klientsky_Tracker_Vzor_v1`).
- * Never overwrites existing rows or existing Config column C descriptions.
- * Never returns or logs the raw STEPS_API_TOKEN.
- * @return {Object}
- */
 function setupTemplate() {
   var ss = getSpreadsheet();
   var sheetsCreated = [];
@@ -4169,7 +3736,6 @@ function setupTemplate() {
   var sheetSpecs = [
     { name: CONFIG_SHEET_NAME, headers: ['key', 'value', 'description'] },
     { name: DATA_SHEET_NAME, headers: DATA_HEADERS },
-    { name: SETS_SHEET_NAME, headers: SETS_HEADERS },
     { name: PROGRAM_SHEET_NAME, headers: PROGRAM_HEADERS },
     { name: BODY_MEASURES_SHEET_NAME, headers: BODY_MEASURES_HEADERS },
     { name: SETTINGS_HISTORY_SHEET_NAME, headers: SETTINGS_HISTORY_HEADERS },
@@ -4190,7 +3756,6 @@ function setupTemplate() {
     }
   }
 
-  // Append only missing canonical keys to Config; never overwrite existing A/B/C cells.
   var cfgSheet = ss.getSheetByName(CONFIG_SHEET_NAME);
   var existingKeys = {};
   var cfgLastRow = cfgSheet.getLastRow();
@@ -4211,40 +3776,23 @@ function setupTemplate() {
       configKeysAdded.push(cfgKey);
     }
   }
-  if (rowsToAppend.length > 0) {
-    cfgSheet.getRange(cfgSheet.getLastRow() + 1, 1, rowsToAppend.length, 3).setValues(rowsToAppend);
-  }
+  if (rowsToAppend.length > 0) cfgSheet.getRange(cfgSheet.getLastRow() + 1, 1, rowsToAppend.length, 3).setValues(rowsToAppend);
 
-  // Generate 48-char hex STEPS_API_TOKEN only if missing or shorter than 32 chars.
   var props = getScriptProps();
   var currentTokenRaw = props.getProperty(TOKEN_PROPERTY_KEY);
   var currentToken = typeof currentTokenRaw === 'string' ? currentTokenRaw.trim() : '';
   var tokenGenerated = false;
   if (!currentToken || currentToken.length < MIN_TOKEN_LENGTH) {
-    var newToken = _generateHexToken48();
-    props.setProperty(TOKEN_PROPERTY_KEY, newToken);
+    props.setProperty(TOKEN_PROPERTY_KEY, _generateHexToken48());
     tokenGenerated = true;
   }
 
   SpreadsheetApp.flush();
-
-  return {
-    ok: true,
-    version: API_VERSION,
-    sheetsCreated: sheetsCreated,
-    configKeysAdded: configKeysAdded,
-    tokenGenerated: tokenGenerated,
-    tokenConfigured: true
-  };
+  return { ok: true, version: API_VERSION, sheetsCreated: sheetsCreated, configKeysAdded: configKeysAdded, tokenGenerated: tokenGenerated, tokenConfigured: true };
 }
 
-function menuGenerateReport14() {
-  return _runMenuReport(14);
-}
-
-function menuGenerateReport30() {
-  return _runMenuReport(30);
-}
+function menuGenerateReport14() { return _runMenuReport(14); }
+function menuGenerateReport30() { return _runMenuReport(30); }
 
 function menuRefreshCoachSummary() {
   var cfg = loadAppConfig();
@@ -4252,40 +3800,70 @@ function menuRefreshCoachSummary() {
   if (typeof SpreadsheetApp !== 'undefined' && typeof SpreadsheetApp.getUi === 'function') {
     try {
       var ui = SpreadsheetApp.getUi();
-      var msg = res
-        ? 'Coach Summary obnovený (' + res.rowsWritten + ' riadkov).'
-        : 'Nepodarilo sa obnoviť Coach Summary.';
-      ui.alert('Kroky & Deň', msg, ui.ButtonSet.OK);
+      ui.alert('Kroky & Deň', res ? 'Coach Summary obnovený (' + res.rowsWritten + ' riadkov).' : 'Nepodarilo sa obnoviť Coach Summary.', ui.ButtonSet.OK);
     } catch (_) {}
   }
   return res;
 }
 
 function _runMenuReport(days) {
-  if (typeof generateReportData !== 'function') {
-    throw new Error('Modul Report.gs nie je nahraný.');
-  }
+  if (typeof generateReportData !== 'function') throw new Error('Modul Report.gs nie je nahraný.');
   var cfg = loadAppConfig();
-  var res = generateReportData({
-    days: days,
-    saveToDrive: Boolean(cfg.reportFolderId),
-    sendEmail: false,
-    config: cfg
-  });
+  var res = generateReportData({ days: days, saveToDrive: Boolean(cfg.reportFolderId), sendEmail: false, config: cfg });
   if (typeof SpreadsheetApp !== 'undefined' && typeof SpreadsheetApp.getUi === 'function') {
     try {
       var ui = SpreadsheetApp.getUi();
-      var msg = 'Report (' + res.periodDays + ' dní) vygenerovaný: ' + res.filename +
-        (res.driveFileUrl ? '\nUložené na Google Drive.' : '\nTip: pre ukladanie na Drive nastavte report_folder_id v Config.');
-      ui.alert('Kroky & Deň', msg, ui.ButtonSet.OK);
+      ui.alert('Kroky & Deň', 'Report (' + res.periodDays + ' dní) vygenerovaný: ' + res.filename + (res.driveFileUrl ? '\nUložené na Google Drive.' : '\nTip: pre ukladanie na Drive nastavte report_folder_id v Config.'), ui.ButtonSet.OK);
     } catch (_) {}
   }
   return res;
 }
 
-/**
- * Google Sheets menu entry point.
- */
+function menuBackupSpreadsheets() {
+  var cfg = loadAppConfig();
+  var res = backupSpreadsheets(cfg);
+  try {
+    if (typeof SpreadsheetApp !== 'undefined' && typeof SpreadsheetApp.getUi === 'function') {
+      var ui = SpreadsheetApp.getUi();
+      ui.alert('Kroky & Deň', 'Záloha vytvorená (' + res.timestamp + ').', ui.ButtonSet.OK);
+    }
+  } catch (_) {}
+  return res;
+}
+
+function menuResetDataOnly() {
+  if (typeof SpreadsheetApp !== 'undefined' && typeof SpreadsheetApp.getUi === 'function') {
+    var ui = SpreadsheetApp.getUi();
+    var confirm = ui.alert('Reset dát', 'Vytvorí sa záloha a vymažú sa všetky riadky dát (Data, Body_Measures, Settings_History, Coach_Summary aj externý Sets). Pokračovať?', ui.ButtonSet.YES_NO);
+    if (confirm !== ui.Button.YES) return null;
+  }
+  var res = resetTrackerData({ createBackup: true, clearOpIds: true });
+  if (typeof SpreadsheetApp !== 'undefined' && typeof SpreadsheetApp.getUi === 'function') {
+    SpreadsheetApp.getUi().alert('Kroky & Deň', 'Dáta boli vyčistené (so zálohou).', SpreadsheetApp.ButtonSet.OK);
+  }
+  return res;
+}
+
+function menuResetFullClient() {
+  if (typeof SpreadsheetApp !== 'undefined' && typeof SpreadsheetApp.getUi === 'function') {
+    var ui = SpreadsheetApp.getUi();
+    var confirm = ui.alert(
+      'Úplný reset klienta',
+      'Vytvorí sa záloha, vymažú sa dáta a Config sa vráti na predvolené hodnoty (token a SETS_SPREADSHEET_ID ostanú). Pokračovať?',
+      ui.ButtonSet.YES_NO
+    );
+    if (confirm !== ui.Button.YES) return null;
+  }
+  var res = resetClientToBlankConfig({ createBackup: true });
+  try {
+    if (typeof SpreadsheetApp !== 'undefined' && typeof SpreadsheetApp.getUi === 'function') {
+      var uiDone = SpreadsheetApp.getUi();
+      uiDone.alert('Kroky & Deň', 'Klient bol obnovený do prázdneho nastavenia.', uiDone.ButtonSet.OK);
+    }
+  } catch (_) {}
+  return res;
+}
+
 function onOpen() {
   if (typeof SpreadsheetApp === 'undefined' || typeof SpreadsheetApp.getUi !== 'function') return;
   SpreadsheetApp.getUi()
@@ -4294,6 +3872,10 @@ function onOpen() {
     .addItem('Vygenerovať 14-dňový report', 'menuGenerateReport14')
     .addItem('Vygenerovať 30-dňový report', 'menuGenerateReport30')
     .addItem('Obnoviť Coach Summary', 'menuRefreshCoachSummary')
+    .addSeparator()
+    .addItem('Zálohovať tabuľky na Drive', 'menuBackupSpreadsheets')
+    .addItem('Resetovať len dáta (so zálohou)', 'menuResetDataOnly')
+    .addItem('Úplný reset klienta do prázdna', 'menuResetFullClient')
     .addToUi();
 }
 
@@ -4302,92 +3884,43 @@ function onOpen() {
 // ---------------------------------------------------------------------------
 
 function doGet() {
-  return jsonResponse({
-    ok: true,
-    service: 'kroky-den-api',
-    version: API_VERSION
-  });
+  return jsonResponse({ ok: true, service: 'kroky-den-api', version: API_VERSION });
 }
 
 function doPost(e) {
   try {
-    var rawBody = e && e.postData && typeof e.postData.contents === 'string'
-      ? e.postData.contents
-      : '';
-
-    if (utf8ByteLength(rawBody) > MAX_PAYLOAD_BYTES) {
-      return errResponse('PAYLOAD_TOO_LARGE', 'Požiadavka presahuje maximálnu veľkosť 64 KB.');
-    }
-
-    if (!rawBody) {
-      return errResponse('BAD_REQUEST', 'Prázdne telo požiadavky.');
-    }
+    var rawBody = e && e.postData && typeof e.postData.contents === 'string' ? e.postData.contents : '';
+    if (utf8ByteLength(rawBody) > MAX_PAYLOAD_BYTES) return errResponse('PAYLOAD_TOO_LARGE', 'Požiadavka presahuje maximálnu veľkosť 64 KB.');
+    if (!rawBody) return errResponse('BAD_REQUEST', 'Prázdne telo požiadavky.');
 
     var payload;
-    try {
-      payload = JSON.parse(rawBody);
-    } catch (_) {
-      return errResponse('BAD_JSON', 'Neplatný JSON formát.');
-    }
-
-    if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
-      return errResponse('BAD_REQUEST', 'Očakávaný JSON objekt.');
-    }
+    try { payload = JSON.parse(rawBody); } catch (_) { return errResponse('BAD_JSON', 'Neplatný JSON formát.'); }
+    if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return errResponse('BAD_REQUEST', 'Očakávaný JSON objekt.');
 
     var serverTokenRaw = getScriptProps().getProperty(TOKEN_PROPERTY_KEY);
     var serverToken = typeof serverTokenRaw === 'string' ? serverTokenRaw.trim() : '';
-    if (!serverToken || serverToken.length < MIN_TOKEN_LENGTH) {
-      return errResponse('UNAUTHORIZED', 'Serverový API token nie je správne nastavený.');
-    }
+    if (!serverToken || serverToken.length < MIN_TOKEN_LENGTH) return errResponse('UNAUTHORIZED', 'Serverový API token nie je správne nastavený.');
 
     var clientToken = typeof payload.token === 'string' ? payload.token.trim() : '';
-    if (!clientToken || !constantTimeEqual(clientToken, serverToken)) {
-      return errResponse('UNAUTHORIZED', 'Neplatný autorizačný token.');
-    }
+    if (!clientToken || !constantTimeEqual(clientToken, serverToken)) return errResponse('UNAUTHORIZED', 'Neplatný autorizačný token.');
 
     var action = typeof payload.action === 'string' ? payload.action.trim() : '';
-    if (!action) {
-      return errResponse('BAD_REQUEST', 'Chýba parameter action.');
-    }
+    if (!action) return errResponse('BAD_REQUEST', 'Chýba parameter action.');
 
     var cfg = loadAppConfig();
 
-    if (action === 'get') {
-      return handleGet(cfg);
-    }
-    if (action === 'add' || action === 'set' || action === 'setDay') {
-      return handleWriteAction(action, payload, cfg);
-    }
-    if (action === 'getTraining') {
-      return handleGetTraining(payload, cfg);
-    }
-    if (action === 'saveTraining') {
-      return handleSaveTraining(payload, cfg);
-    }
-    if (action === 'saveActivity') {
-      return handleSaveActivity(payload, cfg);
-    }
-    if (action === 'refreshCoachSummary') {
-      return handleRefreshCoachSummary(payload, cfg);
-    }
-    if (
-      action === 'setConfig' ||
-      action === 'saveConfig' ||
-      action === 'updateConfig' ||
-      action === 'setProfile' ||
-      action === 'saveProfile'
-    ) {
-      return handleSetConfig(payload, cfg);
-    }
-    if (action === 'report') {
-      return handleReportAction(payload, cfg);
-    }
+    if (action === 'get') return handleGet(cfg);
+    if (action === 'add' || action === 'set' || action === 'setDay') return handleWriteAction(action, payload, cfg);
+    if (action === 'getTraining') return handleGetTraining(payload, cfg);
+    if (action === 'saveTraining') return handleSaveTraining(payload, cfg);
+    if (action === 'saveActivity') return handleSaveActivity(payload, cfg);
+    if (action === 'refreshCoachSummary') return handleRefreshCoachSummary(payload, cfg);
+    if (action === 'setConfig' || action === 'saveConfig' || action === 'updateConfig' || action === 'setProfile' || action === 'saveProfile') return handleSetConfig(payload, cfg);
+    if (action === 'report') return handleReportAction(payload, cfg);
 
     return errResponse('UNKNOWN_ACTION', 'Neznáma akcia.');
   } catch (err) {
-    if (err && err.code === 'INVALID_RANGE') {
-      return errResponse('INVALID_RANGE', err.message || 'Neplatný rozsah.');
-    }
+    if (err && err.code === 'INVALID_RANGE') return errResponse('INVALID_RANGE', err.message || 'Neplatný rozsah.');
     return errResponse('INTERNAL_ERROR', 'Interná chyba servera.');
   }
 }
