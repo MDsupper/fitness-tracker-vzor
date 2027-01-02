@@ -101,7 +101,7 @@ test('sw.js cache version, training.js precache, localStorage keys, and hygiene 
   const appJs = read('app.js');
   const trainingJs = read('training.js');
 
-  assert.ok(swJs.includes("CACHE_NAME = 'kroky-shell-v20'"), 'sw.js must use kroky-shell-v20');
+  assert.ok(swJs.includes("CACHE_NAME = 'kroky-shell-v21'"), 'sw.js must use kroky-shell-v21');
   assert.ok(swJs.includes("'./training.js'"), 'sw.js must precache ./training.js');
   assert.ok(/cache\s*:\s*'reload'/.test(swJs), "sw.js must use { cache: 'reload' }");
 
@@ -2651,6 +2651,9 @@ test('custom food submission modal markup, guardrails, queue safety, and reconci
     'foodModalTitle',
     'foodModalCloseBtn',
     'foodSubmitForm',
+    'foodEditBanner',
+    'foodEditBannerText',
+    'foodCancelEditBtn',
     'foodNameInput',
     'foodUnitSelect',
     'foodKcalInput',
@@ -2667,6 +2670,7 @@ test('custom food submission modal markup, guardrails, queue safety, and reconci
     'foodFormStatus',
     'foodSubmitBtn',
     'foodRefreshBtn',
+    'foodSearchInput',
     'foodPendingList'
   ]) {
     assert.ok(indexHtml.includes(`id="${id}"`), `Missing #${id} in index.html`);
@@ -2679,12 +2683,15 @@ test('custom food submission modal markup, guardrails, queue safety, and reconci
   assert.ok(!/\brequired\b/i.test(modalSlice), '#foodSubmitModalBackdrop must not use native required attributes');
 
   // 2. PermanentApiError codes & queue safety (dateKey + eviction)
-  for (const code of ['INVALID_FOOD', 'FOOD_DB_NOT_CONFIGURED', 'INVALID_FOOD_DB_ID', 'FOOD_DB_ACCESS_DENIED']) {
+  for (const code of ['INVALID_FOOD', 'FOOD_NOT_FOUND', 'FOOD_DB_NOT_CONFIGURED', 'INVALID_FOOD_DB_ID', 'FOOD_DB_ACCESS_DENIED']) {
     assert.ok(appJs.includes(`'${code}'`), `PermanentApiError handling must include ${code}`);
   }
   assert.ok(appJs.includes('payload.food = op.food'), 'flushQueue must forward payload.food for submitFood');
   assert.ok(appJs.includes('handleFoodSubmittedResult(op.opId, res)'), 'flushQueue must reconcile submitFood success');
-  assert.ok(appJs.includes('handleFoodSubmitError(op.opId, err.message)'), 'flushQueue must record PermanentApiError for submitFood');
+  assert.ok(appJs.includes('handleFoodUpdatedResult(op.opId, res)'), 'flushQueue must reconcile updateFood success');
+  assert.ok(appJs.includes('handleFoodSubmitError(op.opId, err.message)'), 'flushQueue must record PermanentApiError for submitFood/updateFood');
+  assert.ok(appJs.includes("enterFoodEditMode") && appJs.includes("enqueueFoodUpdateOp"), 'Edit mode handlers must exist');
+  assert.ok(appJs.includes("food-quick-status-select") && appJs.includes("food-item-edit-btn"), 'Inline quick status select & edit button must exist');
   const enqueueStart = appJs.indexOf('function enqueueFoodOp(');
   const enqueueEnd = appJs.indexOf('function handleFoodSubmittedResult(');
   const enqueueSlice = appJs.slice(enqueueStart, enqueueEnd);
@@ -2694,8 +2701,12 @@ test('custom food submission modal markup, guardrails, queue safety, and reconci
   assert.ok(appJs.includes('closeFoodModal(false)'), 'showSetup/popstate/Escape must close food modal');
   assert.ok(appJs.includes("pushHistoryOverlay('food')"), 'openFoodModal must push overlay state');
 
-  // 4. Docs parity for getFoods / submitFood & FOOD_DB_SPREADSHEET_ID
-  assert.ok(features.includes("action: 'getFoods'") && features.includes("action: 'submitFood'"));
+  // 4. Docs parity for getFoods / submitFood / updateFood & FOOD_DB_SPREADSHEET_ID
+  assert.ok(
+    features.includes("action: 'getFoods'") &&
+    features.includes("action: 'submitFood'") &&
+    features.includes("action: 'updateFood'")
+  );
   assert.ok(features.includes('FOOD_DB_SPREADSHEET_ID'));
   assert.ok(sheetSchema.includes('FOOD_DB_SPREADSHEET_ID'));
 
@@ -2725,7 +2736,7 @@ test('custom food submission modal markup, guardrails, queue safety, and reconci
   });
   vm.runInContext(
     appJs.slice(helperStart, helperEnd) +
-      '\nthis.__api = { normalizeFoodKeyText, buildFoodDuplicateKey, parseOptionalFoodMacro, computeFoodMacroWarning, sanitizeCustomFoodsList, validateCustomFoodInput, mapServerFoodStatusToLocal, reconcileCustomFoods };',
+      '\nthis.__api = { normalizeFoodKeyText, buildFoodDuplicateKey, parseOptionalFoodMacro, computeFoodMacroWarning, sanitizeCustomFoodsList, validateCustomFoodInput, filterCustomFoodsList, mapServerFoodStatusToLocal, reconcileCustomFoods };',
     ctx
   );
   const api = ctx.__api;
@@ -2868,4 +2879,31 @@ test('custom food submission modal markup, guardrails, queue safety, and reconci
   assert.equal(migrated[0].serverStatus, 'preferujem');
   assert.equal(migrated[1].status, 'saved');
   assert.equal(migrated[1].serverStatus, null);
+
+  // filterCustomFoodsList matches normalized diacritics across name/shop/role/status
+  const filtered = api.filterCustomFoodsList([
+    { name: 'Šošovica červená', jednotka: '100g', obchod: 'Lidl', rola: 'sacharid', serverStatus: 'preferujem' },
+    { name: 'Tvaroh jemný', jednotka: '100g', obchod: 'Kaufland', rola: 'bielkovina', serverStatus: 'ok' }
+  ], 'sosovica');
+  assert.equal(filtered.length, 1);
+  assert.equal(filtered[0].name, 'Šošovica červená');
+  assert.equal(api.filterCustomFoodsList(filtered, '').length, 1);
+
+  // reconcileCustomFoods update_result backfills food_id and updates fields
+  const afterUpdate = api.reconcileCustomFoods([
+    { clientOpId: 'op_upd_1', foodId: null, name: 'Stará potravina', jednotka: '100g', kcal: 150, status: 'local_pending', serverStatus: 'ok' }
+  ], {
+    type: 'update_result',
+    opId: 'op_upd_1',
+    res: {
+      status: 'updated',
+      backfilledFoodId: true,
+      food: { foodId: 'fd_backfilled', name: 'Stará potravina', jednotka: '100g', kcal: 180, status: 'preferujem', velkostBalenia: 250 }
+    }
+  }, new Set());
+  assert.equal(afterUpdate[0].status, 'saved');
+  assert.equal(afterUpdate[0].foodId, 'fd_backfilled');
+  assert.equal(afterUpdate[0].kcal, 180);
+  assert.equal(afterUpdate[0].serverStatus, 'preferujem');
+  assert.equal(afterUpdate[0].velkostBalenia, 250);
 });

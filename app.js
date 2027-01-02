@@ -219,6 +219,8 @@ const state = {
   reportData: null,
   customFoods: [],
   foodsLoading: false,
+  editingFoodTarget: null,
+  foodSearchQuery: '',
   overlayStack: [],
   ignoringPopState: false,
   lastWeightBurstAt: 0
@@ -452,6 +454,9 @@ const el = {
   foodSubmitModalBackdrop: document.getElementById('foodSubmitModalBackdrop'),
   foodModalCloseBtn: document.getElementById('foodModalCloseBtn'),
   foodSubmitForm: document.getElementById('foodSubmitForm'),
+  foodEditBanner: document.getElementById('foodEditBanner'),
+  foodEditBannerText: document.getElementById('foodEditBannerText'),
+  foodCancelEditBtn: document.getElementById('foodCancelEditBtn'),
   foodNameInput: document.getElementById('foodNameInput'),
   foodUnitSelect: document.getElementById('foodUnitSelect'),
   foodKcalInput: document.getElementById('foodKcalInput'),
@@ -468,6 +473,7 @@ const el = {
   foodFormStatus: document.getElementById('foodFormStatus'),
   foodSubmitBtn: document.getElementById('foodSubmitBtn'),
   foodRefreshBtn: document.getElementById('foodRefreshBtn'),
+  foodSearchInput: document.getElementById('foodSearchInput'),
   foodPendingList: document.getElementById('foodPendingList'),
 
   modulesModalBackdrop: document.getElementById('modulesModalBackdrop'),
@@ -3990,6 +3996,7 @@ async function apiCall(cfg, payload) {
       code === 'INVALID_ACTIVITY' ||
       code === 'INVALID_CONFIG' ||
       code === 'INVALID_FOOD' ||
+      code === 'FOOD_NOT_FOUND' ||
       code === 'FOOD_DB_NOT_CONFIGURED' ||
       code === 'INVALID_FOOD_DB_ID' ||
       code === 'FOOD_DB_ACCESS_DENIED' ||
@@ -4279,6 +4286,12 @@ async function flushQueue() {
     if (op.action === 'saveTraining') payload.session = op.session;
     if (op.action === 'saveActivity') payload.activity = op.activity;
     if (op.action === 'submitFood') payload.food = op.food;
+    if (op.action === 'updateFood') {
+      payload.foodId = op.foodId || '';
+      payload.matchName = op.matchName || '';
+      payload.matchUnit = op.matchUnit || '';
+      payload.patch = op.patch;
+    }
 
     const res = await apiCall(state.config, payload);
     state.queue.shift();
@@ -4301,6 +4314,8 @@ async function flushQueue() {
       } catch (_) {}
     } else if (op.action === 'submitFood') {
       handleFoodSubmittedResult(op.opId, res);
+    } else if (op.action === 'updateFood') {
+      handleFoodUpdatedResult(op.opId, res);
     }
 
     if (state.queue.length > 0) {
@@ -4322,7 +4337,7 @@ async function flushQueue() {
     if (err instanceof PermanentApiError) {
       state.queue.shift();
       saveQueue();
-      if (op.action === 'submitFood') {
+      if (op.action === 'submitFood' || op.action === 'updateFood') {
         handleFoodSubmitError(op.opId, err.message);
       }
       showToast('Zápis zamietnutý: ' + err.message);
@@ -5697,6 +5712,23 @@ function validateCustomFoodInput(raw) {
   };
 }
 
+function filterCustomFoodsList(list, query) {
+  const items = Array.isArray(list) ? list : [];
+  const q = normalizeFoodKeyText(query);
+  if (!q) return items;
+  return items.filter(it => {
+    if (!it) return false;
+    const hay = normalizeFoodKeyText([
+      it.name || '',
+      it.jednotka || '',
+      it.obchod || '',
+      it.rola || '',
+      it.serverStatus || ''
+    ].join(' '));
+    return hay.indexOf(q) !== -1;
+  });
+}
+
 function mapServerFoodStatusToLocal() {
   return 'saved';
 }
@@ -5767,6 +5799,69 @@ function reconcileCustomFoods(localList, event, pendingQueueOpIds) {
       });
     }
     return list;
+  }
+
+  if (event.type === 'update_result') {
+    const opId = event.opId || '';
+    const res = event.res && typeof event.res === 'object' ? event.res : {};
+    const serverFood = res.food && typeof res.food === 'object' ? res.food : null;
+    const targetFoodId = serverFood && serverFood.foodId ? String(serverFood.foodId) : (event.foodId ? String(event.foodId) : '');
+    const matchKey = buildFoodDuplicateKey(
+      event.matchName || (serverFood && serverFood.name) || '',
+      event.matchUnit || (serverFood && serverFood.jednotka) || ''
+    );
+    let matched = false;
+
+    for (let i = 0; i < list.length; i++) {
+      const it = list[i];
+      const byOp = opId && it.clientOpId === opId;
+      const byId = targetFoodId && it.foodId && String(it.foodId) === targetFoodId;
+      const byKey = matchKey !== '|' && buildFoodDuplicateKey(it.name, it.jednotka) === matchKey;
+      if (byOp || byId || byKey) {
+        matched = true;
+        if (serverFood) {
+          if (serverFood.foodId) it.foodId = String(serverFood.foodId);
+          if (serverFood.name !== undefined) it.name = String(serverFood.name);
+          if (serverFood.jednotka !== undefined) it.jednotka = String(serverFood.jednotka);
+          if (serverFood.rola !== undefined) it.rola = String(serverFood.rola || '');
+          if (serverFood.zeroWastePravidlo !== undefined) it.zeroWastePravidlo = String(serverFood.zeroWastePravidlo || '');
+          if (serverFood.obchod !== undefined) it.obchod = String(serverFood.obchod || '');
+          if (serverFood.kcal !== undefined) it.kcal = serverFood.kcal;
+          if (serverFood.proteinG !== undefined) it.proteinG = serverFood.proteinG;
+          if (serverFood.carbsG !== undefined) it.carbsG = serverFood.carbsG;
+          if (serverFood.fatG !== undefined) it.fatG = serverFood.fatG;
+          if (serverFood.velkostBalenia !== undefined) it.velkostBalenia = serverFood.velkostBalenia;
+          it.serverStatus = normPref(serverFood.status);
+        }
+        it.status = 'saved';
+        it.errorMessage = null;
+        it.updatedAt = now;
+        break;
+      }
+    }
+
+    if (!matched && serverFood && serverFood.name) {
+      list.unshift({
+        clientOpId: opId || null,
+        foodId: serverFood.foodId ? String(serverFood.foodId) : null,
+        name: String(serverFood.name),
+        jednotka: String(serverFood.jednotka || '100g'),
+        rola: String(serverFood.rola || ''),
+        zeroWastePravidlo: String(serverFood.zeroWastePravidlo || ''),
+        obchod: String(serverFood.obchod || ''),
+        kcal: serverFood.kcal !== undefined ? serverFood.kcal : null,
+        proteinG: serverFood.proteinG !== undefined ? serverFood.proteinG : null,
+        carbsG: serverFood.carbsG !== undefined ? serverFood.carbsG : null,
+        fatG: serverFood.fatG !== undefined ? serverFood.fatG : null,
+        velkostBalenia: serverFood.velkostBalenia !== undefined ? serverFood.velkostBalenia : null,
+        status: 'saved',
+        serverStatus: normPref(serverFood.status),
+        errorMessage: null,
+        createdAt: now,
+        updatedAt: now
+      });
+    }
+    return sanitizeCustomFoodsList(list);
   }
 
   if (event.type === 'submit_error') {
@@ -5852,7 +5947,7 @@ function reconcileCustomFoods(localList, event, pendingQueueOpIds) {
 function getPendingFoodOpIds() {
   const ids = new Set();
   (state.queue || []).forEach(op => {
-    if (op && op.action === 'submitFood' && op.opId) {
+    if (op && (op.action === 'submitFood' || op.action === 'updateFood') && op.opId) {
       ids.add(op.opId);
     }
   });
@@ -5913,6 +6008,57 @@ function formatFoodStatusLabel(item) {
   return { text: 'Chyba', cls: 'is-error' };
 }
 
+function enterFoodEditMode(item) {
+  if (!item || !el.foodSubmitForm) return;
+  state.editingFoodTarget = {
+    foodId: item.foodId || '',
+    matchName: item.name || '',
+    matchUnit: item.jednotka || '100g'
+  };
+  if (el.foodModalTitle) el.foodModalTitle.textContent = 'Upraviť potravinu';
+  if (el.foodEditBanner) el.foodEditBanner.hidden = false;
+  if (el.foodEditBannerText) el.foodEditBannerText.textContent = 'Upravuješ: ' + (item.name || '');
+  if (el.foodSubmitBtn) el.foodSubmitBtn.textContent = 'Uložiť zmeny';
+
+  if (el.foodNameInput) el.foodNameInput.value = item.name || '';
+  if (el.foodUnitSelect) el.foodUnitSelect.value = item.jednotka || '100g';
+  if (el.foodKcalInput) el.foodKcalInput.value = item.kcal !== null && item.kcal !== undefined ? String(item.kcal) : '';
+  if (el.foodProteinInput) el.foodProteinInput.value = item.proteinG !== null && item.proteinG !== undefined ? String(item.proteinG).replace('.', ',') : '';
+  if (el.foodCarbsInput) el.foodCarbsInput.value = item.carbsG !== null && item.carbsG !== undefined ? String(item.carbsG).replace('.', ',') : '';
+  if (el.foodFatInput) el.foodFatInput.value = item.fatG !== null && item.fatG !== undefined ? String(item.fatG).replace('.', ',') : '';
+  if (el.foodPackSizeInput) el.foodPackSizeInput.value = item.velkostBalenia !== null && item.velkostBalenia !== undefined ? String(item.velkostBalenia).replace('.', ',') : '';
+  if (el.foodStatusSelect) el.foodStatusSelect.value = item.serverStatus || '';
+  if (el.foodRoleInput) el.foodRoleInput.value = item.rola || '';
+  if (el.foodZeroWasteSelect) el.foodZeroWasteSelect.value = item.zeroWastePravidlo || '';
+  if (el.foodShopInput) el.foodShopInput.value = item.obchod || '';
+  if (el.foodExtraDetails && (item.rola || item.zeroWastePravidlo || item.obchod)) {
+    el.foodExtraDetails.open = true;
+  }
+
+  setFoodFormStatus('', '');
+  updateFoodMacroWarning();
+  if (el.foodNameInput && typeof el.foodNameInput.focus === 'function') {
+    el.foodNameInput.focus();
+  }
+}
+
+function exitFoodEditMode(resetForm) {
+  state.editingFoodTarget = null;
+  if (el.foodModalTitle) el.foodModalTitle.textContent = 'Pridať potravinu';
+  if (el.foodEditBanner) el.foodEditBanner.hidden = true;
+  if (el.foodSubmitBtn) el.foodSubmitBtn.textContent = 'Uložiť potravinu';
+  if (resetForm && el.foodSubmitForm) {
+    el.foodSubmitForm.reset();
+    if (el.foodUnitSelect) el.foodUnitSelect.value = '100g';
+    if (el.foodStatusSelect) el.foodStatusSelect.value = '';
+    if (el.foodExtraDetails) el.foodExtraDetails.open = false;
+  }
+  if (el.foodMacroWarning) {
+    el.foodMacroWarning.hidden = true;
+    el.foodMacroWarning.textContent = '';
+  }
+}
+
 function renderFoodModal() {
   if (!el.foodPendingList) return;
   el.foodPendingList.textContent = '';
@@ -5920,8 +6066,8 @@ function renderFoodModal() {
     el.foodRefreshBtn.disabled = Boolean(state.foodsLoading);
     el.foodRefreshBtn.textContent = state.foodsLoading ? 'Načítavam…' : 'Obnoviť stav';
   }
-  const list = Array.isArray(state.customFoods) ? state.customFoods : [];
-  if (list.length === 0) {
+  const allList = Array.isArray(state.customFoods) ? state.customFoods : [];
+  if (allList.length === 0) {
     const empty = document.createElement('div');
     empty.className = 'food-pending-empty';
     empty.textContent = 'Zatiaľ žiadne pridané potraviny.';
@@ -5929,7 +6075,16 @@ function renderFoodModal() {
     return;
   }
 
-  list.forEach((item, idx) => {
+  const list = filterCustomFoodsList(allList, state.foodSearchQuery);
+  if (list.length === 0) {
+    const emptySearch = document.createElement('div');
+    emptySearch.className = 'food-pending-empty';
+    emptySearch.textContent = 'Žiadna potravina nezodpovedá hľadaniu.';
+    el.foodPendingList.appendChild(emptySearch);
+    return;
+  }
+
+  list.forEach(item => {
     const card = document.createElement('div');
     card.className = 'food-item-card';
 
@@ -5961,6 +6116,54 @@ function renderFoodModal() {
     metaEl.textContent = metaParts.join(' · ');
     card.appendChild(metaEl);
 
+    if (item.status !== 'error' && (item.foodId || item.status === 'saved' || item.status === 'duplicate')) {
+      const actions = document.createElement('div');
+      actions.className = 'food-item-actions';
+
+      const sel = document.createElement('select');
+      sel.className = 'food-quick-status-select';
+      sel.setAttribute('aria-label', 'Preferencia pre ' + item.name);
+      [
+        { value: '', label: '— preferencia —' },
+        { value: 'preferujem', label: 'Preferujem' },
+        { value: 'ok', label: 'OK' },
+        { value: 'zaloha', label: 'Záloha' },
+        { value: 'nejem', label: 'Nejem' }
+      ].forEach(optDef => {
+        const opt = document.createElement('option');
+        opt.value = optDef.value;
+        opt.textContent = optDef.label;
+        sel.appendChild(opt);
+      });
+      sel.value = item.serverStatus || '';
+      sel.addEventListener('change', () => {
+        vibrate(6);
+        enqueueFoodUpdateOp(
+          { foodId: item.foodId || '', matchName: item.name, matchUnit: item.jednotka },
+          { status: sel.value }
+        );
+        setFoodFormStatus(
+          navigator.onLine ? 'ok' : 'warn',
+          navigator.onLine
+            ? 'Preferencia uložená a synchronizuje sa…'
+            : 'Offline — zmena preferencie čaká na odoslanie.'
+        );
+      });
+
+      const editBtn = document.createElement('button');
+      editBtn.type = 'button';
+      editBtn.className = 'food-item-edit-btn';
+      editBtn.textContent = 'Upraviť';
+      editBtn.addEventListener('click', () => {
+        vibrate(6);
+        enterFoodEditMode(item);
+      });
+
+      actions.appendChild(sel);
+      actions.appendChild(editBtn);
+      card.appendChild(actions);
+    }
+
     if (item.status === 'error' && item.errorMessage) {
       const errEl = document.createElement('div');
       errEl.className = 'food-item-error';
@@ -5972,7 +6175,8 @@ function renderFoodModal() {
       dismissBtn.className = 'food-item-dismiss-btn';
       dismissBtn.textContent = 'Odstrániť';
       dismissBtn.addEventListener('click', () => {
-        state.customFoods.splice(idx, 1);
+        const realIdx = state.customFoods.indexOf(item);
+        if (realIdx !== -1) state.customFoods.splice(realIdx, 1);
         saveSnapshot();
         renderFoodModal();
         renderFoodPendingBadge();
@@ -6015,6 +6219,80 @@ function enqueueFoodOp(foodObj) {
   renderFoodPendingBadge();
   flushQueue();
   return opId;
+}
+
+function enqueueFoodUpdateOp(target, patch) {
+  const opId = genOpId();
+  const now = Date.now();
+  const foodId = target && target.foodId ? String(target.foodId) : '';
+  const matchName = target && target.matchName ? String(target.matchName) : '';
+  const matchUnit = target && target.matchUnit ? String(target.matchUnit) : '';
+  const cleanPatch = Object.assign({}, patch);
+  const op = {
+    opId: opId,
+    createdAt: now,
+    action: 'updateFood',
+    dateKey: state.activeKey || state.todayKey || getLocalTodayKey(),
+    foodId: foodId,
+    matchName: matchName,
+    matchUnit: matchUnit,
+    patch: cleanPatch
+  };
+  state.queue.push(op);
+  saveQueue();
+
+  const matchKey = buildFoodDuplicateKey(matchName, matchUnit);
+  const nextList = (state.customFoods || []).map(item => {
+    const it = Object.assign({}, item);
+    const byId = foodId && it.foodId && String(it.foodId) === foodId;
+    const byKey = !byId && matchKey !== '|' && buildFoodDuplicateKey(it.name, it.jednotka) === matchKey;
+    if (byId || byKey) {
+      if (Object.prototype.hasOwnProperty.call(cleanPatch, 'name')) it.name = cleanPatch.name;
+      if (Object.prototype.hasOwnProperty.call(cleanPatch, 'jednotka')) it.jednotka = cleanPatch.jednotka;
+      if (Object.prototype.hasOwnProperty.call(cleanPatch, 'rola')) it.rola = cleanPatch.rola;
+      if (Object.prototype.hasOwnProperty.call(cleanPatch, 'zeroWastePravidlo')) it.zeroWastePravidlo = cleanPatch.zeroWastePravidlo;
+      if (Object.prototype.hasOwnProperty.call(cleanPatch, 'obchod')) it.obchod = cleanPatch.obchod;
+      if (Object.prototype.hasOwnProperty.call(cleanPatch, 'kcal')) it.kcal = cleanPatch.kcal;
+      if (Object.prototype.hasOwnProperty.call(cleanPatch, 'proteinG')) it.proteinG = cleanPatch.proteinG;
+      if (Object.prototype.hasOwnProperty.call(cleanPatch, 'carbsG')) it.carbsG = cleanPatch.carbsG;
+      if (Object.prototype.hasOwnProperty.call(cleanPatch, 'fatG')) it.fatG = cleanPatch.fatG;
+      if (Object.prototype.hasOwnProperty.call(cleanPatch, 'velkostBalenia')) it.velkostBalenia = cleanPatch.velkostBalenia;
+      if (Object.prototype.hasOwnProperty.call(cleanPatch, 'status')) {
+        it.serverStatus = cleanPatch.status || null;
+      }
+      it.clientOpId = opId;
+      it.status = 'local_pending';
+      it.errorMessage = null;
+      it.updatedAt = now;
+    }
+    return it;
+  });
+  state.customFoods = sanitizeCustomFoodsList(nextList);
+  saveSnapshot();
+  state.retryAttempt = 0;
+
+  renderFoodModal();
+  renderFoodPendingBadge();
+  flushQueue();
+  return opId;
+}
+
+function handleFoodUpdatedResult(opId, res) {
+  state.customFoods = reconcileCustomFoods(
+    state.customFoods,
+    { type: 'update_result', opId: opId, res: res },
+    getPendingFoodOpIds()
+  );
+  saveSnapshot();
+  renderFoodPendingBadge();
+  if (el.foodSubmitModalBackdrop && !el.foodSubmitModalBackdrop.hidden) {
+    renderFoodModal();
+    if (res && res.macroWarning && res.macroWarning.warning) {
+      setFoodFormStatus('warn', 'Zmeny uložené do tabuľky Potraviny. ' + res.macroWarning.message);
+    } else {
+      setFoodFormStatus('ok', 'Zmeny potraviny boli uložené do tabuľky Potraviny.');
+    }
+  }
 }
 
 function handleFoodSubmittedResult(opId, res) {
@@ -6100,6 +6378,9 @@ function openFoodModal() {
 
 function closeFoodModal(fromPopState) {
   if (!el.foodSubmitModalBackdrop || el.foodSubmitModalBackdrop.hidden) return;
+  exitFoodEditMode(true);
+  state.foodSearchQuery = '';
+  if (el.foodSearchInput) el.foodSearchInput.value = '';
   el.foodSubmitModalBackdrop.hidden = true;
   if (fromPopState) {
     removeOverlayFromStack('food');
@@ -7206,6 +7487,21 @@ if (el.foodRefreshBtn) {
   }
 });
 
+if (el.foodCancelEditBtn) {
+  el.foodCancelEditBtn.addEventListener('click', () => {
+    vibrate(6);
+    exitFoodEditMode(true);
+    setFoodFormStatus('', '');
+  });
+}
+
+if (el.foodSearchInput) {
+  el.foodSearchInput.addEventListener('input', () => {
+    state.foodSearchQuery = el.foodSearchInput.value || '';
+    renderFoodModal();
+  });
+}
+
 if (el.foodSubmitForm) {
   el.foodSubmitForm.addEventListener('submit', e => {
     e.preventDefault();
@@ -7233,6 +7529,28 @@ if (el.foodSubmitForm) {
       checked.food.fatG
     );
     vibrate(8);
+
+    if (state.editingFoodTarget) {
+      const target = Object.assign({}, state.editingFoodTarget);
+      enqueueFoodUpdateOp(target, checked.food);
+      exitFoodEditMode(true);
+      if (macroWarn.warning) {
+        setFoodFormStatus(
+          'warn',
+          (navigator.onLine ? 'Zmeny uložené a odosielajú sa. ' : 'Offline — zmeny uložené lokálne. ') +
+            macroWarn.message
+        );
+      } else {
+        setFoodFormStatus(
+          navigator.onLine ? 'ok' : 'warn',
+          navigator.onLine
+            ? 'Zmeny uložené lokálne a odosielajú sa…'
+            : 'Offline — zmeny uložené lokálne (čakajú na odoslanie).'
+        );
+      }
+      return;
+    }
+
     enqueueFoodOp(checked.food);
     el.foodSubmitForm.reset();
     if (el.foodUnitSelect) el.foodUnitSelect.value = '100g';

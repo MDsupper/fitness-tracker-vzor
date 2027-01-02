@@ -1847,6 +1847,11 @@
       <p class="food-modal-intro">Potravina sa uloží lokálne hneď a zapíše sa priamo do externej tabuľky Potraviny. Neovplyvňuje denný príjem kcal ani makrá.</p>
 
       <form class="food-form" id="foodSubmitForm" novalidate autocomplete="off">
+        <div class="food-edit-banner" id="foodEditBanner" hidden>
+          <span class="food-edit-banner-text" id="foodEditBannerText">Upravuješ existujúcu potravinu</span>
+          <button class="btn-ghost food-cancel-edit-btn" id="foodCancelEditBtn" type="button">Zrušiť úpravu</button>
+        </div>
+
         <div class="food-row-top">
           <label class="food-field food-field-grow">
             <span class="food-field-label">Názov potraviny</span>
@@ -1934,6 +1939,7 @@
           <h3 class="food-pending-title">Pridané potraviny</h3>
           <button class="icon-btn food-refresh-btn" id="foodRefreshBtn" type="button">Obnoviť stav</button>
         </div>
+        <input class="manual-input food-input food-search-input" id="foodSearchInput" type="search" maxlength="60" placeholder="Hľadať potravinu (názov, obchod, rola…)" aria-label="Hľadať potravinu" autocomplete="off">
         <div class="food-pending-list" id="foodPendingList"></div>
       </section>
     </div>

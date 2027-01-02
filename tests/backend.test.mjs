@@ -1523,14 +1523,15 @@ test('custom food routes (getFoods / submitFood) write directly from row 78, pre
     'submitted_by', 'source'
   ];
 
-  // Realistic 18-col Potraviny sheet: rows 2..77 populated, rows 78..201 empty col B with col H formula
+  // Realistic 18-col Potraviny sheet: rows 2..77 populated (row 77 has blank food_id for legacy backfill test), rows 78..201 empty col B with col H formula
   const buildRealisticRows = () => {
     const rows = [headers18.slice()];
     for (let r = 2; r <= 77; r++) {
+      const isLegacy = r === 77;
       rows.push([
-        'Zaklad', `Existujuca potravina ${r}`, 10, 20, 5, 165,
+        'Zaklad', isLegacy ? 'Stará potravina bez ID' : `Existujuca potravina ${r}`, 10, 20, 5, 165,
         200, `=IF(G${r}="","",F${r}*G${r}/100)`, 'ok', '100g', 'zaklad',
-        'cele_balenie', 'Lidl', '', `fd_seed_${r}`, '2026-12-01 10:00', 'Klient', 'seed'
+        'cele_balenie', 'Lidl', '', isLegacy ? '' : `fd_seed_${r}`, '2026-12-01 10:00', 'Klient', 'seed'
       ]);
     }
     for (let r = 78; r <= 201; r++) {
@@ -1752,4 +1753,99 @@ test('custom food routes (getFoods / submitFood) write directly from row 78, pre
   assert.ok(sosovica);
   assert.equal(sosovica.status, 'preferujem');
   assert.equal(sosovica.velkostBalenia, 400);
+
+  // 10. updateFood by food_id updates provided cells, clears obchod, preserves col H formula and col A kategoria
+  const updOp = '444455556666777788889999';
+  const updRes = env.post({
+    token: TEST_TOKEN,
+    action: 'updateFood',
+    opId: updOp,
+    foodId: submitRes.data.food.foodId,
+    patch: {
+      status: 'zaloha',
+      kcal: 450,
+      proteinG: 20,
+      carbsG: 10,
+      fatG: 5,
+      velkostBalenia: 750,
+      obchod: ''
+    }
+  });
+  assert.equal(updRes.ok, true);
+  assert.equal(updRes.data.status, 'updated');
+  assert.equal(updRes.data.deduplicated, false);
+  assert.equal(updRes.data.backfilledFoodId, false);
+  assert.equal(updRes.data.food.rowNumber, 78);
+  assert.equal(updRes.data.food.status, 'zaloha');
+  assert.equal(updRes.data.food.velkostBalenia, 750);
+  assert.equal(updRes.data.food.obchod, '');
+  assert.ok(updRes.data.macroWarning && updRes.data.macroWarning.warning === true, 'Mismatched macros on updateFood must emit non-blocking macroWarning');
+  assert.equal(updRes.data.macroWarning.estKcal, 165);
+  assert.equal(potSheet._rows[77][7], '=IF(G78="","",F78*G78/100)', 'updateFood MUST preserve row 78 col H formula');
+  assert.equal(potSheet._rows[77][8], 'zaloha', 'col I updated to zaloha');
+  assert.equal(potSheet._rows[77][12], '', 'col M obchod cleared');
+  assert.ok(
+    potSheet._formats.some((f) => f.row === 78 && f.col === 9 && f.fmt === '@'),
+    'Updated status cell must use @ format'
+  );
+
+  // opId replay on updateFood -> deduplicated: true
+  const updReplay = env.post({
+    token: TEST_TOKEN,
+    action: 'updateFood',
+    opId: updOp,
+    foodId: submitRes.data.food.foodId,
+    patch: { status: 'nejem' }
+  });
+  assert.equal(updReplay.ok, true);
+  assert.equal(updReplay.data.deduplicated, true);
+  assert.equal(potSheet._rows[77][8], 'zaloha', 'Replay must NOT overwrite row');
+
+  // 11. updateFood fallback on legacy row 77 (blank food_id) matches potravina+jednotka and backfills food_id
+  const legOp = '55556666777788889999aaaa';
+  const legRes = env.post({
+    token: TEST_TOKEN,
+    action: 'updateFood',
+    opId: legOp,
+    foodId: '',
+    matchName: 'Stará potravina bez ID',
+    matchUnit: '100g',
+    patch: { status: 'preferujem' }
+  });
+  assert.equal(legRes.ok, true);
+  assert.equal(legRes.data.status, 'updated');
+  assert.equal(legRes.data.backfilledFoodId, true, 'Legacy row without food_id must backfill col O');
+  assert.ok(legRes.data.food.foodId.startsWith('fd_'), 'Backfilled food_id must have fd_ prefix');
+  assert.equal(potSheet._rows[76][0], 'Zaklad', 'col A kategoria MUST stay untouched');
+  assert.equal(potSheet._rows[76][7], '=IF(G77="","",F77*G77/100)', 'row 77 col H formula MUST stay untouched');
+  assert.equal(potSheet._rows[76][8], 'preferujem', 'row 77 col I updated');
+  assert.equal(potSheet._rows[76][14], legRes.data.food.foodId, 'row 77 col O food_id backfilled');
+
+  // 12. updateFood validation & error codes
+  const badStatusUpd = env.post({
+    token: TEST_TOKEN,
+    action: 'updateFood',
+    foodId: submitRes.data.food.foodId,
+    patch: { status: 'pending' }
+  });
+  assert.equal(badStatusUpd.ok, false);
+  assert.equal(badStatusUpd.code, 'INVALID_FOOD');
+
+  const notFoundUpd = env.post({
+    token: TEST_TOKEN,
+    action: 'updateFood',
+    foodId: 'fd_does_not_exist',
+    patch: { status: 'ok' }
+  });
+  assert.equal(notFoundUpd.ok, false);
+  assert.equal(notFoundUpd.code, 'FOOD_NOT_FOUND');
+
+  const dupRenameUpd = env.post({
+    token: TEST_TOKEN,
+    action: 'updateFood',
+    foodId: submitRes.data.food.foodId,
+    patch: { name: 'Šošovica červená', jednotka: '100g' }
+  });
+  assert.equal(dupRenameUpd.ok, false);
+  assert.equal(dupRenameUpd.code, 'INVALID_FOOD');
 });

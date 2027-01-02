@@ -1359,6 +1359,85 @@ function handleMockApi(payload, res, profile) {
     });
   }
 
+  if (action === 'updateFood') {
+    if (!state.foodDbConfigured) {
+      return sendJson(res, 200, {
+        ok: false,
+        code: 'FOOD_DB_NOT_CONFIGURED',
+        error: 'Externá databáza potravín (FOOD_DB_SPREADSHEET_ID) nie je nastavená.'
+      });
+    }
+    const patch = payload.patch && typeof payload.patch === 'object' ? payload.patch : (payload.food && typeof payload.food === 'object' ? payload.food : null);
+    if (!patch || Object.keys(patch).length === 0) {
+      return sendJson(res, 200, { ok: false, code: 'INVALID_FOOD', error: 'Chýbajú polia na úpravu potraviny.' });
+    }
+    const allowedStatuses = ['preferujem', 'ok', 'zaloha', 'nejem'];
+    const allowedUnits = ['100g', '100ml', '1ks'];
+    const toNullNum = (v) => (v === null || v === undefined || v === '') ? null : (Number.isFinite(Number(v)) ? Number(v) : null);
+    if (patch.status !== undefined && patch.status !== null && String(patch.status).trim() !== '' && !allowedStatuses.includes(String(patch.status).trim().toLowerCase())) {
+      return sendJson(res, 200, { ok: false, code: 'INVALID_FOOD', error: 'Neplatná preferencia (status).' });
+    }
+    if (patch.jednotka !== undefined && !allowedUnits.includes(String(patch.jednotka).trim().toLowerCase())) {
+      return sendJson(res, 200, { ok: false, code: 'INVALID_FOOD', error: 'Neplatná jednotka.' });
+    }
+    if (patch.name !== undefined && (typeof patch.name !== 'string' || patch.name.trim().length < 2 || patch.name.trim().length > 80)) {
+      return sendJson(res, 200, { ok: false, code: 'INVALID_FOOD', error: 'Neplatný názov.' });
+    }
+
+    const reqFoodId = String(payload.foodId || payload.food_id || '').trim();
+    const matchName = String(payload.matchName || payload.match_name || '').trim();
+    const matchUnit = String(payload.matchUnit || payload.match_unit || '').trim().toLowerCase();
+    let target = reqFoodId ? state.foods.find((f) => f.foodId === reqFoodId) : null;
+    if (!target && matchName && matchUnit) {
+      target = state.foods.find((f) => !f.foodId && String(f.name || '').trim() === matchName && String(f.jednotka || '').trim().toLowerCase() === matchUnit)
+        || state.foods.find((f) => String(f.name || '').trim() === matchName && String(f.jednotka || '').trim().toLowerCase() === matchUnit)
+        || null;
+    }
+    if (!target) {
+      return sendJson(res, 200, { ok: false, code: 'FOOD_NOT_FOUND', error: 'Potravina sa v tabuľke Potraviny nenašla.' });
+    }
+
+    const opId = payload.opId || null;
+    if (opId && state.opIds.has(opId)) {
+      return sendJson(res, 200, { ok: true, data: { status: 'updated', deduplicated: true, backfilledFoodId: false, macroWarning: null, food: target } });
+    }
+
+    let backfilledFoodId = false;
+    if (!target.foodId) {
+      target.foodId = `fd_${opId ? String(opId).slice(0, 12) : Date.now().toString(36)}`;
+      backfilledFoodId = true;
+    }
+    if (patch.name !== undefined) target.name = patch.name.trim();
+    if (patch.jednotka !== undefined) target.jednotka = String(patch.jednotka).trim().toLowerCase();
+    if (patch.status !== undefined) target.status = String(patch.status || '').trim().toLowerCase();
+    if (patch.rola !== undefined) target.rola = String(patch.rola || '').trim().slice(0, 60);
+    if (patch.zeroWastePravidlo !== undefined) target.zeroWastePravidlo = String(patch.zeroWastePravidlo || '').trim().toLowerCase();
+    if (patch.obchod !== undefined) target.obchod = String(patch.obchod || '').trim().slice(0, 60);
+    if (patch.kcal !== undefined) target.kcal = toNullNum(patch.kcal);
+    if (patch.proteinG !== undefined) target.proteinG = toNullNum(patch.proteinG);
+    if (patch.carbsG !== undefined) target.carbsG = toNullNum(patch.carbsG);
+    if (patch.fatG !== undefined) target.fatG = toNullNum(patch.fatG);
+    if (patch.velkostBalenia !== undefined) target.velkostBalenia = toNullNum(patch.velkostBalenia);
+
+    let macroWarning = null;
+    if (target.kcal !== null && target.proteinG !== null && target.carbsG !== null && target.fatG !== null) {
+      const estKcal = target.proteinG * 4 + target.carbsG * 4 + target.fatG * 9;
+      if (Math.abs(target.kcal - estKcal) > Math.max(20, estKcal * 0.15)) {
+        macroWarning = {
+          warning: true,
+          estKcal: Math.round(estKcal),
+          diffKcal: Math.round(target.kcal - estKcal),
+          message: `Zadané kcal (${target.kcal}) sa líšia od súčtu makier (~${Math.round(estKcal)} kcal).`
+        };
+      }
+    }
+    if (opId) state.opIds.add(opId);
+    return sendJson(res, 200, {
+      ok: true,
+      data: { status: 'updated', deduplicated: false, backfilledFoodId, macroWarning, food: target }
+    });
+  }
+
   if (action === 'report') {
     const days = payload.days;
     if (days !== 14 && days !== 30) {

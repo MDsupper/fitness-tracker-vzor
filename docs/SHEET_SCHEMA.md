@@ -223,7 +223,7 @@ Automaticky obnovovaný čistý analytický súhrn vypočítaný funkciou `compu
 
 ## 8. Sprievodná externá databáza potravín a snackov (3 hárky)
 
-> **Rozsah a napojenie:** Táto databáza je **samostatný sprievodný Google Sheet** pripojený voliteľne cez `FOOD_DB_SPREADSHEET_ID` v `ScriptProperties` (nie je súčasťou 7-hárkového trackera a nikdy nesmie zapisovať do `Data`). Hárok `Potraviny` podporuje klientske návrhy z PWA cez `action: 'submitFood'` a čítanie stavov cez `action: 'getFoods'` (bez plného CRUD/mazania pred 3. 1. 2027).
+> **Rozsah a napojenie:** Táto databáza je **samostatný sprievodný Google Sheet** pripojený voliteľne cez `FOOD_DB_SPREADSHEET_ID` v `ScriptProperties` (nie je súčasťou 7-hárkového trackera a nikdy nesmie zapisovať do `Data`). Hárok `Potraviny` podporuje klientske čítanie (`action: 'getFoods'`), priamy zápis od riadku 78+ (`action: 'submitFood'`) a úpravu existujúcich riadkov (`action: 'updateFood'`, párovanie cez `food_id` alebo fallback na `potravina` + `jednotka` s backfillom `food_id`, bez mazania a bez prepisu stĺpca `H` `kcal_balenie`).
 
 Obsahuje 3 hárky:
 
@@ -279,8 +279,8 @@ Stručné pravidlá správania pre Gemini Notebook: ľudský tón bez potravinov
 | --- | --- | :--- |
 | `STEPS_API_TOKEN` | **Áno** | Tajný Bearer token (min. **32 znakov**). Pred porovnaním cez `constantTimeEqual` backend aplikuje `serverToken.trim()`. Funkcia `setupTemplate()` vygeneruje 48-znakový hex token iba vtedy, ak chýba alebo je kratší ako 32 znakov, a **nikdy** ho nevracia ani neloguje. |
 | `SETS_SPREADSHEET_ID` | Voliteľné | ID externého Google Sheetu pre hárok `Sets` (ak klient ukladá tréningové série mimo hlavného trackera). |
-| `FOOD_DB_SPREADSHEET_ID` | Voliteľné | ID externého Google Sheetu s databázou potravín (`Potraviny`) pre akcie `getFoods` a `submitFood`. Formát `/^[a-zA-Z0-9_-]{10,128}$/`; pri chýbaní/neplatnosti vracia `FOOD_DB_NOT_CONFIGURED` / `INVALID_FOOD_DB_ID` / `FOOD_DB_ACCESS_DENIED` bez fallbacku do `Data`. |
-| `STEPS_OP_IDS_0`, `STEPS_OP_IDS_1`, … | Automatické | Chunkovaný kruhový buffer pre deduplikáciu posledných **300** `opId` identifikátorov (zdieľaný pre `add`, `set`, `setDay`, `saveTraining`, `saveActivity` aj `submitFood`). Každý chunk má `< 7500` bajtov. |
+| `FOOD_DB_SPREADSHEET_ID` | Voliteľné | ID externého Google Sheetu s databázou potravín (`Potraviny`) pre akcie `getFoods`, `submitFood` a `updateFood`. Formát `/^[a-zA-Z0-9_-]{10,128}$/`; pri chýbaní/neplatnosti vracia `FOOD_DB_NOT_CONFIGURED` / `INVALID_FOOD_DB_ID` / `FOOD_DB_ACCESS_DENIED` bez fallbacku do `Data`. |
+| `STEPS_OP_IDS_0`, `STEPS_OP_IDS_1`, … | Automatické | Chunkovaný kruhový buffer pre deduplikáciu posledných **300** `opId` identifikátorov (zdieľaný pre `add`, `set`, `setDay`, `saveTraining`, `saveActivity`, `submitFood` aj `updateFood`). Každý chunk má `< 7500` bajtov. |
 | `STEPS_OP_IDS_COUNT` | Automatické | Počet aktívnych `STEPS_OP_IDS_*` chunkov. |
 | *(akýkoľvek kľúč z `Config`)* | Voliteľné | Ak je definovaný v `ScriptProperties`, má prednosť pred hodnotou v hárku `Config`. |
 
