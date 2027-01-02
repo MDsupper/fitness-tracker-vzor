@@ -1,6 +1,6 @@
 'use strict';
 
-const CACHE_NAME = 'kroky-shell-v18';
+const CACHE_NAME = 'kroky-shell-v19';
 const CORE_ASSETS = [
   './',
   './index.html',

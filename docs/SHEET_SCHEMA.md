@@ -223,21 +223,37 @@ Automaticky obnovovaný čistý analytický súhrn vypočítaný funkciou `compu
 
 ## 8. Sprievodná externá databáza potravín a snackov (3 hárky)
 
-> **Rozsah pred product freeze 3. 1. 2027:** Táto databáza je **samostatný sprievodný Google Sheet** pre Gemini Notebook (nie je súčasťou 7-hárkového trackera a **nemá CRUD editáciu v PWA** pred 3. 1. 2027).
+> **Rozsah a napojenie:** Táto databáza je **samostatný sprievodný Google Sheet** pripojený voliteľne cez `FOOD_DB_SPREADSHEET_ID` v `ScriptProperties` (nie je súčasťou 7-hárkového trackera a nikdy nesmie zapisovať do `Data`). Hárok `Potraviny` podporuje klientske návrhy z PWA cez `action: 'submitFood'` a čítanie stavov cez `action: 'getFoods'` (bez plného CRUD/mazania pred 3. 1. 2027).
 
 Obsahuje 3 hárky:
 
 ### 8.1 Hárok `Potraviny`
 
-Zoznam preferovaných, bežných aj záložných potravín klienta s jasným nákupným a zero-waste kontextom:
+Zoznam preferovaných, bežných aj záložných potravín klienta s jasným nákupným a zero-waste kontextom. Backend číta hlavičky v riadku 1 cez header-based aliasy; existujúcich 5 kanonických stĺpcov ostáva nezmenených a voliteľné stĺpce sa pri chýbaní bezpečne dopĺňajú iba na koniec riadka 1 (`ensurePotravinyColumns`):
+
+**Kanonické stĺpce (5):**
 
 | Stĺpec | Povolené hodnoty / účel |
 | :--- | :--- |
-| `status` | `preferujem` \| `ok` \| `zaloha` \| `nejem` |
+| `status` | `pending` \| `preferujem` \| `ok` \| `zaloha` \| `nejem` (nové návrhy z PWA sa zapisujú ako `pending`) |
 | `jednotka` | `100g` \| `100ml` \| `1ks` |
 | `rola` | Funkcia potraviny v jedálničku (napr. bielkovinová kotva, sacharid, tuk, zelenina, dochutenie). |
 | `zero_waste_pravidlo` | `cele_balenie` \| `po_kusoch` \| `gramaz_zo_zasob` \| `zanedbatelne` |
 | `obchod` | Typický obchod alebo dostupnosť pre klienta. |
+
+**Dopĺňané voliteľné stĺpce pre PWA návrhy (9, append-only na koniec riadka 1):**
+
+| Stĺpec | Typ / formát | Popis |
+| :--- | :--- | :--- |
+| `food_id` | text (`@`) | Unikátne ID návrhu vygenerované backendom (napr. UUID/prefix). |
+| `name` | text (`@`) | Názov potraviny (2–80 znakov, sanitizovaný proti formula injection). |
+| `kcal` | číslo / prázdne | Kalórie na jednotku (`0–2000`, celé číslo; prázdne = `null`, nikdy `0`). |
+| `protein_g` | číslo / prázdne | Bielkoviny v g (`0–200`, max. 1 desatinné miesto; prázdne = `null`). |
+| `carbs_g` | číslo / prázdne | Sacharidy v g (`0–200`, max. 1 desatinné miesto; prázdne = `null`). |
+| `fat_g` | číslo / prázdne | Tuky v g (`0–200`, max. 1 desatinné miesto; prázdne = `null`). |
+| `submitted_at` | text (`@`) | ISO časová pečiatka odoslania návrhu. |
+| `submitted_by` | text (`@`) | Označenie odosielateľa (napr. `clientLabel` alebo `Klient`). |
+| `source` | text (`@`) | Pôvod záznamu (pre návrhy z modálu `pwa`). |
 
 ### 8.2 Hárok `Snacky`
 
@@ -265,7 +281,9 @@ Stručné pravidlá správania pre Gemini Notebook: ľudský tón bez potravinov
 | Kľúč | Povinné | Popis |
 | --- | --- | :--- |
 | `STEPS_API_TOKEN` | **Áno** | Tajný Bearer token (min. **32 znakov**). Pred porovnaním cez `constantTimeEqual` backend aplikuje `serverToken.trim()`. Funkcia `setupTemplate()` vygeneruje 48-znakový hex token iba vtedy, ak chýba alebo je kratší ako 32 znakov, a **nikdy** ho nevracia ani neloguje. |
-| `STEPS_OP_IDS_0`, `STEPS_OP_IDS_1`, … | Automatické | Chunkovaný kruhový buffer pre deduplikáciu posledných **300** `opId` identifikátorov (zdieľaný pre `add`, `set`, `setDay`, `saveTraining` aj `saveActivity`). Každý chunk má `< 7500` bajtov. |
+| `SETS_SPREADSHEET_ID` | Voliteľné | ID externého Google Sheetu pre hárok `Sets` (ak klient ukladá tréningové série mimo hlavného trackera). |
+| `FOOD_DB_SPREADSHEET_ID` | Voliteľné | ID externého Google Sheetu s databázou potravín (`Potraviny`) pre akcie `getFoods` a `submitFood`. Formát `/^[a-zA-Z0-9_-]{10,128}$/`; pri chýbaní/neplatnosti vracia `FOOD_DB_NOT_CONFIGURED` / `INVALID_FOOD_DB_ID` / `FOOD_DB_ACCESS_DENIED` bez fallbacku do `Data`. |
+| `STEPS_OP_IDS_0`, `STEPS_OP_IDS_1`, … | Automatické | Chunkovaný kruhový buffer pre deduplikáciu posledných **300** `opId` identifikátorov (zdieľaný pre `add`, `set`, `setDay`, `saveTraining`, `saveActivity` aj `submitFood`). Každý chunk má `< 7500` bajtov. |
 | `STEPS_OP_IDS_COUNT` | Automatické | Počet aktívnych `STEPS_OP_IDS_*` chunkov. |
 | *(akýkoľvek kľúč z `Config`)* | Voliteľné | Ak je definovaný v `ScriptProperties`, má prednosť pred hodnotou v hárku `Config`. |
 

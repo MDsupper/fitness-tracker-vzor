@@ -101,7 +101,7 @@ test('sw.js cache version, training.js precache, localStorage keys, and hygiene 
   const appJs = read('app.js');
   const trainingJs = read('training.js');
 
-  assert.ok(swJs.includes("CACHE_NAME = 'kroky-shell-v18'"), 'sw.js must use kroky-shell-v18');
+  assert.ok(swJs.includes("CACHE_NAME = 'kroky-shell-v19'"), 'sw.js must use kroky-shell-v19');
   assert.ok(swJs.includes("'./training.js'"), 'sw.js must precache ./training.js');
   assert.ok(/cache\s*:\s*'reload'/.test(swJs), "sw.js must use { cache: 'reload' }");
 
@@ -2633,4 +2633,196 @@ test('Rest timer gym-audible Web Audio synthesis: 1.8-2.6 kHz harmonic/dual-tone
   assert.ok(envPeaks.length >= 4 && envPeaks.every((v) => v > 0.8 && v < 1.0), 'Peak envelope gain must be loud yet strictly < 1.0');
   const releases = gainEvents.filter((e) => e.kind === 'gain' && e.op === 'exp').map((e) => e.v);
   assert.ok(releases.every((v) => v >= 0.0001), 'Exponential ramps must stay strictly positive');
+});
+
+test('custom food submission modal markup, guardrails, queue safety, and reconcileCustomFoods lifecycle', async () => {
+  const vm = await import('node:vm');
+  const indexHtml = read('index.html');
+  const appJs = read('app.js');
+  const css = read('styles.css');
+  const features = read('docs/SYSTEM_FEATURES.md');
+  const sheetSchema = read('docs/SHEET_SCHEMA.md');
+
+  // 1. Markup & zero required attributes inside #foodSubmitModalBackdrop
+  for (const id of [
+    'dayFoodSubmitBtn',
+    'dayFoodPendingMeta',
+    'foodSubmitModalBackdrop',
+    'foodModalTitle',
+    'foodModalCloseBtn',
+    'foodSubmitForm',
+    'foodNameInput',
+    'foodUnitSelect',
+    'foodKcalInput',
+    'foodProteinInput',
+    'foodCarbsInput',
+    'foodFatInput',
+    'foodExtraDetails',
+    'foodRoleInput',
+    'foodZeroWasteSelect',
+    'foodShopInput',
+    'foodFormStatus',
+    'foodSubmitBtn',
+    'foodRefreshBtn',
+    'foodPendingList'
+  ]) {
+    assert.ok(indexHtml.includes(`id="${id}"`), `Missing #${id} in index.html`);
+  }
+
+  const modalStart = indexHtml.indexOf('id="foodSubmitModalBackdrop"');
+  const modalEnd = indexHtml.indexOf('id="celebrationLayer"');
+  assert.ok(modalStart > 0 && modalEnd > modalStart, '#foodSubmitModalBackdrop must sit before #celebrationLayer');
+  const modalSlice = indexHtml.slice(modalStart, modalEnd);
+  assert.ok(!/\brequired\b/i.test(modalSlice), '#foodSubmitModalBackdrop must not use native required attributes');
+
+  // 2. PermanentApiError codes & queue safety (dateKey + eviction)
+  for (const code of ['INVALID_FOOD', 'FOOD_DB_NOT_CONFIGURED', 'INVALID_FOOD_DB_ID', 'FOOD_DB_ACCESS_DENIED']) {
+    assert.ok(appJs.includes(`'${code}'`), `PermanentApiError handling must include ${code}`);
+  }
+  assert.ok(appJs.includes('payload.food = op.food'), 'flushQueue must forward payload.food for submitFood');
+  assert.ok(appJs.includes('handleFoodSubmittedResult(op.opId, res)'), 'flushQueue must reconcile submitFood success');
+  assert.ok(appJs.includes('handleFoodSubmitError(op.opId, err.message)'), 'flushQueue must record PermanentApiError for submitFood');
+  const enqueueStart = appJs.indexOf('function enqueueFoodOp(');
+  const enqueueEnd = appJs.indexOf('function handleFoodSubmittedResult(');
+  const enqueueSlice = appJs.slice(enqueueStart, enqueueEnd);
+  assert.ok(enqueueSlice.includes('dateKey:'), 'enqueueFoodOp must include dateKey so loadQueue() keeps submitFood ops');
+
+  // 3. overlayStack / Escape / popstate / showSetup wiring
+  assert.ok(appJs.includes('closeFoodModal(false)'), 'showSetup/popstate/Escape must close food modal');
+  assert.ok(appJs.includes("pushHistoryOverlay('food')"), 'openFoodModal must push overlay state');
+
+  // 4. Docs parity for getFoods / submitFood & FOOD_DB_SPREADSHEET_ID
+  assert.ok(features.includes("action: 'getFoods'") && features.includes("action: 'submitFood'"));
+  assert.ok(features.includes('FOOD_DB_SPREADSHEET_ID'));
+  assert.ok(sheetSchema.includes('FOOD_DB_SPREADSHEET_ID'));
+
+  // 5. Calorie/macro isolation: customFoods must never feed day calorie/macro/weight calculators
+  for (const fnName of ['getEffectiveDay', 'buildUnifiedMacroDayPatch', 'computeStepsTabWeightSeries']) {
+    const start = appJs.indexOf(`function ${fnName}(`);
+    assert.ok(start > 0, `Expected ${fnName} in app.js`);
+    const nextFn = appJs.indexOf('\nfunction ', start + 1);
+    const body = appJs.slice(start, nextFn > start ? nextFn : start + 2500);
+    assert.ok(!body.includes('customFoods'), `${fnName} must NOT read customFoods`);
+  }
+
+  // 6. Stitch CSS hygiene for new .food-* rules
+  const foodCssStart = css.indexOf('.food-');
+  assert.ok(foodCssStart > 0, 'Expected .food-* styles in styles.css');
+  const foodCss = css.slice(foodCssStart);
+  assert.ok(!/100d?vh/i.test(foodCss));
+  assert.ok(!/\border\s*:/i.test(foodCss));
+  assert.ok(!/\bitalic\b/i.test(foodCss));
+
+  // 7. VM lifecycle test for pure food helpers + reconcileCustomFoods
+  const helperStart = appJs.indexOf('const ALLOWED_FOOD_UNITS =');
+  const helperEnd = appJs.indexOf('function getPendingFoodOpIds(');
+  assert.ok(helperStart > 0 && helperEnd > helperStart, 'Food helper slice not found in app.js');
+  const ctx = vm.createContext({
+    Set, Map, Array, Object, String, Number, Date, Math, JSON, RegExp, isFinite
+  });
+  vm.runInContext(
+    appJs.slice(helperStart, helperEnd) +
+      '\nthis.__api = { normalizeFoodKeyText, buildFoodDuplicateKey, parseOptionalFoodMacro, sanitizeCustomFoodsList, validateCustomFoodInput, mapServerFoodStatusToLocal, reconcileCustomFoods };',
+    ctx
+  );
+  const api = ctx.__api;
+
+  assert.equal(api.normalizeFoodKeyText("  '=Šošovica   červená "), '=sosovica cervena');
+  assert.equal(api.normalizeFoodKeyText('  Šošovica   červená '), 'sosovica cervena');
+  assert.equal(api.buildFoodDuplicateKey('Kuracie prsia', '100g'), 'kuracie prsia|100g');
+  const pEmpty = api.parseOptionalFoodMacro('', 0, 2000, true);
+  assert.equal(pEmpty.ok, true);
+  assert.equal(pEmpty.value, null);
+  const pComma = api.parseOptionalFoodMacro('12,46', 0, 200, false);
+  assert.equal(pComma.ok, true);
+  assert.equal(pComma.value, 12.5);
+
+  // Offline add + reload JSON round-trip preserves local_pending and null macros
+  const vOk = api.validateCustomFoodInput({
+    name: '  Ovsená kaša  ',
+    jednotka: '100g',
+    kcal: '365',
+    proteinG: '',
+    carbsG: '60,5',
+    fatG: ''
+  });
+  assert.equal(vOk.ok, true);
+  assert.equal(vOk.food.kcal, 365);
+  assert.equal(vOk.food.proteinG, null);
+  assert.equal(vOk.food.carbsG, 60.5);
+  assert.equal(vOk.food.fatG, null);
+
+  const initialList = api.sanitizeCustomFoodsList(JSON.parse(JSON.stringify([{
+    ...vOk.food,
+    clientOpId: 'op_offline_1',
+    status: 'local_pending',
+    createdAt: 1000,
+    updatedAt: 1000
+  }])));
+  assert.equal(initialList.length, 1);
+  assert.equal(initialList[0].status, 'local_pending');
+  assert.equal(initialList[0].proteinG, null);
+
+  // submit_result -> pending with foodId
+  const afterPending = api.reconcileCustomFoods(initialList, {
+    type: 'submit_result',
+    opId: 'op_offline_1',
+    res: {
+      status: 'pending',
+      food: { foodId: 'fd_abc', name: 'Ovsená kaša', jednotka: '100g', status: 'pending' }
+    }
+  }, new Set());
+  assert.equal(afterPending[0].status, 'pending');
+  assert.equal(afterPending[0].foodId, 'fd_abc');
+
+  // submit_result -> duplicate preserves serverStatus
+  const afterDup = api.reconcileCustomFoods([{
+    clientOpId: 'op_dup_1',
+    name: 'Skyr',
+    jednotka: '100g',
+    status: 'local_pending'
+  }], {
+    type: 'submit_result',
+    opId: 'op_dup_1',
+    res: {
+      status: 'duplicate',
+      food: { foodId: 'fd_skyr', name: 'Skyr', jednotka: '100g', status: 'preferujem' }
+    }
+  }, new Set());
+  assert.equal(afterDup[0].status, 'duplicate');
+  assert.equal(afterDup[0].serverStatus, 'preferujem');
+
+  // server_list upgrades pending -> approved while preserving unrelated queued local_pending
+  const combined = [
+    ...afterPending,
+    { clientOpId: 'op_still_queued', name: 'Mandle', jednotka: '100g', status: 'local_pending', kcal: null, proteinG: null, carbsG: null, fatG: null }
+  ];
+  const afterServer = api.reconcileCustomFoods(combined, {
+    type: 'server_list',
+    foods: [
+      { foodId: 'fd_abc', name: 'Ovsená kaša', jednotka: '100g', status: 'preferujem', kcal: 365, proteinG: 13 }
+    ]
+  }, new Set(['op_still_queued']));
+  const oat = afterServer.find((f) => f.foodId === 'fd_abc');
+  const almond = afterServer.find((f) => f.clientOpId === 'op_still_queued');
+  assert.equal(oat.status, 'approved');
+  assert.equal(oat.proteinG, 13);
+  assert.ok(almond && almond.status === 'local_pending', 'Queued local_pending item must be preserved across server_list');
+
+  // submit_error sets error state without losing entered fields
+  const afterErr = api.reconcileCustomFoods([{
+    clientOpId: 'op_err_1',
+    name: 'Avokádo',
+    jednotka: '1ks',
+    kcal: 240,
+    status: 'local_pending'
+  }], {
+    type: 'submit_error',
+    opId: 'op_err_1',
+    message: 'FOOD_DB_NOT_CONFIGURED'
+  }, new Set());
+  assert.equal(afterErr[0].status, 'error');
+  assert.equal(afterErr[0].name, 'Avokádo');
+  assert.equal(afterErr[0].kcal, 240);
+  assert.equal(afterErr[0].errorMessage, 'FOOD_DB_NOT_CONFIGURED');
 });

@@ -18,6 +18,14 @@ var SETTINGS_HISTORY_SHEET_NAME = 'Settings_History';
 var COACH_SUMMARY_SHEET_NAME = 'Coach_Summary';
 var TOKEN_PROPERTY_KEY = 'STEPS_API_TOKEN';
 var SETS_SPREADSHEET_ID_PROP_KEY = 'SETS_SPREADSHEET_ID';
+var FOOD_DB_SPREADSHEET_ID_PROP_KEY = 'FOOD_DB_SPREADSHEET_ID';
+var POTRAVINY_SHEET_NAME = 'Potraviny';
+var ALLOWED_FOOD_UNITS = ['100g', '100ml', '1ks'];
+var ALLOWED_FOOD_STATUSES = ['pending', 'preferujem', 'ok', 'zaloha', 'nejem'];
+var ALLOWED_ZERO_WASTE_RULES = ['cele_balenie', 'po_kusoch', 'gramaz_zo_zasob', 'zanedbatelne'];
+var POTRAVINY_CANONICAL_HEADERS = ['status', 'jednotka', 'rola', 'zero_waste_pravidlo', 'obchod'];
+var POTRAVINY_OPTIONAL_HEADERS = ['food_id', 'name', 'kcal', 'protein_g', 'carbs_g', 'fat_g', 'submitted_at', 'submitted_by', 'source'];
+var MAX_RETURNED_FOODS = 200;
 var MIN_TOKEN_LENGTH = 32;
 var MAX_PAYLOAD_BYTES = 65536;
 var LOCK_TIMEOUT_MS = 10000;
@@ -2478,6 +2486,43 @@ function getSetsSpreadsheet(cfg) {
   return getSpreadsheet();
 }
 
+function getFoodDbSpreadsheet() {
+  var props = getScriptProps();
+  var rawId = props.getProperty(FOOD_DB_SPREADSHEET_ID_PROP_KEY);
+  var foodId = typeof rawId === 'string' ? rawId.trim() : '';
+  if (!foodId) {
+    return {
+      ok: false,
+      code: 'FOOD_DB_NOT_CONFIGURED',
+      error: 'Externá databáza potravín (FOOD_DB_SPREADSHEET_ID) nie je nastavená v Script Properties.'
+    };
+  }
+  if (!/^[a-zA-Z0-9_-]{10,128}$/.test(foodId)) {
+    return {
+      ok: false,
+      code: 'INVALID_FOOD_DB_ID',
+      error: 'Neplatné FOOD_DB_SPREADSHEET_ID v Script Properties.'
+    };
+  }
+  try {
+    var foodSs = SpreadsheetApp.openById(foodId);
+    if (!foodSs) {
+      return {
+        ok: false,
+        code: 'FOOD_DB_ACCESS_DENIED',
+        error: 'Nepodarilo sa otvoriť externú databázu potravín. Skontroluj oprávnenia.'
+      };
+    }
+    return { ok: true, spreadsheet: foodSs };
+  } catch (_) {
+    return {
+      ok: false,
+      code: 'FOOD_DB_ACCESS_DENIED',
+      error: 'Nepodarilo sa otvoriť externú databázu potravín. Skontroluj oprávnenia.'
+    };
+  }
+}
+
 function _getDriveFolderSafe(folderId) {
   if (!folderId || typeof DriveApp === 'undefined' || !DriveApp || typeof DriveApp.getFolderById !== 'function') {
     return null;
@@ -3880,6 +3925,369 @@ function onOpen() {
 }
 
 // ---------------------------------------------------------------------------
+// Externá databáza potravín (Potraviny) — Option A: FOOD_DB_SPREADSHEET_ID
+// ---------------------------------------------------------------------------
+
+var POTRAVINY_HEADER_ALIASES = {
+  food_id: ['food_id', 'id'],
+  name: ['name', 'nazov', 'názov', 'potravina', 'food_name'],
+  status: ['status', 'stav'],
+  jednotka: ['jednotka', 'unit'],
+  rola: ['rola', 'role'],
+  zero_waste_pravidlo: ['zero_waste_pravidlo', 'zero_waste'],
+  obchod: ['obchod', 'shop', 'store'],
+  kcal: ['kcal', 'kalorie', 'kalórie', 'calories'],
+  protein_g: ['protein_g', 'protein', 'bielkoviny', 'bielkoviny_g'],
+  carbs_g: ['carbs_g', 'carbs', 'sacharidy', 'sacharidy_g'],
+  fat_g: ['fat_g', 'fat', 'tuky', 'tuky_g'],
+  submitted_at: ['submitted_at'],
+  submitted_by: ['submitted_by'],
+  source: ['source']
+};
+
+var _NORMALIZED_POTRAVINY_ALIAS_LOOKUP = _buildAliasLookupFromMap(POTRAVINY_HEADER_ALIASES);
+
+function resolvePotravinyHeaderMap(headerRow) {
+  return _resolveHeaderMapWithLookup(headerRow, _NORMALIZED_POTRAVINY_ALIAS_LOOKUP);
+}
+
+function normalizeFoodKeyText(raw) {
+  if (raw === null || raw === undefined) return '';
+  var s = String(raw).trim();
+  if (s.charAt(0) === "'" && /^[=+\-@\t\r]/.test(s.slice(1))) {
+    s = s.slice(1);
+  }
+  s = s.toLowerCase();
+  if (typeof s.normalize === 'function') {
+    s = s.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  }
+  return s.replace(/\s+/g, ' ').trim();
+}
+
+function buildFoodDuplicateKey(name, jednotka) {
+  return normalizeFoodKeyText(name) + '|' + String(jednotka || '').trim().toLowerCase();
+}
+
+function _parseOptionalFoodNumber(raw) {
+  if (raw === null || raw === undefined) return null;
+  if (typeof raw === 'string' && raw.trim() === '') return null;
+  return parseFlexibleNumber(raw);
+}
+
+function ensurePotravinySheet(foodSs) {
+  var allHeaders = POTRAVINY_CANONICAL_HEADERS.concat(POTRAVINY_OPTIONAL_HEADERS);
+  var sheet = foodSs.getSheetByName(POTRAVINY_SHEET_NAME);
+  if (!sheet) {
+    sheet = foodSs.insertSheet(POTRAVINY_SHEET_NAME);
+    sheet.getRange(1, 1, 1, allHeaders.length).setValues([allHeaders]).setNumberFormat('@');
+    return sheet;
+  }
+  if (sheet.getLastRow() === 0 || sheet.getLastColumn() === 0) {
+    sheet.getRange(1, 1, 1, allHeaders.length).setValues([allHeaders]).setNumberFormat('@');
+  }
+  return sheet;
+}
+
+function ensurePotravinyColumns(sheet) {
+  var allHeaders = POTRAVINY_CANONICAL_HEADERS.concat(POTRAVINY_OPTIONAL_HEADERS);
+  var lastCol = Math.max(sheet.getLastColumn(), 1);
+  var headerRow = sheet.getRange(1, 1, 1, lastCol).getValues()[0];
+  var resolved = resolvePotravinyHeaderMap(headerRow);
+  var missing = [];
+  for (var i = 0; i < allHeaders.length; i++) {
+    var colName = allHeaders[i];
+    if (resolved.map[colName] === undefined) {
+      missing.push(colName);
+    }
+  }
+  if (missing.length > 0) {
+    var startCol = headerRow.length + 1;
+    sheet.getRange(1, startCol, 1, missing.length).setValues([missing]).setNumberFormat('@');
+    for (var m = 0; m < missing.length; m++) {
+      headerRow.push(missing[m]);
+    }
+    resolved = resolvePotravinyHeaderMap(headerRow);
+  }
+  return {
+    map: resolved.map,
+    headerLength: headerRow.length
+  };
+}
+
+function readPotravinyRows(sheet) {
+  var lastRow = sheet.getLastRow();
+  var lastCol = sheet.getLastColumn();
+  if (lastRow < 2 || lastCol < 1) return [];
+  var headerRow = sheet.getRange(1, 1, 1, lastCol).getValues()[0];
+  var resolved = resolvePotravinyHeaderMap(headerRow);
+  var map = resolved.map;
+  var values = sheet.getRange(2, 1, lastRow - 1, lastCol).getValues();
+  var out = [];
+
+  function cell(row, key) {
+    var idx = map[key];
+    return idx === undefined ? '' : row[idx];
+  }
+
+  for (var i = 0; i < values.length; i++) {
+    var row = values[i];
+    var hasAny = false;
+    for (var c = 0; c < row.length; c++) {
+      if (row[c] !== '' && row[c] !== null && row[c] !== undefined) {
+        hasAny = true;
+        break;
+      }
+    }
+    if (!hasAny) continue;
+
+    var rawStatus = String(cell(row, 'status') || '').trim().toLowerCase();
+    var statusVal = ALLOWED_FOOD_STATUSES.indexOf(rawStatus) !== -1 ? rawStatus : (rawStatus || 'pending');
+    var rawUnit = String(cell(row, 'jednotka') || '').trim();
+    var kcalVal = _parseOptionalFoodNumber(cell(row, 'kcal'));
+    var proteinVal = _parseOptionalFoodNumber(cell(row, 'protein_g'));
+    var carbsVal = _parseOptionalFoodNumber(cell(row, 'carbs_g'));
+    var fatVal = _parseOptionalFoodNumber(cell(row, 'fat_g'));
+
+    out.push({
+      rowNumber: i + 2,
+      foodId: String(cell(row, 'food_id') || '').trim(),
+      name: String(cell(row, 'name') || '').trim(),
+      status: statusVal,
+      jednotka: rawUnit,
+      rola: String(cell(row, 'rola') || '').trim(),
+      zeroWastePravidlo: String(cell(row, 'zero_waste_pravidlo') || '').trim(),
+      obchod: String(cell(row, 'obchod') || '').trim(),
+      kcal: kcalVal !== null ? Math.round(kcalVal) : null,
+      proteinG: proteinVal !== null ? Math.round(proteinVal * 10) / 10 : null,
+      carbsG: carbsVal !== null ? Math.round(carbsVal * 10) / 10 : null,
+      fatG: fatVal !== null ? Math.round(fatVal * 10) / 10 : null,
+      submittedAt: String(cell(row, 'submitted_at') || '').trim(),
+      submittedBy: String(cell(row, 'submitted_by') || '').trim(),
+      source: String(cell(row, 'source') || '').trim()
+    });
+  }
+  return out;
+}
+
+function validateFoodSubmission(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return { ok: false, error: 'Neplatný objekt potraviny.' };
+  }
+  var rawName = typeof raw.name === 'string' ? raw.name.trim() : '';
+  if (rawName.length < 2 || rawName.length > 80) {
+    return { ok: false, error: 'Názov potraviny musí mať 2–80 znakov.' };
+  }
+  var cleanName = sanitizeTextForSheet(rawName, 80);
+
+  var rawUnit = typeof raw.jednotka === 'string' ? raw.jednotka.trim().toLowerCase() : '';
+  if (ALLOWED_FOOD_UNITS.indexOf(rawUnit) === -1) {
+    return { ok: false, error: 'Jednotka musí byť 100g, 100ml alebo 1ks.' };
+  }
+
+  var rawRola = typeof raw.rola === 'string' ? raw.rola.trim() : '';
+  var cleanRola = rawRola ? sanitizeTextForSheet(rawRola, 60) : '';
+
+  var rawObchod = typeof raw.obchod === 'string' ? raw.obchod.trim() : '';
+  var cleanObchod = rawObchod ? sanitizeTextForSheet(rawObchod, 60) : '';
+
+  var rawZw = raw.zeroWastePravidlo !== undefined ? raw.zeroWastePravidlo : raw.zero_waste_pravidlo;
+  var cleanZw = typeof rawZw === 'string' ? rawZw.trim().toLowerCase() : '';
+  if (cleanZw && ALLOWED_ZERO_WASTE_RULES.indexOf(cleanZw) === -1) {
+    return { ok: false, error: 'Neplatné zero_waste_pravidlo.' };
+  }
+
+  function parseBoundedMacro(val, min, max, isInt, label) {
+    if (val === null || val === undefined || (typeof val === 'string' && val.trim() === '')) {
+      return { ok: true, value: null };
+    }
+    var n = parseFlexibleNumber(val);
+    if (n === null || !isFinite(n) || n < min || n > max) {
+      return { ok: false, error: label + ' musí byť číslo ' + min + '–' + max + '.' };
+    }
+    return { ok: true, value: isInt ? Math.round(n) : Math.round(n * 10) / 10 };
+  }
+
+  var kcalRes = parseBoundedMacro(raw.kcal, 0, 2000, true, 'Kcal');
+  if (!kcalRes.ok) return { ok: false, error: kcalRes.error };
+
+  var proteinRaw = raw.proteinG !== undefined ? raw.proteinG : raw.protein_g;
+  var proteinRes = parseBoundedMacro(proteinRaw, 0, 200, false, 'Bielkoviny');
+  if (!proteinRes.ok) return { ok: false, error: proteinRes.error };
+
+  var carbsRaw = raw.carbsG !== undefined ? raw.carbsG : raw.carbs_g;
+  var carbsRes = parseBoundedMacro(carbsRaw, 0, 200, false, 'Sacharidy');
+  if (!carbsRes.ok) return { ok: false, error: carbsRes.error };
+
+  var fatRaw = raw.fatG !== undefined ? raw.fatG : raw.fat_g;
+  var fatRes = parseBoundedMacro(fatRaw, 0, 200, false, 'Tuky');
+  if (!fatRes.ok) return { ok: false, error: fatRes.error };
+
+  return {
+    ok: true,
+    food: {
+      name: cleanName,
+      rawName: rawName,
+      jednotka: rawUnit,
+      rola: cleanRola,
+      zeroWastePravidlo: cleanZw,
+      obchod: cleanObchod,
+      kcal: kcalRes.value,
+      proteinG: proteinRes.value,
+      carbsG: carbsRes.value,
+      fatG: fatRes.value
+    }
+  };
+}
+
+function handleGetFoods(payload, cfg) {
+  var opened = getFoodDbSpreadsheet();
+  if (!opened.ok) {
+    return errResponse(opened.code, opened.error);
+  }
+  var sheet = opened.spreadsheet.getSheetByName(POTRAVINY_SHEET_NAME);
+  if (!sheet) {
+    return okResponse({ foods: [], count: 0 });
+  }
+  var rows = readPotravinyRows(sheet);
+  var total = rows.length;
+  var sliced = total > MAX_RETURNED_FOODS ? rows.slice(total - MAX_RETURNED_FOODS) : rows;
+  sliced.reverse();
+  return okResponse({
+    foods: sliced,
+    count: total
+  });
+}
+
+function handleSubmitFood(payload, cfg) {
+  var validated = validateFoodSubmission(payload && payload.food);
+  if (!validated.ok) {
+    return errResponse('INVALID_FOOD', validated.error);
+  }
+  var clean = validated.food;
+
+  var opened = getFoodDbSpreadsheet();
+  if (!opened.ok) {
+    return errResponse(opened.code, opened.error);
+  }
+
+  var opId = normalizeOpId(payload.opId);
+  var lock = LockService.getScriptLock();
+  if (!lock.tryLock(LOCK_TIMEOUT_MS)) {
+    return errResponse('LOCK_TIMEOUT', 'Server je zaneprázdnený, skúste znova.');
+  }
+
+  try {
+    var props = getScriptProps();
+    var opHistory = loadOpIdHistory(props);
+    var sheet = ensurePotravinySheet(opened.spreadsheet);
+    var colInfo = ensurePotravinyColumns(sheet);
+    var colMap = colInfo.map;
+    var existingRows = readPotravinyRows(sheet);
+    var dupKey = buildFoodDuplicateKey(clean.rawName, clean.jednotka);
+    var derivedFoodId = 'fd_' + (opId ? opId.slice(0, 12) : _generateHexToken48().slice(0, 12));
+
+    if (opId && opHistory.indexOf(opId) !== -1) {
+      var replayMatch = null;
+      for (var r = 0; r < existingRows.length; r++) {
+        if (existingRows[r].foodId === derivedFoodId || buildFoodDuplicateKey(existingRows[r].name, existingRows[r].jednotka) === dupKey) {
+          replayMatch = existingRows[r];
+          break;
+        }
+      }
+      return okResponse({
+        status: replayMatch ? replayMatch.status : 'pending',
+        deduplicated: true,
+        food: replayMatch
+      });
+    }
+
+    for (var d = 0; d < existingRows.length; d++) {
+      if (buildFoodDuplicateKey(existingRows[d].name, existingRows[d].jednotka) === dupKey) {
+        if (opId) {
+          opHistory.push(opId);
+          saveOpIdHistory(props, opHistory);
+        }
+        return okResponse({
+          status: 'duplicate',
+          deduplicated: false,
+          food: existingRows[d]
+        });
+      }
+    }
+
+    var submittedAt = typeof Utilities !== 'undefined' && Utilities && typeof Utilities.formatDate === 'function'
+      ? Utilities.formatDate(new Date(), cfg.timezone || 'Europe/Bratislava', 'yyyy-MM-dd HH:mm')
+      : new Date().toISOString().slice(0, 16).replace('T', ' ');
+    var submittedBy = sanitizeTextForSheet(cfg.clientLabel || 'Klient', 60);
+
+    var rowArr = new Array(colInfo.headerLength);
+    for (var k = 0; k < rowArr.length; k++) rowArr[k] = '';
+
+    var fieldValues = {
+      food_id: derivedFoodId,
+      name: clean.name,
+      status: 'pending',
+      jednotka: clean.jednotka,
+      rola: clean.rola,
+      zero_waste_pravidlo: clean.zeroWastePravidlo,
+      obchod: clean.obchod,
+      kcal: clean.kcal !== null ? clean.kcal : '',
+      protein_g: clean.proteinG !== null ? clean.proteinG : '',
+      carbs_g: clean.carbsG !== null ? clean.carbsG : '',
+      fat_g: clean.fatG !== null ? clean.fatG : '',
+      submitted_at: submittedAt,
+      submitted_by: submittedBy,
+      source: 'pwa'
+    };
+
+    var textCols = ['food_id', 'name', 'status', 'jednotka', 'rola', 'zero_waste_pravidlo', 'obchod', 'submitted_at', 'submitted_by', 'source'];
+    Object.keys(fieldValues).forEach(function (colKey) {
+      if (colMap[colKey] !== undefined) {
+        rowArr[colMap[colKey]] = fieldValues[colKey];
+      }
+    });
+
+    var nextRow = Math.max(sheet.getLastRow() + 1, 2);
+    sheet.getRange(nextRow, 1, 1, rowArr.length).setValues([rowArr]);
+    for (var t = 0; t < textCols.length; t++) {
+      var cIdx = colMap[textCols[t]];
+      if (cIdx !== undefined) {
+        sheet.getRange(nextRow, cIdx + 1, 1, 1).setNumberFormat('@');
+      }
+    }
+
+    if (opId) {
+      opHistory.push(opId);
+      saveOpIdHistory(props, opHistory);
+    }
+
+    return okResponse({
+      status: 'pending',
+      deduplicated: false,
+      food: {
+        rowNumber: nextRow,
+        foodId: derivedFoodId,
+        name: clean.name,
+        status: 'pending',
+        jednotka: clean.jednotka,
+        rola: clean.rola,
+        zeroWastePravidlo: clean.zeroWastePravidlo,
+        obchod: clean.obchod,
+        kcal: clean.kcal,
+        proteinG: clean.proteinG,
+        carbsG: clean.carbsG,
+        fatG: clean.fatG,
+        submittedAt: submittedAt,
+        submittedBy: submittedBy,
+        source: 'pwa'
+      }
+    });
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Web App entry points
 // ---------------------------------------------------------------------------
 
@@ -3915,6 +4323,8 @@ function doPost(e) {
     if (action === 'saveTraining') return handleSaveTraining(payload, cfg);
     if (action === 'saveActivity') return handleSaveActivity(payload, cfg);
     if (action === 'refreshCoachSummary') return handleRefreshCoachSummary(payload, cfg);
+    if (action === 'getFoods') return handleGetFoods(payload, cfg);
+    if (action === 'submitFood') return handleSubmitFood(payload, cfg);
     if (action === 'setConfig' || action === 'saveConfig' || action === 'updateConfig' || action === 'setProfile' || action === 'saveProfile') return handleSetConfig(payload, cfg);
     if (action === 'report') return handleReportAction(payload, cfg);
 

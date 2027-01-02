@@ -537,6 +537,8 @@ function createProfileState(profile) {
     days,
     program,
     sets,
+    foods: [],
+    foodDbConfigured: true,
     settingsHistory: [],
     opIds: new Set()
   };
@@ -1246,6 +1248,85 @@ function handleMockApi(payload, res, profile) {
         ignoredKeys: validated.ignoredKeys || [],
         deduplicated: false
       }
+    });
+  }
+
+  if (action === 'getFoods') {
+    if (!state.foodDbConfigured) {
+      return sendJson(res, 200, {
+        ok: false,
+        code: 'FOOD_DB_NOT_CONFIGURED',
+        error: 'Externá databáza potravín (FOOD_DB_SPREADSHEET_ID) nie je nastavená.'
+      });
+    }
+    return sendJson(res, 200, {
+      ok: true,
+      data: {
+        foods: state.foods.slice().reverse(),
+        count: state.foods.length
+      }
+    });
+  }
+
+  if (action === 'submitFood') {
+    if (!state.foodDbConfigured) {
+      return sendJson(res, 200, {
+        ok: false,
+        code: 'FOOD_DB_NOT_CONFIGURED',
+        error: 'Externá databáza potravín (FOOD_DB_SPREADSHEET_ID) nie je nastavená.'
+      });
+    }
+    const raw = payload.food && typeof payload.food === 'object' ? payload.food : null;
+    const rawName = raw && typeof raw.name === 'string' ? raw.name.trim() : '';
+    const rawUnit = raw && typeof raw.jednotka === 'string' ? raw.jednotka.trim().toLowerCase() : '';
+    if (!raw || rawName.length < 2 || rawName.length > 80 || !['100g', '100ml', '1ks'].includes(rawUnit)) {
+      return sendJson(res, 200, {
+        ok: false,
+        code: 'INVALID_FOOD',
+        error: 'Neplatné údaje potraviny.'
+      });
+    }
+    const normFood = (v) => String(v || '').trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\s+/g, ' ');
+    const dupKey = `${normFood(rawName)}|${rawUnit}`;
+    const opId = payload.opId || null;
+    const derivedFoodId = `fd_${opId ? String(opId).slice(0, 12) : Date.now().toString(36)}`;
+    if (opId && state.opIds.has(opId)) {
+      const match = state.foods.find((f) => f.foodId === derivedFoodId || `${normFood(f.name)}|${f.jednotka}` === dupKey) || null;
+      return sendJson(res, 200, {
+        ok: true,
+        data: { status: match ? match.status : 'pending', deduplicated: true, food: match }
+      });
+    }
+    const existing = state.foods.find((f) => `${normFood(f.name)}|${f.jednotka}` === dupKey);
+    if (existing) {
+      if (opId) state.opIds.add(opId);
+      return sendJson(res, 200, {
+        ok: true,
+        data: { status: 'duplicate', deduplicated: false, food: existing }
+      });
+    }
+    const toNullNum = (v) => (v === null || v === undefined || v === '') ? null : (Number.isFinite(Number(v)) ? Number(v) : null);
+    const created = {
+      foodId: derivedFoodId,
+      name: rawName,
+      status: 'pending',
+      jednotka: rawUnit,
+      rola: raw.rola ? String(raw.rola).trim().slice(0, 60) : '',
+      zeroWastePravidlo: raw.zeroWastePravidlo ? String(raw.zeroWastePravidlo).trim().toLowerCase() : '',
+      obchod: raw.obchod ? String(raw.obchod).trim().slice(0, 60) : '',
+      kcal: toNullNum(raw.kcal),
+      proteinG: toNullNum(raw.proteinG),
+      carbsG: toNullNum(raw.carbsG),
+      fatG: toNullNum(raw.fatG),
+      submittedAt: new Date().toISOString().slice(0, 16).replace('T', ' '),
+      submittedBy: state.clientLabel || 'Klient',
+      source: 'pwa'
+    };
+    state.foods.push(created);
+    if (opId) state.opIds.add(opId);
+    return sendJson(res, 200, {
+      ok: true,
+      data: { status: 'pending', deduplicated: false, food: created }
     });
   }
 
