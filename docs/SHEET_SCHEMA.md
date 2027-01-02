@@ -229,31 +229,28 @@ Obsahuje 3 hárky:
 
 ### 8.1 Hárok `Potraviny`
 
-Zoznam preferovaných, bežných aj záložných potravín klienta s jasným nákupným a zero-waste kontextom. Backend číta hlavičky v riadku 1 cez header-based aliasy; existujúcich 5 kanonických stĺpcov ostáva nezmenených a voliteľné stĺpce sa pri chýbaní bezpečne dopĺňajú iba na koniec riadka 1 (`ensurePotravinyColumns`):
+Zoznam preferovaných, bežných aj záložných potravín klienta (18 stĺpcov `A..R`). Riadky 78+ majú v šablóne predformátované rozbaľovacie zoznamy (`I–L`) a vzorec v stĺpci `H` (`kcal_balenie`), preto backend zapisuje priamo cez `findFirstEmptyPotravinyRow()` (prvá prázdna bunka v stĺpci `B` `potravina` od riadku **78**), **bez** `appendRow()` na koniec a **bez** schvaľovacieho stavu `pending`. Zápis prebieha po jednotlivých bunkách, takže vzorec v stĺpci `H` (`kcal_balenie`) ostáva vždy nedotknutý. `readPotravinyRows()` ignoruje riadky s prázdnou bunkou v stĺpci `B`.
 
-**Kanonické stĺpce (5):**
-
-| Stĺpec | Povolené hodnoty / účel |
-| :--- | :--- |
-| `status` | `pending` \| `preferujem` \| `ok` \| `zaloha` \| `nejem` (nové návrhy z PWA sa zapisujú ako `pending`) |
-| `jednotka` | `100g` \| `100ml` \| `1ks` |
-| `rola` | Funkcia potraviny v jedálničku (napr. bielkovinová kotva, sacharid, tuk, zelenina, dochutenie). |
-| `zero_waste_pravidlo` | `cele_balenie` \| `po_kusoch` \| `gramaz_zo_zasob` \| `zanedbatelne` |
-| `obchod` | Typický obchod alebo dostupnosť pre klienta. |
-
-**Dopĺňané voliteľné stĺpce pre PWA návrhy (9, append-only na koniec riadka 1):**
-
-| Stĺpec | Typ / formát | Popis |
-| :--- | :--- | :--- |
-| `food_id` | text (`@`) | Unikátne ID návrhu vygenerované backendom (napr. UUID/prefix). |
-| `name` | text (`@`) | Názov potraviny (2–80 znakov, sanitizovaný proti formula injection). |
-| `kcal` | číslo / prázdne | Kalórie na jednotku (`0–2000`, celé číslo; prázdne = `null`, nikdy `0`). |
-| `protein_g` | číslo / prázdne | Bielkoviny v g (`0–200`, max. 1 desatinné miesto; prázdne = `null`). |
-| `carbs_g` | číslo / prázdne | Sacharidy v g (`0–200`, max. 1 desatinné miesto; prázdne = `null`). |
-| `fat_g` | číslo / prázdne | Tuky v g (`0–200`, max. 1 desatinné miesto; prázdne = `null`). |
-| `submitted_at` | text (`@`) | ISO časová pečiatka odoslania návrhu. |
-| `submitted_by` | text (`@`) | Označenie odosielateľa (napr. `clientLabel` alebo `Klient`). |
-| `source` | text (`@`) | Pôvod záznamu (pre návrhy z modálu `pwa`). |
+| Stĺpec | Hlavička | Typ / povolené hodnoty | Poznámka |
+| :---: | :--- | :--- | :--- |
+| A | `kategoria` | text | Existujúca kategória (PWA ju neprepisuje). |
+| B | `potravina` | text (`@`, 2–80 znakov) | Názov potraviny (sanitizovaný proti formula injection); určuje prvý voľný riadok od r. 78. |
+| C | `bielkoviny` | číslo / prázdne | `0–200` g (max. 1 desatinné miesto); prázdne = `null`. |
+| D | `sacharidy` | číslo / prázdne | `0–200` g (max. 1 desatinné miesto); prázdne = `null`. |
+| E | `tuky` | číslo / prázdne | `0–200` g (max. 1 desatinné miesto); prázdne = `null`. |
+| F | `kcal` | číslo / prázdne | `0–2000` (celé číslo); prázdne = `null`. |
+| G | `velkost_balenia` | číslo / prázdne | Voliteľná veľkosť balenia `0,1–10 000` (g/ml/ks); prázdne = `null`. |
+| H | `kcal_balenie` | **vzorec** | **Nikdy neprepisovať** — vzorec v Google Sheete ostáva zachovaný. |
+| I | `status` | `preferujem` \| `ok` \| `zaloha` \| `nejem` \| prázdne | Voliteľná preferencia klienta (bez `pending`). |
+| J | `jednotka` | `100g` \| `100ml` \| `1ks` | Jednotka nutričných hodnôt (`@`). |
+| K | `rola` | text (`@`) | Funkcia potraviny v jedálničku (napr. bielkovinová kotva). |
+| L | `zero_waste_pravidlo` | `cele_balenie` \| `po_kusoch` \| `gramaz_zo_zasob` \| `zanedbatelne` | Voliteľné zero-waste pravidlo (`@`). |
+| M | `obchod` | text (`@`) | Typický obchod alebo dostupnosť pre klienta. |
+| N | `poznamka` | text | Existujúca poznámka (PWA ju neprepisuje). |
+| O | `food_id` | text (`@`) | Unikátne ID záznamu vygenerované backendom. |
+| P | `submitted_at` | text (`@`) | Časová pečiatka zápisu (`yyyy-MM-dd HH:mm`). |
+| Q | `submitted_by` | text (`@`) | Označenie odosielateľa (`clientLabel` alebo `Klient`). |
+| R | `source` | text (`@`) | Pôvod záznamu (z PWA modálu: `pwa`). |
 
 ### 8.2 Hárok `Snacky`
 

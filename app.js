@@ -458,6 +458,9 @@ const el = {
   foodProteinInput: document.getElementById('foodProteinInput'),
   foodCarbsInput: document.getElementById('foodCarbsInput'),
   foodFatInput: document.getElementById('foodFatInput'),
+  foodPackSizeInput: document.getElementById('foodPackSizeInput'),
+  foodStatusSelect: document.getElementById('foodStatusSelect'),
+  foodMacroWarning: document.getElementById('foodMacroWarning'),
   foodExtraDetails: document.getElementById('foodExtraDetails'),
   foodRoleInput: document.getElementById('foodRoleInput'),
   foodZeroWasteSelect: document.getElementById('foodZeroWasteSelect'),
@@ -5540,7 +5543,7 @@ function handleShortcuts() {
 // ---------------------------------------------------------------------------
 const ALLOWED_FOOD_UNITS = ['100g', '100ml', '1ks'];
 const ALLOWED_ZERO_WASTE_RULES = ['cele_balenie', 'po_kusoch', 'gramaz_zo_zasob', 'zanedbatelne'];
-const APPROVED_SERVER_FOOD_STATUSES = ['preferujem', 'ok', 'zaloha'];
+const ALLOWED_FOOD_STATUSES = ['preferujem', 'ok', 'zaloha', 'nejem'];
 
 function normalizeFoodKeyText(raw) {
   if (raw === null || raw === undefined) return '';
@@ -5568,9 +5571,32 @@ function parseOptionalFoodMacro(raw, min, max, isInt) {
   return { ok: true, value: isInt ? Math.round(n) : Math.round(n * 10) / 10 };
 }
 
+function computeFoodMacroWarning(kcal, proteinG, carbsG, fatG) {
+  if (
+    kcal === null || kcal === undefined || !isFinite(kcal) ||
+    proteinG === null || proteinG === undefined || !isFinite(proteinG) ||
+    carbsG === null || carbsG === undefined || !isFinite(carbsG) ||
+    fatG === null || fatG === undefined || !isFinite(fatG)
+  ) {
+    return { warning: false, estKcal: null, diffKcal: null, message: null };
+  }
+  const estKcal = proteinG * 4 + carbsG * 4 + fatG * 9;
+  const diff = Math.abs(kcal - estKcal);
+  const threshold = Math.max(20, estKcal * 0.15);
+  if (diff > threshold) {
+    return {
+      warning: true,
+      estKcal: Math.round(estKcal),
+      diffKcal: Math.round(kcal - estKcal),
+      message: 'Pozor: zadané kcal (' + kcal + ') sa líšia od súčtu makier (~' + Math.round(estKcal) + ' kcal). Skontroluj hodnoty — potravinu môžeš napriek tomu uložiť.'
+    };
+  }
+  return { warning: false, estKcal: Math.round(estKcal), diffKcal: Math.round(kcal - estKcal), message: null };
+}
+
 function sanitizeCustomFoodsList(raw) {
   if (!Array.isArray(raw)) return [];
-  const allowedLocal = ['local_pending', 'pending', 'duplicate', 'approved', 'rejected', 'error'];
+  const allowedLocal = ['local_pending', 'saved', 'duplicate', 'error'];
   const out = [];
   for (let i = 0; i < raw.length && out.length < 200; i++) {
     const it = raw[i];
@@ -5581,12 +5607,20 @@ function sanitizeCustomFoodsList(raw) {
     const jednotka = ALLOWED_FOOD_UNITS.indexOf(rawUnit) !== -1 ? rawUnit : '100g';
     const rawZw = typeof it.zeroWastePravidlo === 'string' ? it.zeroWastePravidlo.trim().toLowerCase() : '';
     const zeroWastePravidlo = ALLOWED_ZERO_WASTE_RULES.indexOf(rawZw) !== -1 ? rawZw : '';
-    const st = typeof it.status === 'string' ? it.status.trim().toLowerCase() : 'local_pending';
-    const status = allowedLocal.indexOf(st) !== -1 ? st : 'local_pending';
+    const rawSt = typeof it.status === 'string' ? it.status.trim().toLowerCase() : 'local_pending';
+    let status = 'local_pending';
+    if (allowedLocal.indexOf(rawSt) !== -1) {
+      status = rawSt;
+    } else if (rawSt === 'approved' || rawSt === 'pending' || rawSt === 'rejected') {
+      status = 'saved';
+    }
+    const rawSrv = typeof it.serverStatus === 'string' ? it.serverStatus.trim().toLowerCase() : '';
+    const serverStatus = ALLOWED_FOOD_STATUSES.indexOf(rawSrv) !== -1 ? rawSrv : null;
     const kcalRes = parseOptionalFoodMacro(it.kcal, 0, 2000, true);
     const proteinRes = parseOptionalFoodMacro(it.proteinG, 0, 200, false);
     const carbsRes = parseOptionalFoodMacro(it.carbsG, 0, 200, false);
     const fatRes = parseOptionalFoodMacro(it.fatG, 0, 200, false);
+    const packRes = parseOptionalFoodMacro(it.velkostBalenia, 0.1, 10000, false);
     out.push({
       clientOpId: typeof it.clientOpId === 'string' ? it.clientOpId.trim().slice(0, 64) : null,
       foodId: typeof it.foodId === 'string' && it.foodId.trim() ? it.foodId.trim().slice(0, 64) : null,
@@ -5599,8 +5633,9 @@ function sanitizeCustomFoodsList(raw) {
       proteinG: proteinRes.ok ? proteinRes.value : null,
       carbsG: carbsRes.ok ? carbsRes.value : null,
       fatG: fatRes.ok ? fatRes.value : null,
+      velkostBalenia: packRes.ok ? packRes.value : null,
       status: status,
-      serverStatus: typeof it.serverStatus === 'string' && it.serverStatus.trim() ? it.serverStatus.trim().slice(0, 30) : null,
+      serverStatus: serverStatus,
       errorMessage: typeof it.errorMessage === 'string' && it.errorMessage.trim() ? it.errorMessage.trim().slice(0, 200) : null,
       createdAt: Number(it.createdAt) || 0,
       updatedAt: Number(it.updatedAt) || 0
@@ -5627,6 +5662,10 @@ function validateCustomFoodInput(raw) {
   if (rawZw && ALLOWED_ZERO_WASTE_RULES.indexOf(rawZw) === -1) {
     return { ok: false, error: 'Neplatné zero-waste pravidlo.', food: null };
   }
+  const rawStatus = typeof raw.status === 'string' ? raw.status.trim().toLowerCase() : '';
+  if (rawStatus && ALLOWED_FOOD_STATUSES.indexOf(rawStatus) === -1) {
+    return { ok: false, error: 'Neplatná preferencia potraviny.', food: null };
+  }
 
   const kcalRes = parseOptionalFoodMacro(raw.kcal, 0, 2000, true);
   if (!kcalRes.ok) return { ok: false, error: 'Kcal musí byť číslo 0–2000 (alebo prázdne).', food: null };
@@ -5636,6 +5675,8 @@ function validateCustomFoodInput(raw) {
   if (!carbsRes.ok) return { ok: false, error: 'Sacharidy musia byť číslo 0–200 g.', food: null };
   const fatRes = parseOptionalFoodMacro(raw.fatG, 0, 200, false);
   if (!fatRes.ok) return { ok: false, error: 'Tuky musia byť číslo 0–200 g.', food: null };
+  const packRes = parseOptionalFoodMacro(raw.velkostBalenia, 0.1, 10000, false);
+  if (!packRes.ok) return { ok: false, error: 'Veľkosť balenia musí byť číslo 0,1–10 000.', food: null };
 
   return {
     ok: true,
@@ -5643,22 +5684,21 @@ function validateCustomFoodInput(raw) {
     food: {
       name: name,
       jednotka: jednotka,
+      status: rawStatus,
       rola: rola,
       zeroWastePravidlo: rawZw,
       obchod: obchod,
       kcal: kcalRes.value,
       proteinG: proteinRes.value,
       carbsG: carbsRes.value,
-      fatG: fatRes.value
+      fatG: fatRes.value,
+      velkostBalenia: packRes.value
     }
   };
 }
 
-function mapServerFoodStatusToLocal(serverStatus) {
-  const s = typeof serverStatus === 'string' ? serverStatus.trim().toLowerCase() : '';
-  if (APPROVED_SERVER_FOOD_STATUSES.indexOf(s) !== -1) return 'approved';
-  if (s === 'nejem') return 'rejected';
-  return 'pending';
+function mapServerFoodStatusToLocal() {
+  return 'saved';
 }
 
 function reconcileCustomFoods(localList, event, pendingQueueOpIds) {
@@ -5669,11 +5709,16 @@ function reconcileCustomFoods(localList, event, pendingQueueOpIds) {
   const now = Date.now();
   if (!event || typeof event !== 'object') return list;
 
+  function normPref(val) {
+    const s = typeof val === 'string' ? val.trim().toLowerCase() : '';
+    return ALLOWED_FOOD_STATUSES.indexOf(s) !== -1 ? s : null;
+  }
+
   if (event.type === 'submit_result') {
     const opId = event.opId || '';
     const res = event.res && typeof event.res === 'object' ? event.res : {};
     const serverFood = res.food && typeof res.food === 'object' ? res.food : null;
-    const eventStatus = typeof res.status === 'string' ? res.status.trim().toLowerCase() : 'pending';
+    const eventStatus = typeof res.status === 'string' ? res.status.trim().toLowerCase() : 'saved';
     const targetDupKey = serverFood ? buildFoodDuplicateKey(serverFood.name, serverFood.jednotka) : '';
     let matched = false;
 
@@ -5684,13 +5729,15 @@ function reconcileCustomFoods(localList, event, pendingQueueOpIds) {
       if (byOp || byKey) {
         matched = true;
         if (serverFood && serverFood.foodId) it.foodId = String(serverFood.foodId);
+        if (serverFood && serverFood.velkostBalenia !== undefined && serverFood.velkostBalenia !== null) {
+          it.velkostBalenia = serverFood.velkostBalenia;
+        }
         if (eventStatus === 'duplicate') {
           it.status = 'duplicate';
-          it.serverStatus = serverFood && serverFood.status ? String(serverFood.status) : 'pending';
+          it.serverStatus = serverFood ? normPref(serverFood.status) : null;
         } else {
-          const mapped = mapServerFoodStatusToLocal(serverFood && serverFood.status ? serverFood.status : eventStatus);
-          it.status = mapped;
-          it.serverStatus = serverFood && serverFood.status ? String(serverFood.status) : 'pending';
+          it.status = 'saved';
+          it.serverStatus = (serverFood && normPref(serverFood.status)) || normPref(it.serverStatus);
         }
         it.errorMessage = null;
         it.updatedAt = now;
@@ -5711,8 +5758,9 @@ function reconcileCustomFoods(localList, event, pendingQueueOpIds) {
         proteinG: serverFood.proteinG !== undefined ? serverFood.proteinG : null,
         carbsG: serverFood.carbsG !== undefined ? serverFood.carbsG : null,
         fatG: serverFood.fatG !== undefined ? serverFood.fatG : null,
-        status: eventStatus === 'duplicate' ? 'duplicate' : mapServerFoodStatusToLocal(serverFood.status || eventStatus),
-        serverStatus: serverFood.status ? String(serverFood.status) : 'pending',
+        velkostBalenia: serverFood.velkostBalenia !== undefined ? serverFood.velkostBalenia : null,
+        status: eventStatus === 'duplicate' ? 'duplicate' : 'saved',
+        serverStatus: normPref(serverFood.status),
         errorMessage: null,
         createdAt: now,
         updatedAt: now
@@ -5748,7 +5796,7 @@ function reconcileCustomFoods(localList, event, pendingQueueOpIds) {
     for (let i = 0; i < list.length; i++) {
       const it = list[i];
       if (it.status === 'local_pending' && it.clientOpId && pendingSet.has(it.clientOpId)) {
-        // Nikdy nezahoď ani neprepíš lokálny návrh, ktorý ešte čaká v offline fronte
+        // Nikdy nezahoď ani neprepíš lokálnu položku, ktorá ešte čaká v offline fronte
         seenKeys.add(buildFoodDuplicateKey(it.name, it.jednotka));
         continue;
       }
@@ -5756,12 +5804,13 @@ function reconcileCustomFoods(localList, event, pendingQueueOpIds) {
       const match = (it.foodId && byId.get(it.foodId)) || byKey.get(key) || null;
       if (match) {
         if (match.foodId) it.foodId = String(match.foodId);
-        it.serverStatus = match.status ? String(match.status) : 'pending';
-        it.status = mapServerFoodStatusToLocal(it.serverStatus);
+        it.serverStatus = normPref(match.status);
+        it.status = 'saved';
         if (match.kcal !== undefined && match.kcal !== null) it.kcal = match.kcal;
         if (match.proteinG !== undefined && match.proteinG !== null) it.proteinG = match.proteinG;
         if (match.carbsG !== undefined && match.carbsG !== null) it.carbsG = match.carbsG;
         if (match.fatG !== undefined && match.fatG !== null) it.fatG = match.fatG;
+        if (match.velkostBalenia !== undefined && match.velkostBalenia !== null) it.velkostBalenia = match.velkostBalenia;
         it.errorMessage = null;
         it.updatedAt = now;
         seenKeys.add(key);
@@ -5785,8 +5834,9 @@ function reconcileCustomFoods(localList, event, pendingQueueOpIds) {
         proteinG: sf.proteinG !== undefined ? sf.proteinG : null,
         carbsG: sf.carbsG !== undefined ? sf.carbsG : null,
         fatG: sf.fatG !== undefined ? sf.fatG : null,
-        status: mapServerFoodStatusToLocal(sf.status),
-        serverStatus: sf.status ? String(sf.status) : 'pending',
+        velkostBalenia: sf.velkostBalenia !== undefined ? sf.velkostBalenia : null,
+        status: 'saved',
+        serverStatus: normPref(sf.status),
         errorMessage: null,
         createdAt: now,
         updatedAt: now
@@ -5822,9 +5872,30 @@ function setFoodFormStatus(kind, text) {
   el.foodFormStatus.className = 'food-form-status' + (kind ? ' is-' + kind : '');
 }
 
+function updateFoodMacroWarning() {
+  if (!el.foodMacroWarning) return;
+  const kcalRes = parseOptionalFoodMacro(el.foodKcalInput ? el.foodKcalInput.value : '', 0, 2000, true);
+  const proteinRes = parseOptionalFoodMacro(el.foodProteinInput ? el.foodProteinInput.value : '', 0, 200, false);
+  const carbsRes = parseOptionalFoodMacro(el.foodCarbsInput ? el.foodCarbsInput.value : '', 0, 200, false);
+  const fatRes = parseOptionalFoodMacro(el.foodFatInput ? el.foodFatInput.value : '', 0, 200, false);
+  if (!kcalRes.ok || !proteinRes.ok || !carbsRes.ok || !fatRes.ok) {
+    el.foodMacroWarning.hidden = true;
+    el.foodMacroWarning.textContent = '';
+    return;
+  }
+  const check = computeFoodMacroWarning(kcalRes.value, proteinRes.value, carbsRes.value, fatRes.value);
+  if (check.warning && check.message) {
+    el.foodMacroWarning.textContent = check.message;
+    el.foodMacroWarning.hidden = false;
+  } else {
+    el.foodMacroWarning.textContent = '';
+    el.foodMacroWarning.hidden = true;
+  }
+}
+
 function renderFoodPendingBadge() {
   if (!el.dayFoodPendingMeta) return;
-  const count = (state.customFoods || []).filter(it => it && (it.status === 'local_pending' || it.status === 'pending')).length;
+  const count = (state.customFoods || []).filter(it => it && it.status === 'local_pending').length;
   el.dayFoodPendingMeta.hidden = count === 0;
   el.dayFoodPendingMeta.textContent = String(count);
 }
@@ -5832,16 +5903,13 @@ function renderFoodPendingBadge() {
 function formatFoodStatusLabel(item) {
   const st = item && item.status ? item.status : 'local_pending';
   if (st === 'local_pending') return { text: 'Čaká na odoslanie', cls: 'is-local-pending' };
-  if (st === 'pending') return { text: 'Čaká na schválenie', cls: '' };
+  if (st === 'saved') {
+    return { text: item.serverStatus ? ('Uložené · ' + item.serverStatus) : 'Uložené', cls: 'is-approved' };
+  }
   if (st === 'duplicate') {
     const srv = item.serverStatus ? ' (' + item.serverStatus + ')' : '';
     return { text: 'Už v databáze' + srv, cls: 'is-duplicate' };
   }
-  if (st === 'approved') {
-    const srv = item.serverStatus ? ' · ' + item.serverStatus : '';
-    return { text: 'Schválené' + srv, cls: 'is-approved' };
-  }
-  if (st === 'rejected') return { text: 'Vyradené', cls: 'is-rejected' };
   return { text: 'Chyba', cls: 'is-error' };
 }
 
@@ -5856,7 +5924,7 @@ function renderFoodModal() {
   if (list.length === 0) {
     const empty = document.createElement('div');
     empty.className = 'food-pending-empty';
-    empty.textContent = 'Zatiaľ žiadne návrhy potravín.';
+    empty.textContent = 'Zatiaľ žiadne pridané potraviny.';
     el.foodPendingList.appendChild(empty);
     return;
   }
@@ -5886,6 +5954,7 @@ function renderFoodModal() {
     if (item.proteinG !== null && item.proteinG !== undefined) metaParts.push('B ' + String(item.proteinG).replace('.', ',') + ' g');
     if (item.carbsG !== null && item.carbsG !== undefined) metaParts.push('S ' + String(item.carbsG).replace('.', ',') + ' g');
     if (item.fatG !== null && item.fatG !== undefined) metaParts.push('T ' + String(item.fatG).replace('.', ',') + ' g');
+    if (item.velkostBalenia !== null && item.velkostBalenia !== undefined) metaParts.push('balenie ' + String(item.velkostBalenia).replace('.', ','));
     if (item.obchod) metaParts.push(item.obchod);
     const metaEl = document.createElement('div');
     metaEl.className = 'food-item-meta';
@@ -5929,15 +5998,15 @@ function enqueueFoodOp(foodObj) {
   saveQueue();
 
   state.customFoods = sanitizeCustomFoodsList([
-    Object.assign({
+    Object.assign({}, foodObj, {
       clientOpId: opId,
       foodId: null,
       status: 'local_pending',
-      serverStatus: null,
+      serverStatus: foodObj && foodObj.status ? foodObj.status : null,
       errorMessage: null,
       createdAt: now,
       updatedAt: now
-    }, foodObj)
+    })
   ].concat(state.customFoods || []));
   saveSnapshot();
   state.retryAttempt = 0;
@@ -5960,8 +6029,10 @@ function handleFoodSubmittedResult(opId, res) {
     renderFoodModal();
     if (res && res.status === 'duplicate') {
       setFoodFormStatus('warn', 'Potravina už v databáze existuje (duplikát nevznikol).');
+    } else if (res && res.macroWarning && res.macroWarning.warning) {
+      setFoodFormStatus('warn', 'Potravina uložená do tabuľky Potraviny. ' + res.macroWarning.message);
     } else {
-      setFoodFormStatus('ok', 'Návrh odoslaný a čaká na schválenie v tabuľke Potraviny.');
+      setFoodFormStatus('ok', 'Potravina bola uložená do tabuľky Potraviny.');
     }
   }
 }
@@ -6018,6 +6089,7 @@ function openFoodModal() {
     closeSimpleEditor(false);
   }
   setFoodFormStatus('', '');
+  updateFoodMacroWarning();
   el.foodSubmitModalBackdrop.hidden = false;
   renderFoodModal();
   pushHistoryOverlay('food');
@@ -7128,16 +7200,24 @@ if (el.foodRefreshBtn) {
   });
 }
 
+[el.foodKcalInput, el.foodProteinInput, el.foodCarbsInput, el.foodFatInput].forEach(inp => {
+  if (inp) {
+    inp.addEventListener('input', updateFoodMacroWarning);
+  }
+});
+
 if (el.foodSubmitForm) {
   el.foodSubmitForm.addEventListener('submit', e => {
     e.preventDefault();
     const checked = validateCustomFoodInput({
       name: el.foodNameInput ? el.foodNameInput.value : '',
       jednotka: el.foodUnitSelect ? el.foodUnitSelect.value : '100g',
+      status: el.foodStatusSelect ? el.foodStatusSelect.value : '',
       kcal: el.foodKcalInput ? el.foodKcalInput.value : '',
       proteinG: el.foodProteinInput ? el.foodProteinInput.value : '',
       carbsG: el.foodCarbsInput ? el.foodCarbsInput.value : '',
       fatG: el.foodFatInput ? el.foodFatInput.value : '',
+      velkostBalenia: el.foodPackSizeInput ? el.foodPackSizeInput.value : '',
       rola: el.foodRoleInput ? el.foodRoleInput.value : '',
       zeroWastePravidlo: el.foodZeroWasteSelect ? el.foodZeroWasteSelect.value : '',
       obchod: el.foodShopInput ? el.foodShopInput.value : ''
@@ -7146,16 +7226,35 @@ if (el.foodSubmitForm) {
       setFoodFormStatus('error', checked.error);
       return;
     }
+    const macroWarn = computeFoodMacroWarning(
+      checked.food.kcal,
+      checked.food.proteinG,
+      checked.food.carbsG,
+      checked.food.fatG
+    );
     vibrate(8);
     enqueueFoodOp(checked.food);
     el.foodSubmitForm.reset();
     if (el.foodUnitSelect) el.foodUnitSelect.value = '100g';
-    setFoodFormStatus(
-      navigator.onLine ? 'ok' : 'warn',
-      navigator.onLine
-        ? 'Návrh uložený lokálne a odosiela sa…'
-        : 'Offline — návrh uložený lokálne (čaká na odoslanie).'
-    );
+    if (el.foodStatusSelect) el.foodStatusSelect.value = '';
+    if (el.foodMacroWarning) {
+      el.foodMacroWarning.hidden = true;
+      el.foodMacroWarning.textContent = '';
+    }
+    if (macroWarn.warning) {
+      setFoodFormStatus(
+        'warn',
+        (navigator.onLine ? 'Potravina uložená a odosiela sa. ' : 'Offline — potravina uložená lokálne. ') +
+          macroWarn.message
+      );
+    } else {
+      setFoodFormStatus(
+        navigator.onLine ? 'ok' : 'warn',
+        navigator.onLine
+          ? 'Potravina uložená lokálne a odosiela sa…'
+          : 'Offline — potravina uložená lokálne (čaká na odoslanie).'
+      );
+    }
   });
 }
 

@@ -1279,12 +1279,41 @@ function handleMockApi(payload, res, profile) {
     const raw = payload.food && typeof payload.food === 'object' ? payload.food : null;
     const rawName = raw && typeof raw.name === 'string' ? raw.name.trim() : '';
     const rawUnit = raw && typeof raw.jednotka === 'string' ? raw.jednotka.trim().toLowerCase() : '';
-    if (!raw || rawName.length < 2 || rawName.length > 80 || !['100g', '100ml', '1ks'].includes(rawUnit)) {
+    const allowedStatuses = ['preferujem', 'ok', 'zaloha', 'nejem'];
+    const rawStatus = raw && typeof raw.status === 'string' ? raw.status.trim().toLowerCase() : '';
+    const toNullNum = (v) => (v === null || v === undefined || v === '') ? null : (Number.isFinite(Number(v)) ? Number(v) : null);
+    const packRaw = raw && (raw.velkostBalenia !== undefined ? raw.velkostBalenia : raw.velkost_balenia);
+    const packNum = toNullNum(packRaw);
+    const packInvalid = (packRaw !== null && packRaw !== undefined && String(packRaw).trim() !== '') && (packNum === null || packNum < 0.1 || packNum > 10000);
+    if (
+      !raw ||
+      rawName.length < 2 ||
+      rawName.length > 80 ||
+      !['100g', '100ml', '1ks'].includes(rawUnit) ||
+      (rawStatus && !allowedStatuses.includes(rawStatus)) ||
+      packInvalid
+    ) {
       return sendJson(res, 200, {
         ok: false,
         code: 'INVALID_FOOD',
         error: 'Neplatné údaje potraviny.'
       });
+    }
+    const kcal = toNullNum(raw.kcal);
+    const proteinG = toNullNum(raw.proteinG);
+    const carbsG = toNullNum(raw.carbsG);
+    const fatG = toNullNum(raw.fatG);
+    let macroWarning = null;
+    if (kcal !== null && proteinG !== null && carbsG !== null && fatG !== null) {
+      const estKcal = proteinG * 4 + carbsG * 4 + fatG * 9;
+      if (Math.abs(kcal - estKcal) > Math.max(20, estKcal * 0.15)) {
+        macroWarning = {
+          warning: true,
+          estKcal: Math.round(estKcal),
+          diffKcal: Math.round(kcal - estKcal),
+          message: `Zadané kcal (${kcal}) sa líšia od súčtu makier (~${Math.round(estKcal)} kcal).`
+        };
+      }
     }
     const normFood = (v) => String(v || '').trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\s+/g, ' ');
     const dupKey = `${normFood(rawName)}|${rawUnit}`;
@@ -1294,7 +1323,7 @@ function handleMockApi(payload, res, profile) {
       const match = state.foods.find((f) => f.foodId === derivedFoodId || `${normFood(f.name)}|${f.jednotka}` === dupKey) || null;
       return sendJson(res, 200, {
         ok: true,
-        data: { status: match ? match.status : 'pending', deduplicated: true, food: match }
+        data: { status: 'saved', deduplicated: true, macroWarning, food: match }
       });
     }
     const existing = state.foods.find((f) => `${normFood(f.name)}|${f.jednotka}` === dupKey);
@@ -1305,19 +1334,19 @@ function handleMockApi(payload, res, profile) {
         data: { status: 'duplicate', deduplicated: false, food: existing }
       });
     }
-    const toNullNum = (v) => (v === null || v === undefined || v === '') ? null : (Number.isFinite(Number(v)) ? Number(v) : null);
     const created = {
       foodId: derivedFoodId,
       name: rawName,
-      status: 'pending',
+      status: rawStatus,
       jednotka: rawUnit,
       rola: raw.rola ? String(raw.rola).trim().slice(0, 60) : '',
       zeroWastePravidlo: raw.zeroWastePravidlo ? String(raw.zeroWastePravidlo).trim().toLowerCase() : '',
       obchod: raw.obchod ? String(raw.obchod).trim().slice(0, 60) : '',
-      kcal: toNullNum(raw.kcal),
-      proteinG: toNullNum(raw.proteinG),
-      carbsG: toNullNum(raw.carbsG),
-      fatG: toNullNum(raw.fatG),
+      kcal,
+      proteinG,
+      carbsG,
+      fatG,
+      velkostBalenia: packNum !== null ? Math.round(packNum * 10) / 10 : null,
       submittedAt: new Date().toISOString().slice(0, 16).replace('T', ' '),
       submittedBy: state.clientLabel || 'Klient',
       source: 'pwa'
@@ -1326,7 +1355,7 @@ function handleMockApi(payload, res, profile) {
     if (opId) state.opIds.add(opId);
     return sendJson(res, 200, {
       ok: true,
-      data: { status: 'pending', deduplicated: false, food: created }
+      data: { status: 'saved', deduplicated: false, macroWarning, food: created }
     });
   }
 

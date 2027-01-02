@@ -1844,7 +1844,7 @@
         <button class="icon-btn report-close-btn" id="foodModalCloseBtn" type="button" aria-label="Zavrieť návrh potraviny">Zavrieť</button>
       </div>
 
-      <p class="food-modal-intro">Návrh sa uloží lokálne hneď a odošle sa do externej tabuľky Potraviny (stav pending). Neovplyvňuje denný príjem kcal ani makrá.</p>
+      <p class="food-modal-intro">Potravina sa uloží lokálne hneď a zapíše sa priamo do externej tabuľky Potraviny. Neovplyvňuje denný príjem kcal ani makrá.</p>
 
       <form class="food-form" id="foodSubmitForm" novalidate autocomplete="off">
         <div class="food-row-top">
@@ -1881,6 +1881,25 @@
           </label>
         </div>
 
+        <div class="food-macro-warning" id="foodMacroWarning" role="status" aria-live="polite" hidden></div>
+
+        <div class="food-row-secondary" role="group" aria-label="Balenie a preferencia potraviny">
+          <label class="food-field">
+            <span class="food-field-label">Veľkosť balenia (g/ml/ks)</span>
+            <input class="manual-input food-input food-num-input" id="foodPackSizeInput" type="text" inputmode="decimal" maxlength="8" placeholder="voliteľné" autocomplete="off">
+          </label>
+          <label class="food-field">
+            <span class="food-field-label">Preferencia (voliteľné)</span>
+            <select class="manual-input food-input" id="foodStatusSelect" aria-label="Preferencia potraviny">
+              <option value="">— nevybrané —</option>
+              <option value="preferujem">Preferujem</option>
+              <option value="ok">OK</option>
+              <option value="zaloha">Záloha</option>
+              <option value="nejem">Nejem</option>
+            </select>
+          </label>
+        </div>
+
         <details class="food-extra-details" id="foodExtraDetails">
           <summary class="food-extra-summary">Ďalšie údaje (voliteľné)</summary>
           <div class="food-extra-body">
@@ -1907,12 +1926,12 @@
 
         <div class="food-form-status" id="foodFormStatus" role="status" aria-live="polite" hidden></div>
 
-        <button class="btn-solid food-submit-btn" id="foodSubmitBtn" type="submit">Odoslať návrh</button>
+        <button class="btn-solid food-submit-btn" id="foodSubmitBtn" type="submit">Uložiť potravinu</button>
       </form>
 
-      <section class="food-pending-section" aria-label="Moje návrhy potravín">
+      <section class="food-pending-section" aria-label="Pridané potraviny">
         <div class="food-pending-head">
-          <h3 class="food-pending-title">Moje návrhy</h3>
+          <h3 class="food-pending-title">Pridané potraviny</h3>
           <button class="icon-btn food-refresh-btn" id="foodRefreshBtn" type="button">Obnoviť stav</button>
         </div>
         <div class="food-pending-list" id="foodPendingList"></div>

@@ -5662,6 +5662,24 @@ body.is-training-mode.rest-timer-open .toast {
   min-width: 0;
 }
 
+.food-row-secondary {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  min-width: 0;
+}
+
+.food-macro-warning {
+  font-size: 12px;
+  line-height: 1.35;
+  border-radius: 12px;
+  padding: 8px 10px;
+  border: 1px solid var(--saving-border);
+  background: var(--saving-bg);
+  color: var(--saving);
+  font-variant-numeric: tabular-nums;
+}
+
 .food-field {
   display: flex;
   flex-direction: column;

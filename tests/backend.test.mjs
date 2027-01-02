@@ -1507,7 +1507,7 @@ test('Data.note: auto-appends missing note column without shifting existing head
   assert.equal(dataSheet._rows[0].filter((h) => h === 'note').length, 1);
 });
 
-test('custom food routes (getFoods / submitFood) enforce Option A external Sheet isolation, validation, dedup, and formatting', () => {
+test('custom food routes (getFoods / submitFood) write directly from row 78, preserve col H formula, validate velkost_balenia/status, and emit non-blocking macroWarning', () => {
   const todayKey = new Intl.DateTimeFormat('en-CA', {
     timeZone: 'Europe/Bratislava',
     year: 'numeric',
@@ -1516,9 +1516,34 @@ test('custom food routes (getFoods / submitFood) enforce Option A external Sheet
   }).format(new Date());
   const foodDbId = 'FoodDbTestSheetId_1234567890abcdef';
   const missingDbId = 'MissingFoodDbId_1234567890abcdef';
-  const canonicalHeaders = ['status', 'jednotka', 'rola', 'zero_waste_pravidlo', 'obchod'];
+  const headers18 = [
+    'kategoria', 'potravina', 'bielkoviny', 'sacharidy', 'tuky', 'kcal',
+    'velkost_balenia', 'kcal_balenie', 'status', 'jednotka', 'rola',
+    'zero_waste_pravidlo', 'obchod', 'poznamka', 'food_id', 'submitted_at',
+    'submitted_by', 'source'
+  ];
 
-  const createExternalFoodDb = (initialRows = [canonicalHeaders.slice()]) => {
+  // Realistic 18-col Potraviny sheet: rows 2..77 populated, rows 78..201 empty col B with col H formula
+  const buildRealisticRows = () => {
+    const rows = [headers18.slice()];
+    for (let r = 2; r <= 77; r++) {
+      rows.push([
+        'Zaklad', `Existujuca potravina ${r}`, 10, 20, 5, 165,
+        200, `=IF(G${r}="","",F${r}*G${r}/100)`, 'ok', '100g', 'zaklad',
+        'cele_balenie', 'Lidl', '', `fd_seed_${r}`, '2026-12-01 10:00', 'Klient', 'seed'
+      ]);
+    }
+    for (let r = 78; r <= 201; r++) {
+      rows.push([
+        '', '', '', '', '', '',
+        '', `=IF(G${r}="","",F${r}*G${r}/100)`, '', '', '',
+        '', '', '', '', '', '', ''
+      ]);
+    }
+    return rows;
+  };
+
+  const createExternalFoodDb = (initialRows = buildRealisticRows()) => {
     const extSheets = new Map();
     if (initialRows) extSheets.set('Potraviny', new MockSheet('Potraviny', initialRows));
     return {
@@ -1570,8 +1595,11 @@ test('custom food routes (getFoods / submitFood) enforce Option A external Sheet
   assert.equal(deniedRes.code, 'FOOD_DB_ACCESS_DENIED');
   assert.ok(!String(deniedRes.error).includes(missingDbId), 'Error must not leak spreadsheet ID');
 
-  // 3. Valid external food DB setup
+  // 3. Valid external food DB setup (getLastRow() === 201 due to col H formulas)
   const foodDb = createExternalFoodDb();
+  const potSheet = foodDb.getSheetByName('Potraviny');
+  assert.equal(potSheet.getLastRow(), 201, 'Pre-formatted sheet must simulate lastRow === 201');
+
   const env = createGasEnv({
     dataRows: [
       ['date', 'steps', 'weight_kg', 'kcal'],
@@ -1585,7 +1613,7 @@ test('custom food routes (getFoods / submitFood) enforce Option A external Sheet
     externalSpreadsheets: { [foodDbId]: foodDb }
   });
 
-  // 4. Malformed inputs -> INVALID_FOOD
+  // 4. Malformed inputs -> INVALID_FOOD (including velkostBalenia bounds and disallowed status='pending')
   for (const badFood of [
     { name: 'a', jednotka: '100g' },
     { name: 'Jogurt', jednotka: '250g' },
@@ -1594,6 +1622,10 @@ test('custom food routes (getFoods / submitFood) enforce Option A external Sheet
     { name: 'Jogurt', jednotka: '100g', proteinG: 250 },
     { name: 'Jogurt', jednotka: '100g', carbsG: -1 },
     { name: 'Jogurt', jednotka: '100g', fatG: 300 },
+    { name: 'Jogurt', jednotka: '100g', velkostBalenia: 0 },
+    { name: 'Jogurt', jednotka: '100g', velkostBalenia: 20000 },
+    { name: 'Jogurt', jednotka: '100g', status: 'pending' },
+    { name: 'Jogurt', jednotka: '100g', status: 'invalid' },
     { name: 'Jogurt', jednotka: '100g', zeroWastePravidlo: 'invalid_rule' }
   ]) {
     const res = env.post({
@@ -1605,7 +1637,7 @@ test('custom food routes (getFoods / submitFood) enforce Option A external Sheet
     assert.equal(res.code, 'INVALID_FOOD');
   }
 
-  // 5. Valid submitFood with partial/blank macros -> appends optional columns, blank macros stay null, formula sanitized, '@' set
+  // 5. First valid submitFood writes directly to ROW 78 (NOT 202), preserves col H formula, leaves col I empty when unset
   const op1 = '111122223333444455556666';
   const submitRes = env.post({
     token: TEST_TOKEN,
@@ -1620,66 +1652,87 @@ test('custom food routes (getFoods / submitFood) enforce Option A external Sheet
       kcal: 110,
       proteinG: 23.4,
       carbsG: '',
-      fatG: null
+      fatG: null,
+      velkostBalenia: 500
     }
   });
   assert.equal(submitRes.ok, true);
-  assert.equal(submitRes.data.status, 'pending');
+  assert.equal(submitRes.data.status, 'saved');
   assert.equal(submitRes.data.deduplicated, false);
-  assert.equal(submitRes.data.food.status, 'pending');
+  assert.equal(submitRes.data.macroWarning, null, 'Partial macros must NOT trigger macroWarning');
+  assert.equal(submitRes.data.food.rowNumber, 78, 'Must write directly into first empty row 78');
+  assert.equal(submitRes.data.food.status, '', 'Unset preference status must remain empty');
   assert.equal(submitRes.data.food.name, "'=Kuracie prsia", 'Formula-leading name must be escaped with single quote');
   assert.equal(submitRes.data.food.kcal, 110);
   assert.equal(submitRes.data.food.proteinG, 23.4);
   assert.equal(submitRes.data.food.carbsG, null, 'Blank carbsG must remain null');
   assert.equal(submitRes.data.food.fatG, null, 'Blank fatG must remain null');
+  assert.equal(submitRes.data.food.velkostBalenia, 500);
 
-  const potSheet = foodDb.getSheetByName('Potraviny');
-  assert.deepEqual(potSheet._rows[0].slice(0, 5), canonicalHeaders, 'Canonical 5 headers must stay untouched');
-  assert.equal(potSheet._rows.length, 2);
+  // Verify exact column placement in row 78 (index 77)
+  const r78 = potSheet._rows[77];
+  assert.equal(r78[1], "'=Kuracie prsia", 'col B potravina');
+  assert.equal(r78[2], 23.4, 'col C bielkoviny');
+  assert.equal(r78[3], '', 'col D sacharidy stays empty');
+  assert.equal(r78[4], '', 'col E tuky stays empty');
+  assert.equal(r78[5], 110, 'col F kcal');
+  assert.equal(r78[6], 500, 'col G velkost_balenia');
+  assert.equal(r78[7], '=IF(G78="","",F78*G78/100)', 'col H kcal_balenie formula MUST remain untouched');
+  assert.equal(r78[8], '', 'col I status stays empty when unset');
+  assert.equal(r78[9], '100g', 'col J jednotka');
+  assert.equal(r78[17], 'pwa', 'col R source');
   assert.equal(env.sheets.get('Data')._rows.length, 2, 'Tracker Data must remain untouched');
   assert.equal(env.sheets.get('Coach_Summary')._rows.length, 2, 'Coach_Summary must remain untouched');
 
-  // Verify '@' text format applied on text columns of appended row
+  // Verify '@' text format applied on written text columns of row 78
   const headerRow = potSheet._rows[0];
-  for (const textCol of ['food_id', 'name', 'status', 'jednotka', 'rola', 'zero_waste_pravidlo', 'obchod', 'submitted_at', 'submitted_by', 'source']) {
+  for (const textCol of ['food_id', 'potravina', 'jednotka', 'rola', 'zero_waste_pravidlo', 'obchod', 'submitted_at', 'submitted_by', 'source']) {
     const colIdx = headerRow.indexOf(textCol);
     assert.ok(colIdx >= 0, `Header ${textCol} must exist`);
     assert.ok(
-      potSheet._formats.some((f) => f.row === 2 && f.col === colIdx + 1 && f.fmt === '@'),
-      `Column ${textCol} must use '@' format`
+      potSheet._formats.some((f) => f.row === 78 && f.col === colIdx + 1 && f.fmt === '@'),
+      `Column ${textCol} must use '@' format on row 78`
     );
   }
 
-  // Verify blank macro cells stored as empty strings (not 0)
-  assert.equal(potSheet._rows[1][headerRow.indexOf('carbs_g')], '');
-  assert.equal(potSheet._rows[1][headerRow.indexOf('fat_g')], '');
+  // 6. Second submit with preference 'preferujem' and mismatched macros -> row 79, non-blocking save + macroWarning
+  const submitWarn = env.post({
+    token: TEST_TOKEN,
+    action: 'submitFood',
+    opId: '222233334444555566667777',
+    food: {
+      name: 'Šošovica červená',
+      jednotka: '100g',
+      status: 'preferujem',
+      kcal: 500,
+      proteinG: 10,
+      carbsG: 10,
+      fatG: 5,
+      velkostBalenia: 400
+    }
+  });
+  assert.equal(submitWarn.ok, true);
+  assert.equal(submitWarn.data.status, 'saved');
+  assert.equal(submitWarn.data.food.rowNumber, 79);
+  assert.equal(submitWarn.data.food.status, 'preferujem');
+  assert.ok(submitWarn.data.macroWarning && submitWarn.data.macroWarning.warning === true);
+  assert.equal(submitWarn.data.macroWarning.estKcal, 125);
+  assert.equal(potSheet._rows[78][7], '=IF(G79="","",F79*G79/100)', 'row 79 col H formula MUST remain untouched');
+  assert.equal(potSheet._rows[78][8], 'preferujem', 'row 79 col I status must be preferujem');
 
-  // 6. opId replay -> deduplicated: true, row count unchanged
+  // 7. opId replay -> deduplicated: true, row 80 stays empty
   const replayRes = env.post({
     token: TEST_TOKEN,
     action: 'submitFood',
     opId: op1,
-    food: {
-      name: '=Kuracie prsia',
-      jednotka: '100g',
-      kcal: 110
-    }
+    food: { name: '=Kuracie prsia', jednotka: '100g', kcal: 110 }
   });
   assert.equal(replayRes.ok, true);
+  assert.equal(replayRes.data.status, 'saved');
   assert.equal(replayRes.data.deduplicated, true);
-  assert.equal(potSheet._rows.length, 2);
+  assert.equal(potSheet._rows[79][1], '', 'Row 80 col B must stay empty after opId replay');
 
-  // 7. Normalized duplicate check (case + diacritics + extra spaces + leading formula quote stripped)
-  const submitPlain = env.post({
-    token: TEST_TOKEN,
-    action: 'submitFood',
-    opId: '222233334444555566667777',
-    food: { name: 'Šošovica červená', jednotka: '100g', kcal: 350 }
-  });
-  assert.equal(submitPlain.ok, true);
-  assert.equal(submitPlain.data.status, 'pending');
-  assert.equal(potSheet._rows.length, 3);
-
+  // 8. Normalized duplicate check (case + diacritics + extra spaces) -> row 80 stays empty
   const dupRes = env.post({
     token: TEST_TOKEN,
     action: 'submitFood',
@@ -1689,16 +1742,14 @@ test('custom food routes (getFoods / submitFood) enforce Option A external Sheet
   assert.equal(dupRes.ok, true);
   assert.equal(dupRes.data.status, 'duplicate');
   assert.equal(dupRes.data.deduplicated, false);
-  assert.equal(potSheet._rows.length, 3, 'Duplicate must NOT append a new row');
+  assert.equal(potSheet._rows[79][1], '', 'Row 80 col B must stay empty after duplicate detection');
 
-  // 8. getFoods returns updated statuses (pending -> preferujem) with null-safe numbers
-  const statusCol = headerRow.indexOf('status');
-  potSheet._rows[2][statusCol] = 'preferujem';
+  // 9. getFoods skips empty pre-formatted rows 80..201 (despite col H formulas) and returns velkostBalenia + status
   const getRes = env.post({ token: TEST_TOKEN, action: 'getFoods' });
   assert.equal(getRes.ok, true);
-  assert.equal(getRes.data.count, 2);
+  assert.equal(getRes.data.count, 78, '76 seeded rows (2..77) + 2 added rows (78..79) = 78; empty rows 80..201 skipped');
   const sosovica = getRes.data.foods.find((f) => f.name.includes('Šošovica'));
   assert.ok(sosovica);
   assert.equal(sosovica.status, 'preferujem');
-  assert.equal(sosovica.proteinG, null, 'Empty numeric cell must parse as null in getFoods');
+  assert.equal(sosovica.velkostBalenia, 400);
 });

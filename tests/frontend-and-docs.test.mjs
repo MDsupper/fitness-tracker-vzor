@@ -101,7 +101,7 @@ test('sw.js cache version, training.js precache, localStorage keys, and hygiene 
   const appJs = read('app.js');
   const trainingJs = read('training.js');
 
-  assert.ok(swJs.includes("CACHE_NAME = 'kroky-shell-v19'"), 'sw.js must use kroky-shell-v19');
+  assert.ok(swJs.includes("CACHE_NAME = 'kroky-shell-v20'"), 'sw.js must use kroky-shell-v20');
   assert.ok(swJs.includes("'./training.js'"), 'sw.js must precache ./training.js');
   assert.ok(/cache\s*:\s*'reload'/.test(swJs), "sw.js must use { cache: 'reload' }");
 
@@ -2657,6 +2657,9 @@ test('custom food submission modal markup, guardrails, queue safety, and reconci
     'foodProteinInput',
     'foodCarbsInput',
     'foodFatInput',
+    'foodPackSizeInput',
+    'foodStatusSelect',
+    'foodMacroWarning',
     'foodExtraDetails',
     'foodRoleInput',
     'foodZeroWasteSelect',
@@ -2713,7 +2716,7 @@ test('custom food submission modal markup, guardrails, queue safety, and reconci
   assert.ok(!/\border\s*:/i.test(foodCss));
   assert.ok(!/\bitalic\b/i.test(foodCss));
 
-  // 7. VM lifecycle test for pure food helpers + reconcileCustomFoods
+  // 7. VM lifecycle test for pure food helpers + computeFoodMacroWarning + reconcileCustomFoods
   const helperStart = appJs.indexOf('const ALLOWED_FOOD_UNITS =');
   const helperEnd = appJs.indexOf('function getPendingFoodOpIds(');
   assert.ok(helperStart > 0 && helperEnd > helperStart, 'Food helper slice not found in app.js');
@@ -2722,7 +2725,7 @@ test('custom food submission modal markup, guardrails, queue safety, and reconci
   });
   vm.runInContext(
     appJs.slice(helperStart, helperEnd) +
-      '\nthis.__api = { normalizeFoodKeyText, buildFoodDuplicateKey, parseOptionalFoodMacro, sanitizeCustomFoodsList, validateCustomFoodInput, mapServerFoodStatusToLocal, reconcileCustomFoods };',
+      '\nthis.__api = { normalizeFoodKeyText, buildFoodDuplicateKey, parseOptionalFoodMacro, computeFoodMacroWarning, sanitizeCustomFoodsList, validateCustomFoodInput, mapServerFoodStatusToLocal, reconcileCustomFoods };',
     ctx
   );
   const api = ctx.__api;
@@ -2737,43 +2740,69 @@ test('custom food submission modal markup, guardrails, queue safety, and reconci
   assert.equal(pComma.ok, true);
   assert.equal(pComma.value, 12.5);
 
-  // Offline add + reload JSON round-trip preserves local_pending and null macros
+  // Macro math check (non-blocking)
+  assert.equal(api.computeFoodMacroWarning(200, 10, 20, null).warning, false, 'Missing field -> no warning');
+  const withinTol = api.computeFoodMacroWarning(140, 10, 10, 5); // est=125, diff=15 <= max(20, 18.75)
+  assert.equal(withinTol.warning, false);
+  assert.equal(withinTol.estKcal, 125);
+  const exceedsLow = api.computeFoodMacroWarning(400, 10, 10, 5); // est=125, diff=275 > 20
+  assert.equal(exceedsLow.warning, true);
+  assert.equal(exceedsLow.estKcal, 125);
+  const exceedsPct = api.computeFoodMacroWarning(700, 30, 60, 20); // est=540, 15%=81, diff=160 > 81
+  assert.equal(exceedsPct.warning, true);
+  assert.equal(exceedsPct.estKcal, 540);
+
+  // Offline add + reload JSON round-trip preserves local_pending, velkostBalenia, preference, and null macros
+  const vBadPack = api.validateCustomFoodInput({ name: 'Tvaroh', jednotka: '100g', velkostBalenia: '0' });
+  assert.equal(vBadPack.ok, false);
+  const vBadStatus = api.validateCustomFoodInput({ name: 'Tvaroh', jednotka: '100g', status: 'pending' });
+  assert.equal(vBadStatus.ok, false);
+
   const vOk = api.validateCustomFoodInput({
     name: '  Ovsená kaša  ',
     jednotka: '100g',
+    status: 'preferujem',
     kcal: '365',
     proteinG: '',
     carbsG: '60,5',
-    fatG: ''
+    fatG: '',
+    velkostBalenia: '140,5'
   });
   assert.equal(vOk.ok, true);
   assert.equal(vOk.food.kcal, 365);
   assert.equal(vOk.food.proteinG, null);
   assert.equal(vOk.food.carbsG, 60.5);
   assert.equal(vOk.food.fatG, null);
+  assert.equal(vOk.food.velkostBalenia, 140.5);
+  assert.equal(vOk.food.status, 'preferujem');
 
   const initialList = api.sanitizeCustomFoodsList(JSON.parse(JSON.stringify([{
     ...vOk.food,
     clientOpId: 'op_offline_1',
     status: 'local_pending',
+    serverStatus: vOk.food.status,
     createdAt: 1000,
     updatedAt: 1000
   }])));
   assert.equal(initialList.length, 1);
   assert.equal(initialList[0].status, 'local_pending');
+  assert.equal(initialList[0].serverStatus, 'preferujem');
+  assert.equal(initialList[0].velkostBalenia, 140.5);
   assert.equal(initialList[0].proteinG, null);
 
-  // submit_result -> pending with foodId
-  const afterPending = api.reconcileCustomFoods(initialList, {
+  // submit_result -> saved preserving preference & velkostBalenia
+  const afterSaved = api.reconcileCustomFoods(initialList, {
     type: 'submit_result',
     opId: 'op_offline_1',
     res: {
-      status: 'pending',
-      food: { foodId: 'fd_abc', name: 'Ovsená kaša', jednotka: '100g', status: 'pending' }
+      status: 'saved',
+      food: { foodId: 'fd_abc', name: 'Ovsená kaša', jednotka: '100g', status: 'preferujem', velkostBalenia: 140.5 }
     }
   }, new Set());
-  assert.equal(afterPending[0].status, 'pending');
-  assert.equal(afterPending[0].foodId, 'fd_abc');
+  assert.equal(afterSaved[0].status, 'saved');
+  assert.equal(afterSaved[0].serverStatus, 'preferujem');
+  assert.equal(afterSaved[0].velkostBalenia, 140.5);
+  assert.equal(afterSaved[0].foodId, 'fd_abc');
 
   // submit_result -> duplicate preserves serverStatus
   const afterDup = api.reconcileCustomFoods([{
@@ -2786,27 +2815,29 @@ test('custom food submission modal markup, guardrails, queue safety, and reconci
     opId: 'op_dup_1',
     res: {
       status: 'duplicate',
-      food: { foodId: 'fd_skyr', name: 'Skyr', jednotka: '100g', status: 'preferujem' }
+      food: { foodId: 'fd_skyr', name: 'Skyr', jednotka: '100g', status: 'ok' }
     }
   }, new Set());
   assert.equal(afterDup[0].status, 'duplicate');
-  assert.equal(afterDup[0].serverStatus, 'preferujem');
+  assert.equal(afterDup[0].serverStatus, 'ok');
 
-  // server_list upgrades pending -> approved while preserving unrelated queued local_pending
+  // server_list syncs saved items while preserving unrelated queued local_pending
   const combined = [
-    ...afterPending,
-    { clientOpId: 'op_still_queued', name: 'Mandle', jednotka: '100g', status: 'local_pending', kcal: null, proteinG: null, carbsG: null, fatG: null }
+    ...afterSaved,
+    { clientOpId: 'op_still_queued', name: 'Mandle', jednotka: '100g', status: 'local_pending', kcal: null, proteinG: null, carbsG: null, fatG: null, velkostBalenia: null }
   ];
   const afterServer = api.reconcileCustomFoods(combined, {
     type: 'server_list',
     foods: [
-      { foodId: 'fd_abc', name: 'Ovsená kaša', jednotka: '100g', status: 'preferujem', kcal: 365, proteinG: 13 }
+      { foodId: 'fd_abc', name: 'Ovsená kaša', jednotka: '100g', status: 'zaloha', kcal: 365, proteinG: 13, velkostBalenia: 500 }
     ]
   }, new Set(['op_still_queued']));
   const oat = afterServer.find((f) => f.foodId === 'fd_abc');
   const almond = afterServer.find((f) => f.clientOpId === 'op_still_queued');
-  assert.equal(oat.status, 'approved');
+  assert.equal(oat.status, 'saved');
+  assert.equal(oat.serverStatus, 'zaloha');
   assert.equal(oat.proteinG, 13);
+  assert.equal(oat.velkostBalenia, 500);
   assert.ok(almond && almond.status === 'local_pending', 'Queued local_pending item must be preserved across server_list');
 
   // submit_error sets error state without losing entered fields
@@ -2815,6 +2846,7 @@ test('custom food submission modal markup, guardrails, queue safety, and reconci
     name: 'Avokádo',
     jednotka: '1ks',
     kcal: 240,
+    velkostBalenia: 1,
     status: 'local_pending'
   }], {
     type: 'submit_error',
@@ -2824,5 +2856,16 @@ test('custom food submission modal markup, guardrails, queue safety, and reconci
   assert.equal(afterErr[0].status, 'error');
   assert.equal(afterErr[0].name, 'Avokádo');
   assert.equal(afterErr[0].kcal, 240);
+  assert.equal(afterErr[0].velkostBalenia, 1);
   assert.equal(afterErr[0].errorMessage, 'FOOD_DB_NOT_CONFIGURED');
+
+  // Legacy snapshot migration (approved/pending/rejected -> saved)
+  const migrated = api.sanitizeCustomFoodsList([
+    { name: 'Legacy A', jednotka: '100g', status: 'approved', serverStatus: 'preferujem' },
+    { name: 'Legacy B', jednotka: '100g', status: 'pending', serverStatus: 'pending' }
+  ]);
+  assert.equal(migrated[0].status, 'saved');
+  assert.equal(migrated[0].serverStatus, 'preferujem');
+  assert.equal(migrated[1].status, 'saved');
+  assert.equal(migrated[1].serverStatus, null);
 });

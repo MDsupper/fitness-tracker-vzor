@@ -20,11 +20,12 @@ var TOKEN_PROPERTY_KEY = 'STEPS_API_TOKEN';
 var SETS_SPREADSHEET_ID_PROP_KEY = 'SETS_SPREADSHEET_ID';
 var FOOD_DB_SPREADSHEET_ID_PROP_KEY = 'FOOD_DB_SPREADSHEET_ID';
 var POTRAVINY_SHEET_NAME = 'Potraviny';
+var POTRAVINY_INSERT_START_ROW = 78;
 var ALLOWED_FOOD_UNITS = ['100g', '100ml', '1ks'];
-var ALLOWED_FOOD_STATUSES = ['pending', 'preferujem', 'ok', 'zaloha', 'nejem'];
+var ALLOWED_FOOD_STATUSES = ['preferujem', 'ok', 'zaloha', 'nejem'];
 var ALLOWED_ZERO_WASTE_RULES = ['cele_balenie', 'po_kusoch', 'gramaz_zo_zasob', 'zanedbatelne'];
 var POTRAVINY_CANONICAL_HEADERS = ['status', 'jednotka', 'rola', 'zero_waste_pravidlo', 'obchod'];
-var POTRAVINY_OPTIONAL_HEADERS = ['food_id', 'name', 'kcal', 'protein_g', 'carbs_g', 'fat_g', 'submitted_at', 'submitted_by', 'source'];
+var POTRAVINY_OPTIONAL_HEADERS = ['food_id', 'name', 'kcal', 'protein_g', 'carbs_g', 'fat_g', 'velkost_balenia', 'submitted_at', 'submitted_by', 'source'];
 var MAX_RETURNED_FOODS = 200;
 var MIN_TOKEN_LENGTH = 32;
 var MAX_PAYLOAD_BYTES = 65536;
@@ -3940,6 +3941,7 @@ var POTRAVINY_HEADER_ALIASES = {
   protein_g: ['protein_g', 'protein', 'bielkoviny', 'bielkoviny_g'],
   carbs_g: ['carbs_g', 'carbs', 'sacharidy', 'sacharidy_g'],
   fat_g: ['fat_g', 'fat', 'tuky', 'tuky_g'],
+  velkost_balenia: ['velkost_balenia', 'veľkosť_balenia', 'balenie', 'pack_size', 'package_size'],
   submitted_at: ['submitted_at'],
   submitted_by: ['submitted_by'],
   source: ['source']
@@ -3972,6 +3974,43 @@ function _parseOptionalFoodNumber(raw) {
   if (raw === null || raw === undefined) return null;
   if (typeof raw === 'string' && raw.trim() === '') return null;
   return parseFlexibleNumber(raw);
+}
+
+function findFirstEmptyPotravinyRow(sheet, nameColIdx) {
+  var startRow = POTRAVINY_INSERT_START_ROW;
+  var col1 = nameColIdx !== undefined ? (nameColIdx + 1) : 2;
+  var scanEnd = Math.max(sheet.getLastRow(), startRow);
+  var colVals = sheet.getRange(startRow, col1, scanEnd - startRow + 1, 1).getValues();
+  for (var r = 0; r < colVals.length; r++) {
+    var v = colVals[r][0];
+    if (String(v === null || v === undefined ? '' : v).trim() === '') {
+      return startRow + r;
+    }
+  }
+  return scanEnd + 1;
+}
+
+function computeFoodMacroWarning(kcal, proteinG, carbsG, fatG) {
+  if (
+    kcal === null || kcal === undefined || !isFinite(kcal) ||
+    proteinG === null || proteinG === undefined || !isFinite(proteinG) ||
+    carbsG === null || carbsG === undefined || !isFinite(carbsG) ||
+    fatG === null || fatG === undefined || !isFinite(fatG)
+  ) {
+    return { warning: false, estKcal: null, diffKcal: null, message: null };
+  }
+  var estKcal = proteinG * 4 + carbsG * 4 + fatG * 9;
+  var diff = Math.abs(kcal - estKcal);
+  var threshold = Math.max(20, estKcal * 0.15);
+  if (diff > threshold) {
+    return {
+      warning: true,
+      estKcal: Math.round(estKcal),
+      diffKcal: Math.round(kcal - estKcal),
+      message: 'Zadané kcal (' + kcal + ') sa líšia od súčtu makier (~' + Math.round(estKcal) + ' kcal).'
+    };
+  }
+  return { warning: false, estKcal: Math.round(estKcal), diffKcal: Math.round(kcal - estKcal), message: null };
 }
 
 function ensurePotravinySheet(foodSs) {
@@ -4031,27 +4070,22 @@ function readPotravinyRows(sheet) {
 
   for (var i = 0; i < values.length; i++) {
     var row = values[i];
-    var hasAny = false;
-    for (var c = 0; c < row.length; c++) {
-      if (row[c] !== '' && row[c] !== null && row[c] !== undefined) {
-        hasAny = true;
-        break;
-      }
-    }
-    if (!hasAny) continue;
+    var nameVal = String(cell(row, 'name') || '').trim();
+    if (!nameVal) continue;
 
     var rawStatus = String(cell(row, 'status') || '').trim().toLowerCase();
-    var statusVal = ALLOWED_FOOD_STATUSES.indexOf(rawStatus) !== -1 ? rawStatus : (rawStatus || 'pending');
+    var statusVal = ALLOWED_FOOD_STATUSES.indexOf(rawStatus) !== -1 ? rawStatus : '';
     var rawUnit = String(cell(row, 'jednotka') || '').trim();
     var kcalVal = _parseOptionalFoodNumber(cell(row, 'kcal'));
     var proteinVal = _parseOptionalFoodNumber(cell(row, 'protein_g'));
     var carbsVal = _parseOptionalFoodNumber(cell(row, 'carbs_g'));
     var fatVal = _parseOptionalFoodNumber(cell(row, 'fat_g'));
+    var packVal = _parseOptionalFoodNumber(cell(row, 'velkost_balenia'));
 
     out.push({
       rowNumber: i + 2,
       foodId: String(cell(row, 'food_id') || '').trim(),
-      name: String(cell(row, 'name') || '').trim(),
+      name: nameVal,
       status: statusVal,
       jednotka: rawUnit,
       rola: String(cell(row, 'rola') || '').trim(),
@@ -4061,6 +4095,7 @@ function readPotravinyRows(sheet) {
       proteinG: proteinVal !== null ? Math.round(proteinVal * 10) / 10 : null,
       carbsG: carbsVal !== null ? Math.round(carbsVal * 10) / 10 : null,
       fatG: fatVal !== null ? Math.round(fatVal * 10) / 10 : null,
+      velkostBalenia: packVal !== null ? Math.round(packVal * 10) / 10 : null,
       submittedAt: String(cell(row, 'submitted_at') || '').trim(),
       submittedBy: String(cell(row, 'submitted_by') || '').trim(),
       source: String(cell(row, 'source') || '').trim()
@@ -4118,15 +4153,25 @@ function validateFoodSubmission(raw) {
   var carbsRes = parseBoundedMacro(carbsRaw, 0, 200, false, 'Sacharidy');
   if (!carbsRes.ok) return { ok: false, error: carbsRes.error };
 
+  var rawStatus = typeof raw.status === 'string' ? raw.status.trim().toLowerCase() : '';
+  if (rawStatus && ALLOWED_FOOD_STATUSES.indexOf(rawStatus) === -1) {
+    return { ok: false, error: 'Preferencia (status) musí byť preferujem, ok, zaloha alebo nejem.' };
+  }
+
   var fatRaw = raw.fatG !== undefined ? raw.fatG : raw.fat_g;
   var fatRes = parseBoundedMacro(fatRaw, 0, 200, false, 'Tuky');
   if (!fatRes.ok) return { ok: false, error: fatRes.error };
+
+  var packRaw = raw.velkostBalenia !== undefined ? raw.velkostBalenia : raw.velkost_balenia;
+  var packRes = parseBoundedMacro(packRaw, 0.1, 10000, false, 'Veľkosť balenia');
+  if (!packRes.ok) return { ok: false, error: packRes.error };
 
   return {
     ok: true,
     food: {
       name: cleanName,
       rawName: rawName,
+      status: rawStatus,
       jednotka: rawUnit,
       rola: cleanRola,
       zeroWastePravidlo: cleanZw,
@@ -4134,7 +4179,8 @@ function validateFoodSubmission(raw) {
       kcal: kcalRes.value,
       proteinG: proteinRes.value,
       carbsG: carbsRes.value,
-      fatG: fatRes.value
+      fatG: fatRes.value,
+      velkostBalenia: packRes.value
     }
   };
 }
@@ -4186,6 +4232,8 @@ function handleSubmitFood(payload, cfg) {
     var dupKey = buildFoodDuplicateKey(clean.rawName, clean.jednotka);
     var derivedFoodId = 'fd_' + (opId ? opId.slice(0, 12) : _generateHexToken48().slice(0, 12));
 
+    var macroCheck = computeFoodMacroWarning(clean.kcal, clean.proteinG, clean.carbsG, clean.fatG);
+
     if (opId && opHistory.indexOf(opId) !== -1) {
       var replayMatch = null;
       for (var r = 0; r < existingRows.length; r++) {
@@ -4195,8 +4243,9 @@ function handleSubmitFood(payload, cfg) {
         }
       }
       return okResponse({
-        status: replayMatch ? replayMatch.status : 'pending',
+        status: 'saved',
         deduplicated: true,
+        macroWarning: macroCheck.warning ? macroCheck : null,
         food: replayMatch
       });
     }
@@ -4220,13 +4269,11 @@ function handleSubmitFood(payload, cfg) {
       : new Date().toISOString().slice(0, 16).replace('T', ' ');
     var submittedBy = sanitizeTextForSheet(cfg.clientLabel || 'Klient', 60);
 
-    var rowArr = new Array(colInfo.headerLength);
-    for (var k = 0; k < rowArr.length; k++) rowArr[k] = '';
+    var targetRow = findFirstEmptyPotravinyRow(sheet, colMap.name);
 
     var fieldValues = {
       food_id: derivedFoodId,
       name: clean.name,
-      status: 'pending',
       jednotka: clean.jednotka,
       rola: clean.rola,
       zero_waste_pravidlo: clean.zeroWastePravidlo,
@@ -4235,26 +4282,28 @@ function handleSubmitFood(payload, cfg) {
       protein_g: clean.proteinG !== null ? clean.proteinG : '',
       carbs_g: clean.carbsG !== null ? clean.carbsG : '',
       fat_g: clean.fatG !== null ? clean.fatG : '',
+      velkost_balenia: clean.velkostBalenia !== null ? clean.velkostBalenia : '',
       submitted_at: submittedAt,
       submitted_by: submittedBy,
       source: 'pwa'
     };
+    if (clean.status) {
+      fieldValues.status = clean.status;
+    }
 
     var textCols = ['food_id', 'name', 'status', 'jednotka', 'rola', 'zero_waste_pravidlo', 'obchod', 'submitted_at', 'submitted_by', 'source'];
     Object.keys(fieldValues).forEach(function (colKey) {
-      if (colMap[colKey] !== undefined) {
-        rowArr[colMap[colKey]] = fieldValues[colKey];
+      if (colKey === 'kcal_balenie') return;
+      var cIdx = colMap[colKey];
+      if (cIdx === undefined) return;
+      var val = fieldValues[colKey];
+      if (val === '' || val === null || val === undefined) return;
+      var cellRange = sheet.getRange(targetRow, cIdx + 1, 1, 1);
+      cellRange.setValue(val);
+      if (textCols.indexOf(colKey) !== -1) {
+        cellRange.setNumberFormat('@');
       }
     });
-
-    var nextRow = Math.max(sheet.getLastRow() + 1, 2);
-    sheet.getRange(nextRow, 1, 1, rowArr.length).setValues([rowArr]);
-    for (var t = 0; t < textCols.length; t++) {
-      var cIdx = colMap[textCols[t]];
-      if (cIdx !== undefined) {
-        sheet.getRange(nextRow, cIdx + 1, 1, 1).setNumberFormat('@');
-      }
-    }
 
     if (opId) {
       opHistory.push(opId);
@@ -4262,13 +4311,14 @@ function handleSubmitFood(payload, cfg) {
     }
 
     return okResponse({
-      status: 'pending',
+      status: 'saved',
       deduplicated: false,
+      macroWarning: macroCheck.warning ? macroCheck : null,
       food: {
-        rowNumber: nextRow,
+        rowNumber: targetRow,
         foodId: derivedFoodId,
         name: clean.name,
-        status: 'pending',
+        status: clean.status,
         jednotka: clean.jednotka,
         rola: clean.rola,
         zeroWastePravidlo: clean.zeroWastePravidlo,
@@ -4277,6 +4327,7 @@ function handleSubmitFood(payload, cfg) {
         proteinG: clean.proteinG,
         carbsG: clean.carbsG,
         fatG: clean.fatG,
+        velkostBalenia: clean.velkostBalenia,
         submittedAt: submittedAt,
         submittedBy: submittedBy,
         source: 'pwa'
